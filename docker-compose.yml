@@ -1,0 +1,22 @@
+version: '3.8'
+
+services:
+  db-viewer:
+    image: datasetteproject/datasette
+    ports:
+      - "8001:8001"
+    volumes:
+      - .:/mnt
+    command: datasette /mnt/mindmate.db --host 0.0.0.0 --port 8001 --inspect-file=/mnt/inspect.json
+    restart: always
+
+  # 향후 애플리케이션 개발을 위한 파이썬 환경 (선택 사항)
+  app:
+    build: .
+    volumes:
+      - .:/app
+    working_dir: /app
+    depends_on:
+      - db-viewer
+    stdin_open: true
+    tty: true
