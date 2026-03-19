@@ -1,22 +1,49 @@
 version: '3.8'
 
 services:
-  db-viewer:
-    image: datasetteproject/datasette
-    ports:
-      - "8001:8001"
-    volumes:
-      - .:/mnt
-    command: datasette /mnt/mindmate.db --host 0.0.0.0 --port 8001 --inspect-file=/mnt/inspect.json
-    restart: always
-
-  # 향후 애플리케이션 개발을 위한 파이썬 환경 (선택 사항)
+  # 1. API 서버 (FastAPI)
   app:
     build: .
-    volumes:
-      - .:/app
-    working_dir: /app
+    container_name: mindmate-api
+    restart: always
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
     depends_on:
-      - db-viewer
-    stdin_open: true
-    tty: true
+      - db
+      - redis
+    networks:
+      - mindmate-net
+
+  # 2. 장기기억 DB (PostgreSQL + pgvector)
+  db:
+    image: pgvector/pgvector:pg16 # ARM64 지원 공식 이미지
+    container_name: mindmate-db-ltm
+    restart: always
+    environment:
+      POSTGRES_USER: ${DB_USER:-mindmate_admin}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-your_secure_password}
+      POSTGRES_DB: ${DB_NAME:-mindmate_ltm}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    networks:
+      - mindmate-net
+
+  # 3. 단기기억 DB (Redis)
+  redis:
+    image: redis:7-alpine # 경량형, ARM64 지원
+    container_name: mindmate-redis-stm
+    restart: always
+    volumes:
+      - redis_data:/data
+    networks:
+      - mindmate-net
+
+networks:
+  mindmate-net:
+    driver: bridge
+
+volumes:
+  postgres_data:
+  redis_data:
