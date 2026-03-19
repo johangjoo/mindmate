@@ -1,5 +1,5 @@
-# ARM64(라즈베리파이) 및 x86_64 모두 호환되는 베이스 이미지
-FROM python:3.12.13-slim
+# 리눅스 환경(Windows Docker/라즈베리파이) 호환 베이스 이미지
+FROM python:3.12.10-slim
 
 # 작업 디렉토리 설정
 WORKDIR /app
