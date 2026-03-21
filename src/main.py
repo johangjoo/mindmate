@@ -36,6 +36,8 @@ async def _main() -> None:
         audio_io = SoundDeviceAudioIO(
             sample_rate=config.profile.sample_rate,
             chunk_ms=config.profile.chunk_ms,
+            input_device=config.profile.input_device,
+            output_device=config.profile.output_device,
         )
 
         reason = await run_console_session(

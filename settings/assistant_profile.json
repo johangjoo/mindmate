@@ -4,6 +4,8 @@
   "language": "ko",
   "sample_rate": 24000,
   "chunk_ms": 100,
+  "input_device": "plughw:2,0",
+  "output_device": "plughw:3,0",
   "wake_phrases": [
     "민드야",
     "마인드메이트"

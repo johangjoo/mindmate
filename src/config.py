@@ -22,6 +22,8 @@ class AssistantProfile:
     language: str
     sample_rate: int
     chunk_ms: int
+    input_device: str
+    output_device: str
     wake_phrases: tuple[str, ...]
     wake_aliases: tuple[str, ...]
     wake_model_path: Path
@@ -71,6 +73,8 @@ def load_assistant_profile() -> AssistantProfile:
         language=read_required_string(data, "language"),
         sample_rate=read_required_int(data, "sample_rate"),
         chunk_ms=read_required_int(data, "chunk_ms"),
+        input_device=read_required_string(data, "input_device"),
+        output_device=read_required_string(data, "output_device"),
         wake_phrases=tuple(read_required_string_list(data, "wake_phrases")),
         wake_aliases=tuple(read_required_string_list(data, "wake_aliases")),
         wake_model_path=wake_model_path,
