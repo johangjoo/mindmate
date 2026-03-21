@@ -12,7 +12,7 @@
 ## 설정 파일 역할
 
 - `.env`
-  - API 키와 같이 Git에 올리면 안 되는 비밀값
+  - API 키
 - `settings/assistant_profile.json`
   - 캐릭터 이름
   - 말투/응답 지시문
@@ -21,30 +21,7 @@
   - 음성 종류
   - 샘플레이트와 청크 길이
 
-즉, 캐릭터 초기설정을 바꾸고 싶으면 `.env`가 아니라 `settings/assistant_profile.json`을 수정하면 됩니다.
-
-## 실행 방법
-
-```powershell
-cd C:\Mindmate
-.\.venv\Scripts\Activate.ps1
-python .\src\main.py
-```
-
-## 주요 파일
-
-```text
-settings/
-  assistant_profile.json
-src/
-  audio/
-    contracts.py
-    sounddevice_io.py
-  config.py
-  console_session.py
-  main.py
-  realtime_client.py
-```
+즉, 캐릭터 초기설정을 바꾸고 싶으면  `settings/assistant_profile.json`을 수정
 
 ## 동작 방식
 
