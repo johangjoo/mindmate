@@ -81,13 +81,13 @@ class VoskWakeWordDetector:
                     if phrase:
                         return phrase
                 else:
-                    phrase = match_wake_phrase(
-                        recognizer.PartialResult(),
-                        self._wake_phrases,
-                        self._on_recognition,
-                    )
-                    if phrase:
-                        return phrase
+                    partial_result = recognizer.PartialResult()
+                    if self._on_recognition is not None:
+                        match_wake_phrase(
+                            partial_result,
+                            self._wake_phrases,
+                            self._on_recognition,
+                        )
 
     def _on_audio(self, indata: bytes, frames: int, time_info: object, status: sd.CallbackFlags) -> None:
         if status:
@@ -141,15 +141,15 @@ def is_match(candidate: str, phrase: str, is_partial: bool) -> bool:
         return False
 
     if is_partial:
-        return candidate == phrase
+        return False
 
     if candidate == phrase:
         return True
 
-    if len(candidate) < len(phrase):
-        return False
+    if phrase in candidate and len(candidate) <= len(phrase) + 2:
+        return True
 
-    return candidate.endswith(phrase) and len(candidate) <= len(phrase) + 1
+    return candidate.endswith(phrase) and len(candidate) <= len(phrase) + 2
 
 
 def normalize_text(text: str) -> str:
