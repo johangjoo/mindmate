@@ -1,13 +1,13 @@
 # mindmate
 
-로컬 PC와 Raspberry Pi에서 `웨이크워드 대기 -> 호출 시 Realtime 활성화 -> 일정 시간 후 다시 대기` 흐름을 검증하기 위한 Mindmate 프로토타입입니다.
+로컬 PC와 Raspberry Pi에서 `웨이크워드 대기 -> 호출어 감지 -> OpenAI Realtime 대화 -> 다시 대기` 흐름을 검증하기 위한 Mindmate 프로토타입입니다.
 
 ## 현재 구조
 
-- 프로그램 실행 후 평소에는 로컬 웨이크워드만 감지합니다.
-- 설정한 호출어를 들으면 그때 Realtime 세션을 연결합니다.
-- 대화 중에는 마이크 입력을 Realtime으로 전송하고, 응답은 스피커로 재생합니다.
-- 일정 시간 입력이 없으면 다시 대기 모드로 돌아갑니다.
+- 웨이크워드는 `openWakeWord` 기반입니다.
+- 한국어 호출어는 `openWakeWord` 기본 모델이 아니라 커스텀 모델 파일이 필요합니다.
+- 대화 중 음성 입출력은 OpenAI Realtime API로 처리합니다.
+- 라즈베리파이에서는 `PipeWire/PulseAudio echo-cancel` 가상 장치를 기본 입력/출력으로 두고 쓰는 구성을 권장합니다.
 
 ## 설정 파일
 
@@ -15,10 +15,9 @@
   - OpenAI API 키
 - `settings/assistant_profile.json`
   - 캐릭터 설정
-  - 음성 설정
-  - 웨이크워드 문구와 별칭
-  - 웨이크워드 모델 경로
-  - 대기 복귀 시간
+  - 오디오 설정
+  - 웨이크워드 표시 문구
+  - `openWakeWord` 모델 경로와 감도 설정
 
 ## 실행 전 준비
 
@@ -36,13 +35,17 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-3. Vosk 한국어 모델 다운로드
+3. `openWakeWord` 커스텀 모델 준비
 
-```powershell
-python .\scripts\download_vosk_model.py
+`settings/assistant_profile.json`의 `wake_model_paths`에 들어 있는 경로에 커스텀 `.onnx` 또는 `.tflite` 모델 파일을 두어야 합니다.
+
+예시:
+
+```json
+"wake_model_paths": [
+  "models/openwakeword/mindmate.onnx"
+]
 ```
-
-모델은 `models/vosk-model-small-ko-0.22` 아래에 저장됩니다.
 
 ## 실행
 
@@ -50,7 +53,7 @@ python .\scripts\download_vosk_model.py
 python .\src\main.py
 ```
 
-실행 후 흐름:
+실행 흐름:
 
 1. 대기 모드에서 호출어를 기다립니다.
 2. 예: `민드야`
@@ -63,7 +66,12 @@ python .\src\main.py
 
 - `wake_phrases`
 - `wake_aliases`
-- `wake_model_path`
+- `wake_model_paths`
+- `wake_threshold`
+- `wake_patience`
+- `wake_debounce_seconds`
+- `wake_vad_threshold`
+- `wake_inference_framework`
 - `wake_sample_rate`
 - `awake_idle_seconds`
 - `voice`
@@ -71,16 +79,18 @@ python .\src\main.py
 
 ## 웨이크워드 디버그
 
-호출어가 잘 안 잡히면 아래 스크립트로 실제 인식 문구를 확인할 수 있습니다.
+아래 스크립트로 현재 모델 점수를 볼 수 있습니다.
 
 ```powershell
 python .\scripts\test_wakeword.py
 ```
 
-콘솔에 `[partial]`, `[final]`로 뜨는 문구를 보고 `wake_aliases`를 조정하면 됩니다.
+디버그 출력 예시:
+
+- `[score] mindmate=0.213`
+- `[감지 성공] mindmate`
 
 ## 참고 문서
 
-- [Vosk API](https://github.com/alphacep/vosk-api)
-- [Vosk models](https://alphacephei.com/vosk/models)
+- [openWakeWord](https://github.com/dscripka/openWakeWord)
 - [Realtime API reference](https://developers.openai.com/api/reference/resources/realtime)

@@ -6,16 +6,21 @@ from audio.sounddevice_io import SoundDeviceAudioIO
 from config import load_config
 from console_session import run_console_session
 from realtime_client import RealtimeClient, RealtimeClientOptions
-from wakeword.vosk_detector import VoskWakeWordDetector
+from wakeword.openwakeword_detector import OpenWakeWordDetector
 
 
 async def _main() -> None:
     config = load_config()
     barge_in_enabled = config.profile.aec_enabled and config.profile.barge_in_enabled
-    wake_detector = VoskWakeWordDetector(
-        model_path=config.profile.wake_model_path,
+    wake_detector = OpenWakeWordDetector(
+        model_paths=config.profile.wake_model_paths,
         wake_phrases=config.profile.wake_aliases,
         sample_rate=config.profile.wake_sample_rate,
+        threshold=config.profile.wake_threshold,
+        patience=config.profile.wake_patience,
+        debounce_seconds=config.profile.wake_debounce_seconds,
+        vad_threshold=config.profile.wake_vad_threshold,
+        inference_framework=config.profile.wake_inference_framework,
         input_device=config.profile.input_device,
     )
 

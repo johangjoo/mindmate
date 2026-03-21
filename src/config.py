@@ -28,8 +28,13 @@ class AssistantProfile:
     output_device: str
     wake_phrases: tuple[str, ...]
     wake_aliases: tuple[str, ...]
-    wake_model_path: Path
+    wake_model_paths: tuple[Path, ...]
     wake_sample_rate: int
+    wake_threshold: float
+    wake_patience: int
+    wake_debounce_seconds: float
+    wake_vad_threshold: float
+    wake_inference_framework: str
     awake_idle_seconds: int
     transcription_prompt: str
     instructions: str
@@ -67,7 +72,9 @@ def load_assistant_profile() -> AssistantProfile:
 
     raw = ASSISTANT_PROFILE_PATH.read_text(encoding="utf-8")
     data = json.loads(raw)
-    wake_model_path = PROJECT_ROOT / read_required_string(data, "wake_model_path")
+    wake_model_paths = tuple(
+        PROJECT_ROOT / item for item in read_required_string_list(data, "wake_model_paths")
+    )
 
     return AssistantProfile(
         name=read_required_string(data, "name"),
@@ -81,8 +88,13 @@ def load_assistant_profile() -> AssistantProfile:
         output_device=read_required_string(data, "output_device"),
         wake_phrases=tuple(read_required_string_list(data, "wake_phrases")),
         wake_aliases=tuple(read_required_string_list(data, "wake_aliases")),
-        wake_model_path=wake_model_path,
+        wake_model_paths=wake_model_paths,
         wake_sample_rate=read_required_int(data, "wake_sample_rate"),
+        wake_threshold=read_required_float(data, "wake_threshold"),
+        wake_patience=read_required_int(data, "wake_patience"),
+        wake_debounce_seconds=read_required_float(data, "wake_debounce_seconds"),
+        wake_vad_threshold=read_required_float(data, "wake_vad_threshold"),
+        wake_inference_framework=read_required_string(data, "wake_inference_framework"),
         awake_idle_seconds=read_required_int(data, "awake_idle_seconds"),
         transcription_prompt=read_optional_string(data, "transcription_prompt", default=""),
         instructions=read_required_string(data, "instructions"),
@@ -101,6 +113,13 @@ def read_required_int(data: dict[str, Any], key: str) -> int:
     if not isinstance(value, int):
         raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 정수가 아닙니다.")
     return value
+
+
+def read_required_float(data: dict[str, Any], key: str) -> float:
+    value = data.get(key)
+    if not isinstance(value, (int, float)):
+        raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 숫자가 아닙니다.")
+    return float(value)
 
 
 def read_required_string_list(data: dict[str, Any], key: str) -> list[str]:
