@@ -16,6 +16,8 @@ def resolve_device(device: int | str | None, kind: DeviceKind) -> int | str | No
     raw = device.strip()
     if not raw:
         return None
+    if raw.lower() in {"default", "system", "system-default"}:
+        return None
 
     normalized = raw.lower()
     normalized_hw = normalized.replace("plughw:", "hw:")

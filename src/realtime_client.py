@@ -45,6 +45,13 @@ class RealtimeClient:
             },
         )
 
+        transcription_config: dict[str, Any] = {
+            "model": "gpt-4o-mini-transcribe",
+            "language": self._options.language,
+        }
+        if self._options.transcription_prompt:
+            transcription_config["prompt"] = self._options.transcription_prompt
+
         await self.send_event(
             {
                 "type": "session.update",
@@ -58,17 +65,13 @@ class RealtimeClient:
                                 "type": "audio/pcm",
                                 "rate": 24000,
                             },
-                            "transcription": {
-                                "model": "gpt-4o-mini-transcribe",
-                                "language": self._options.language,
-                                "prompt": self._options.transcription_prompt,
-                            },
+                            "transcription": transcription_config,
                             "turn_detection": {
                                 "type": "server_vad",
-                                "create_response": True,
+                                "create_response": False,
                                 "interrupt_response": self._options.barge_in_enabled,
                                 "prefix_padding_ms": 300,
-                                "silence_duration_ms": 500,
+                                "silence_duration_ms": 350,
                             },
                         },
                         "output": {
@@ -109,6 +112,16 @@ class RealtimeClient:
                 "item_id": item_id,
                 "content_index": content_index,
                 "audio_end_ms": max(0, audio_end_ms),
+            }
+        )
+
+    async def create_response(self) -> None:
+        await self.send_event(
+            {
+                "type": "response.create",
+                "response": {
+                    "output_modalities": ["audio"],
+                },
             }
         )
 

@@ -38,15 +38,18 @@ async def run_console_session(
     playback_cooldown_seconds = 0.6
     current_assistant_item_id: str | None = None
     current_assistant_content_index = 0
+    response_requested_for_transcript = ""
     last_activity_at = time.monotonic()
 
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
         nonlocal assistant_audio_line_open
         nonlocal assistant_text_line_open
+        nonlocal assistant_block_until
         nonlocal last_activity_at
         nonlocal current_assistant_item_id
         nonlocal current_assistant_content_index
+        nonlocal response_requested_for_transcript
 
         event_type = str(event.get("type", ""))
 
@@ -69,20 +72,21 @@ async def run_console_session(
             print("\n[사용자 발화 감지]")
             return
 
-        if event_type == "conversation.item.input_audio_transcription.segment":
-            segment_text = str(event.get("text", "")).strip()
-            if segment_text and segment_text != last_user_text:
-                last_user_text = segment_text
-                last_activity_at = time.monotonic()
-                print(f"\n사용자> {segment_text}")
-            return
-
         if event_type == "conversation.item.input_audio_transcription.completed":
             transcript = str(event.get("transcript", "")).strip()
+            if should_ignore_transcript(transcript):
+                last_user_text = ""
+                response_requested_for_transcript = ""
+                print(f"\n[무시된 전사] {transcript}")
+                return
+
             if transcript and transcript != last_user_text:
                 last_user_text = transcript
                 last_activity_at = time.monotonic()
                 print(f"\n사용자> {transcript}")
+            if transcript and transcript != response_requested_for_transcript:
+                await client.create_response()
+                response_requested_for_transcript = transcript
             return
 
         if event_type == "conversation.item.input_audio_transcription.failed":
@@ -150,6 +154,7 @@ async def run_console_session(
                 print("", flush=True)
             assistant_audio_line_open = False
             assistant_text_line_open = False
+            response_requested_for_transcript = ""
             if not barge_in_enabled:
                 assistant_block_until = max(
                     assistant_block_until,
@@ -219,3 +224,23 @@ async def stream_microphone_audio(
         if should_block_microphone():
             continue
         await client.send_input_audio(chunk.pcm16)
+
+
+def should_ignore_transcript(transcript: str) -> bool:
+    normalized = " ".join(transcript.strip().split())
+    if not normalized:
+        return True
+
+    leaked_prompt_keywords = (
+        "한국어 음성",
+        "전사하세요",
+        "전사하십사오",
+        "전사",
+        "배경 소음",
+        "기계음",
+        "사용자 발화로 만들지",
+    )
+    if any(keyword in normalized for keyword in leaked_prompt_keywords):
+        return True
+
+    return len(normalized) == 1

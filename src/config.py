@@ -84,7 +84,7 @@ def load_assistant_profile() -> AssistantProfile:
         wake_model_path=wake_model_path,
         wake_sample_rate=read_required_int(data, "wake_sample_rate"),
         awake_idle_seconds=read_required_int(data, "awake_idle_seconds"),
-        transcription_prompt=read_required_string(data, "transcription_prompt"),
+        transcription_prompt=read_optional_string(data, "transcription_prompt", default=""),
         instructions=read_required_string(data, "instructions"),
     )
 
@@ -121,3 +121,10 @@ def read_optional_bool(data: dict[str, Any], key: str, default: bool) -> bool:
     if not isinstance(value, bool):
         raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 bool이 아닙니다.")
     return value
+
+
+def read_optional_string(data: dict[str, Any], key: str, default: str) -> str:
+    value = data.get(key, default)
+    if not isinstance(value, str):
+        raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 문자열이 아닙니다.")
+    return value.strip()
