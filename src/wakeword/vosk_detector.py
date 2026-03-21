@@ -12,9 +12,9 @@ import sounddevice as sd
 from vosk import KaldiRecognizer, Model
 
 try:
-    from audio.device_resolver import resolve_device
+    from audio.device_resolver import resolve_compatible_device
 except ModuleNotFoundError:
-    from src.audio.device_resolver import resolve_device
+    from src.audio.device_resolver import resolve_compatible_device
 
 
 class VoskWakeWordDetector:
@@ -39,7 +39,12 @@ class VoskWakeWordDetector:
         self._wake_phrases = tuple(normalize_text(item) for item in wake_phrases)
         self._sample_rate = sample_rate
         self._channels = channels
-        self._input_device = resolve_device(input_device, "input")
+        self._input_device = resolve_compatible_device(
+            input_device,
+            "input",
+            samplerate=sample_rate,
+            channels=channels,
+        )
         self._queue: queue.Queue[bytes] = queue.Queue(maxsize=50)
         self._on_recognition = on_recognition
 
