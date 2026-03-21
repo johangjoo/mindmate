@@ -7,8 +7,12 @@ from collections.abc import Callable
 
 import sounddevice as sd
 
-from audio.contracts import AudioChunk, AudioFormat
-from audio.device_resolver import resolve_device
+try:
+    from audio.contracts import AudioChunk, AudioFormat
+    from audio.device_resolver import resolve_device
+except ModuleNotFoundError:
+    from src.audio.contracts import AudioChunk, AudioFormat
+    from src.audio.device_resolver import resolve_device
 
 
 class SoundDeviceAudioIO:

@@ -11,7 +11,10 @@ from typing import Callable
 import sounddevice as sd
 from vosk import KaldiRecognizer, Model
 
-from audio.device_resolver import resolve_device
+try:
+    from audio.device_resolver import resolve_device
+except ModuleNotFoundError:
+    from src.audio.device_resolver import resolve_device
 
 
 class VoskWakeWordDetector:
