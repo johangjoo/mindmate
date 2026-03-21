@@ -44,13 +44,14 @@ class VoskWakeWordDetector:
             requested_sample_rate=sample_rate,
             channels=channels,
         )
+        self._grammar = json.dumps([*wake_phrases, "[unk]"], ensure_ascii=False)
         self._queue: queue.Queue[bytes] = queue.Queue(maxsize=50)
         self._on_recognition = on_recognition
         self._resample_state: tuple[bytes, int] | None = None
 
     async def wait_for_wake_phrase(self) -> str:
         self._reset_runtime_state()
-        recognizer = KaldiRecognizer(self._model, self._sample_rate)
+        recognizer = KaldiRecognizer(self._model, self._sample_rate, self._grammar)
 
         with sd.RawInputStream(
             samplerate=self._capture_sample_rate,
