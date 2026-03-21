@@ -35,6 +35,12 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
+라즈베리파이에서는 `openWakeWord`의 Linux 의존성(`tflite-runtime`) 때문에 일반 `requirements.txt` 설치가 실패할 수 있습니다. 이 프로젝트는 `onnx` 경로만 쓰므로 라즈베리파이에서는 아래 스크립트를 사용합니다.
+
+```bash
+bash ./scripts/install_openwakeword_rpi.sh
+```
+
 3. `openWakeWord` 커스텀 모델 준비
 
 `settings/assistant_profile.json`의 `wake_model_paths`에 들어 있는 경로에 커스텀 `.onnx` 또는 `.tflite` 모델 파일을 두어야 합니다.
