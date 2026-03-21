@@ -1,0 +1,83 @@
+from __future__ import annotations
+
+import json
+import os
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any
+
+from dotenv import load_dotenv
+
+
+load_dotenv()
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+ASSISTANT_PROFILE_PATH = PROJECT_ROOT / "settings" / "assistant_profile.json"
+
+
+@dataclass(slots=True, frozen=True)
+class AssistantProfile:
+    name: str
+    voice: str
+    language: str
+    sample_rate: int
+    chunk_ms: int
+    transcription_prompt: str
+    instructions: str
+
+
+@dataclass(slots=True, frozen=True)
+class AppConfig:
+    api_key: str
+    model: str
+    profile: AssistantProfile
+
+
+def load_config() -> AppConfig:
+    api_key = os.getenv("OPENAI_API_KEY")
+    if not api_key:
+        raise RuntimeError(
+            "OPENAI_API_KEY가 필요합니다. .env.example을 .env로 복사한 뒤 값을 넣어주세요."
+        )
+
+    profile = load_assistant_profile()
+
+    return AppConfig(
+        api_key=api_key,
+        model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime"),
+        profile=profile,
+    )
+
+
+def load_assistant_profile() -> AssistantProfile:
+    if not ASSISTANT_PROFILE_PATH.exists():
+        raise RuntimeError(
+            f"초기설정 파일이 없습니다: {ASSISTANT_PROFILE_PATH}. "
+            "settings/assistant_profile.json 파일을 확인해주세요."
+        )
+
+    raw = ASSISTANT_PROFILE_PATH.read_text(encoding="utf-8")
+    data = json.loads(raw)
+    return AssistantProfile(
+        name=read_required_string(data, "name"),
+        voice=read_required_string(data, "voice"),
+        language=read_required_string(data, "language"),
+        sample_rate=read_required_int(data, "sample_rate"),
+        chunk_ms=read_required_int(data, "chunk_ms"),
+        transcription_prompt=read_required_string(data, "transcription_prompt"),
+        instructions=read_required_string(data, "instructions"),
+    )
+
+
+def read_required_string(data: dict[str, Any], key: str) -> str:
+    value = data.get(key)
+    if not isinstance(value, str) or not value.strip():
+        raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 비어 있거나 문자열이 아닙니다.")
+    return value.strip()
+
+
+def read_required_int(data: dict[str, Any], key: str) -> int:
+    value = data.get(key)
+    if not isinstance(value, int):
+        raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 정수가 아닙니다.")
+    return value

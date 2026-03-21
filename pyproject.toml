@@ -1,0 +1,15 @@
+[project]
+name = "mindmate"
+version = "0.1.0"
+description = "Local-first Mindmate prototype for OpenAI Realtime API integration."
+readme = "README.md"
+requires-python = "==3.12.10"
+dependencies = [
+  "python-dotenv==1.1.1",
+  "sounddevice==0.5.5",
+  "websockets==15.0.1",
+]
+
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
