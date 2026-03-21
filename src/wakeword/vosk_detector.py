@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import audioop
 import json
 import queue
 import re
@@ -39,20 +40,20 @@ class VoskWakeWordDetector:
         self._wake_phrases = tuple(normalize_text(item) for item in wake_phrases)
         self._sample_rate = sample_rate
         self._channels = channels
-        self._input_device = resolve_compatible_device(
-            input_device,
-            "input",
-            samplerate=sample_rate,
+        self._capture_sample_rate, self._input_device = choose_input_stream_settings(
+            requested_device=input_device,
+            requested_sample_rate=sample_rate,
             channels=channels,
         )
         self._queue: queue.Queue[bytes] = queue.Queue(maxsize=50)
         self._on_recognition = on_recognition
+        self._resample_state: tuple[bytes, int] | None = None
 
     async def wait_for_wake_phrase(self) -> str:
         recognizer = KaldiRecognizer(self._model, self._sample_rate)
 
         with sd.RawInputStream(
-            samplerate=self._sample_rate,
+            samplerate=self._capture_sample_rate,
             channels=self._channels,
             dtype="int16",
             blocksize=4000,
@@ -61,6 +62,16 @@ class VoskWakeWordDetector:
         ):
             while True:
                 audio_bytes = await asyncio.to_thread(self._queue.get)
+                if self._capture_sample_rate != self._sample_rate:
+                    audio_bytes, self._resample_state = audioop.ratecv(
+                        audio_bytes,
+                        2,
+                        self._channels,
+                        self._capture_sample_rate,
+                        self._sample_rate,
+                        self._resample_state,
+                    )
+
                 if recognizer.AcceptWaveform(audio_bytes):
                     phrase = match_wake_phrase(
                         recognizer.Result(),
@@ -129,3 +140,41 @@ def is_match(candidate: str, phrase: str) -> bool:
 def normalize_text(text: str) -> str:
     lowered = text.lower()
     return re.sub(r"[^0-9a-zA-Z가-힣]+", "", lowered)
+
+
+def choose_input_stream_settings(
+    requested_device: int | str | None,
+    requested_sample_rate: int,
+    channels: int,
+) -> tuple[int, int | str | None]:
+    common_capture_rates = [requested_sample_rate, 48000, 44100, 32000, 22050, 16000]
+    unique_rates: list[int] = []
+
+    for rate in common_capture_rates:
+        if rate not in unique_rates:
+            unique_rates.append(rate)
+
+    for rate in unique_rates:
+        candidate = resolve_compatible_device(
+            requested_device,
+            "input",
+            samplerate=rate,
+            channels=channels,
+        )
+        try:
+            sd.check_input_settings(
+                device=candidate,
+                channels=channels,
+                dtype="int16",
+                samplerate=rate,
+            )
+            return rate, candidate
+        except Exception:
+            continue
+
+    return requested_sample_rate, resolve_compatible_device(
+        requested_device,
+        "input",
+        samplerate=requested_sample_rate,
+        channels=channels,
+    )
