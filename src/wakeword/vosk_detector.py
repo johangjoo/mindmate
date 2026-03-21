@@ -5,7 +5,6 @@ import audioop
 import json
 import queue
 import re
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Callable
 
@@ -50,6 +49,7 @@ class VoskWakeWordDetector:
         self._resample_state: tuple[bytes, int] | None = None
 
     async def wait_for_wake_phrase(self) -> str:
+        self._reset_runtime_state()
         recognizer = KaldiRecognizer(self._model, self._sample_rate)
 
         with sd.RawInputStream(
@@ -98,6 +98,14 @@ class VoskWakeWordDetector:
         except queue.Full:
             pass
 
+    def _reset_runtime_state(self) -> None:
+        self._resample_state = None
+        while not self._queue.empty():
+            try:
+                self._queue.get_nowait()
+            except queue.Empty:
+                break
+
 
 def match_wake_phrase(
     result_json: str,
@@ -119,22 +127,29 @@ def match_wake_phrase(
         kind = "final" if "text" in payload else "partial"
         on_recognition(kind, raw_candidate)
 
+    is_partial = "partial" in payload and "text" not in payload
+
     for phrase in normalized_phrases:
-        if is_match(normalized_candidate, phrase):
+        if is_match(normalized_candidate, phrase, is_partial=is_partial):
             return phrase
 
     return None
 
 
-def is_match(candidate: str, phrase: str) -> bool:
+def is_match(candidate: str, phrase: str, is_partial: bool) -> bool:
     if not candidate or not phrase:
         return False
 
-    if phrase in candidate or candidate in phrase:
+    if is_partial:
+        return candidate == phrase
+
+    if candidate == phrase:
         return True
 
-    similarity = SequenceMatcher(None, candidate, phrase).ratio()
-    return similarity >= 0.72
+    if len(candidate) < len(phrase):
+        return False
+
+    return candidate.endswith(phrase) and len(candidate) <= len(phrase) + 1
 
 
 def normalize_text(text: str) -> str:
