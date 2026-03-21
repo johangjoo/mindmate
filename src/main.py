@@ -6,28 +6,48 @@ from audio.sounddevice_io import SoundDeviceAudioIO
 from config import load_config
 from console_session import run_console_session
 from realtime_client import RealtimeClient, RealtimeClientOptions
+from wakeword.vosk_detector import VoskWakeWordDetector
 
 
-# 프로그램 시작점입니다.
-# 설정을 읽고 Realtime 클라이언트와 오디오 입출력 계층을 만든 뒤,
-# 실제 실행 루프를 console_session으로 넘깁니다.
 async def _main() -> None:
     config = load_config()
-    client = RealtimeClient(
-        RealtimeClientOptions(
-            api_key=config.api_key,
-            model=config.model,
-            voice=config.profile.voice,
-            instructions=config.profile.instructions,
-            language=config.profile.language,
-            transcription_prompt=config.profile.transcription_prompt,
+    wake_detector = VoskWakeWordDetector(
+        model_path=config.profile.wake_model_path,
+        wake_phrases=config.profile.wake_aliases,
+        sample_rate=config.profile.wake_sample_rate,
+    )
+
+    print(f"[대기 모드] 호출어를 기다리는 중: {', '.join(config.profile.wake_phrases)}")
+
+    while True:
+        detected_phrase = await wake_detector.wait_for_wake_phrase()
+        print(f"[웨이크워드 감지] {detected_phrase}")
+
+        client = RealtimeClient(
+            RealtimeClientOptions(
+                api_key=config.api_key,
+                model=config.model,
+                voice=config.profile.voice,
+                instructions=config.profile.instructions,
+                language=config.profile.language,
+                transcription_prompt=config.profile.transcription_prompt,
+            )
         )
-    )
-    audio_io = SoundDeviceAudioIO(
-        sample_rate=config.profile.sample_rate,
-        chunk_ms=config.profile.chunk_ms,
-    )
-    await run_console_session(client, audio_io)
+        audio_io = SoundDeviceAudioIO(
+            sample_rate=config.profile.sample_rate,
+            chunk_ms=config.profile.chunk_ms,
+        )
+
+        reason = await run_console_session(
+            client,
+            audio_io,
+            idle_timeout_seconds=config.profile.awake_idle_seconds,
+        )
+
+        if reason == "exit":
+            break
+
+        print(f"[대기 모드] 호출어를 기다리는 중: {', '.join(config.profile.wake_phrases)}")
 
 
 if __name__ == "__main__":

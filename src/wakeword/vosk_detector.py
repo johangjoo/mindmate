@@ -1,0 +1,118 @@
+from __future__ import annotations
+
+import asyncio
+import json
+import queue
+import re
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Callable
+
+import sounddevice as sd
+from vosk import KaldiRecognizer, Model
+
+
+class VoskWakeWordDetector:
+    # 로컬 마이크 입력만으로 호출어를 감지하는 대기 모드 감지기입니다.
+    # Realtime 연결 없이 동작하므로 평소 대기 상태 비용을 줄일 수 있습니다.
+    def __init__(
+        self,
+        model_path: Path,
+        wake_phrases: tuple[str, ...],
+        sample_rate: int = 16000,
+        channels: int = 1,
+        on_recognition: Callable[[str, str], None] | None = None,
+    ) -> None:
+        if not model_path.exists():
+            raise RuntimeError(
+                f"웨이크워드 모델이 없습니다: {model_path}\n"
+                "Vosk 한국어 모델을 다운로드한 뒤 경로를 맞춰주세요."
+            )
+
+        self._model = Model(str(model_path))
+        self._wake_phrases = tuple(normalize_text(item) for item in wake_phrases)
+        self._sample_rate = sample_rate
+        self._channels = channels
+        self._queue: queue.Queue[bytes] = queue.Queue(maxsize=50)
+        self._on_recognition = on_recognition
+
+    async def wait_for_wake_phrase(self) -> str:
+        recognizer = KaldiRecognizer(self._model, self._sample_rate)
+
+        with sd.RawInputStream(
+            samplerate=self._sample_rate,
+            channels=self._channels,
+            dtype="int16",
+            blocksize=4000,
+            callback=self._on_audio,
+        ):
+            while True:
+                audio_bytes = await asyncio.to_thread(self._queue.get)
+                if recognizer.AcceptWaveform(audio_bytes):
+                    phrase = match_wake_phrase(
+                        recognizer.Result(),
+                        self._wake_phrases,
+                        self._on_recognition,
+                    )
+                    if phrase:
+                        return phrase
+                else:
+                    phrase = match_wake_phrase(
+                        recognizer.PartialResult(),
+                        self._wake_phrases,
+                        self._on_recognition,
+                    )
+                    if phrase:
+                        return phrase
+
+    def _on_audio(self, indata: bytes, frames: int, time_info: object, status: sd.CallbackFlags) -> None:
+        if status:
+            return
+
+        try:
+            self._queue.put_nowait(bytes(indata))
+        except queue.Full:
+            pass
+
+
+def match_wake_phrase(
+    result_json: str,
+    normalized_phrases: tuple[str, ...],
+    on_recognition: Callable[[str, str], None] | None = None,
+) -> str | None:
+    try:
+        payload = json.loads(result_json)
+    except json.JSONDecodeError:
+        return None
+
+    raw_candidate = str(payload.get("text") or payload.get("partial") or "").strip()
+    normalized_candidate = normalize_text(raw_candidate)
+
+    if not normalized_candidate:
+        return None
+
+    if on_recognition is not None:
+        kind = "final" if "text" in payload else "partial"
+        on_recognition(kind, raw_candidate)
+
+    for phrase in normalized_phrases:
+        if is_match(normalized_candidate, phrase):
+            return phrase
+
+    return None
+
+
+def is_match(candidate: str, phrase: str) -> bool:
+    if not candidate or not phrase:
+        return False
+
+    if phrase in candidate or candidate in phrase:
+        return True
+
+    similarity = SequenceMatcher(None, candidate, phrase).ratio()
+    return similarity >= 0.72
+
+
+def normalize_text(text: str) -> str:
+    lowered = text.lower()
+    return re.sub(r"[^0-9a-zA-Z가-힣]+", "", lowered)

@@ -4,15 +4,20 @@ import asyncio
 import base64
 import time
 from collections.abc import Callable
-from typing import Any
+from typing import Any, Literal
 
 from audio.sounddevice_io import SoundDeviceAudioIO
 from realtime_client import RealtimeClient
 
 
-# 사용자 음성 입력과 모델 음성 출력을 연결하는 콘솔 실행 루프입니다.
-# 이 파일은 콘솔 로그와 프로그램 수명주기를 담당하고, 실제 API 통신은 realtime_client에 맡깁니다.
-async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudioIO) -> None:
+SessionExitReason = Literal["sleep", "exit"]
+
+
+async def run_console_session(
+    client: RealtimeClient,
+    audio_io: SoundDeviceAudioIO,
+    idle_timeout_seconds: int,
+) -> SessionExitReason:
     print("OpenAI Realtime API에 연결 중입니다...")
     await client.connect()
 
@@ -22,21 +27,22 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
     print("연결되었습니다. 마이크 입력을 실시간으로 전송합니다.")
     print("사용자 발화 전사와 모델 응답 전사를 콘솔에 출력합니다.")
     print("모델 오디오는 기본 스피커로 재생됩니다.")
-    print("/exit 를 입력하면 세션을 종료합니다.")
+    print("/sleep 를 입력하면 다시 대기 모드로 돌아갑니다.")
+    print("/exit 를 입력하면 프로그램을 종료합니다.")
 
     last_user_text = ""
     assistant_audio_line_open = False
     assistant_text_line_open = False
     assistant_block_until = 0.0
     playback_cooldown_seconds = 0.6
+    last_activity_at = time.monotonic()
 
-    # 서버 이벤트 중 현재 콘솔에서 필요한 것만 처리합니다.
-    # 사용자 전사, 모델 전사, 모델 텍스트, 모델 오디오, 에러를 화면에 반영합니다.
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
         nonlocal assistant_audio_line_open
         nonlocal assistant_text_line_open
         nonlocal assistant_block_until
+        nonlocal last_activity_at
 
         event_type = str(event.get("type", ""))
 
@@ -45,6 +51,7 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
 
         if event_type == "input_audio_buffer.speech_started":
             audio_io.clear_output_audio()
+            last_activity_at = time.monotonic()
             print("\n[사용자 발화 감지]")
             return
 
@@ -52,6 +59,7 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
             segment_text = str(event.get("text", "")).strip()
             if segment_text and segment_text != last_user_text:
                 last_user_text = segment_text
+                last_activity_at = time.monotonic()
                 print(f"\n사용자> {segment_text}")
             return
 
@@ -59,6 +67,7 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
             transcript = str(event.get("transcript", "")).strip()
             if transcript and transcript != last_user_text:
                 last_user_text = transcript
+                last_activity_at = time.monotonic()
                 print(f"\n사용자> {transcript}")
             return
 
@@ -71,12 +80,14 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
             if delta:
                 audio_duration = audio_io.queue_output_audio(base64.b64decode(delta))
                 now = time.monotonic()
+                last_activity_at = now
                 assistant_block_until = max(assistant_block_until, now) + audio_duration
             return
 
         if event_type == "response.output_audio_transcript.delta":
             delta = str(event.get("delta", ""))
             if delta:
+                last_activity_at = time.monotonic()
                 if not assistant_audio_line_open:
                     print("\nassistant> ", end="", flush=True)
                     assistant_audio_line_open = True
@@ -90,11 +101,13 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
             elif assistant_audio_line_open:
                 print("", flush=True)
             assistant_audio_line_open = False
+            last_activity_at = time.monotonic()
             return
 
         if event_type == "response.output_text.delta":
             delta = str(event.get("delta", ""))
             if delta:
+                last_activity_at = time.monotonic()
                 if not assistant_text_line_open and not assistant_audio_line_open:
                     print("\nassistant> ", end="", flush=True)
                     assistant_text_line_open = True
@@ -108,6 +121,7 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
             elif assistant_text_line_open:
                 print("", flush=True)
             assistant_text_line_open = False
+            last_activity_at = time.monotonic()
             return
 
         if event_type == "response.done":
@@ -121,14 +135,12 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
                 + audio_io.get_buffered_output_duration()
                 + playback_cooldown_seconds,
             )
+            last_activity_at = time.monotonic()
             return
 
         if event_type == "error":
             print(f"\n[서버 오류] {event}")
 
-    # 수신 루프는 백그라운드에서 돌리고,
-    # 업링크 루프는 마이크 입력을 받아 서버로 보내며,
-    # 메인 루프는 종료 명령만 처리합니다.
     receiver_task = asyncio.create_task(client.receive_forever(handle_event))
     uplink_task = asyncio.create_task(
         stream_microphone_audio(
@@ -140,16 +152,29 @@ async def run_console_session(client: RealtimeClient, audio_io: SoundDeviceAudio
 
     try:
         while True:
+            if time.monotonic() - last_activity_at >= idle_timeout_seconds:
+                print("\n[대화 종료] 일정 시간 입력이 없어 대기 모드로 돌아갑니다.")
+                return "sleep"
+
             try:
-                line = await asyncio.to_thread(input, "\ncommand> ")
+                line = await asyncio.wait_for(
+                    asyncio.to_thread(input, "\ncommand> "),
+                    timeout=0.5,
+                )
+            except asyncio.TimeoutError:
+                continue
             except EOFError:
-                print("\n입력이 종료되어 세션을 정리합니다.")
-                break
+                print("\n입력이 종료되어 프로그램을 정리합니다.")
+                return "exit"
+
             line = line.strip()
             if not line:
                 continue
+            if line == "/sleep":
+                print("\n[대화 종료] 수동으로 대기 모드로 돌아갑니다.")
+                return "sleep"
             if line == "/exit":
-                break
+                return "exit"
     finally:
         receiver_task.cancel()
         uplink_task.cancel()
@@ -163,8 +188,6 @@ async def stream_microphone_audio(
     audio_io: SoundDeviceAudioIO,
     should_block_microphone: Callable[[], bool],
 ) -> None:
-    # 마이크에서 들어오는 PCM16 청크를 계속 Realtime 입력 버퍼로 전송합니다.
-    # assistant 음성이 재생 중이면 업로드를 잠시 막아 에코 루프를 줄입니다.
     while True:
         chunk = await audio_io.read_input_chunk()
         if should_block_microphone():

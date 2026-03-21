@@ -22,6 +22,11 @@ class AssistantProfile:
     language: str
     sample_rate: int
     chunk_ms: int
+    wake_phrases: tuple[str, ...]
+    wake_aliases: tuple[str, ...]
+    wake_model_path: Path
+    wake_sample_rate: int
+    awake_idle_seconds: int
     transcription_prompt: str
     instructions: str
 
@@ -58,12 +63,19 @@ def load_assistant_profile() -> AssistantProfile:
 
     raw = ASSISTANT_PROFILE_PATH.read_text(encoding="utf-8")
     data = json.loads(raw)
+    wake_model_path = PROJECT_ROOT / read_required_string(data, "wake_model_path")
+
     return AssistantProfile(
         name=read_required_string(data, "name"),
         voice=read_required_string(data, "voice"),
         language=read_required_string(data, "language"),
         sample_rate=read_required_int(data, "sample_rate"),
         chunk_ms=read_required_int(data, "chunk_ms"),
+        wake_phrases=tuple(read_required_string_list(data, "wake_phrases")),
+        wake_aliases=tuple(read_required_string_list(data, "wake_aliases")),
+        wake_model_path=wake_model_path,
+        wake_sample_rate=read_required_int(data, "wake_sample_rate"),
+        awake_idle_seconds=read_required_int(data, "awake_idle_seconds"),
         transcription_prompt=read_required_string(data, "transcription_prompt"),
         instructions=read_required_string(data, "instructions"),
     )
@@ -81,3 +93,16 @@ def read_required_int(data: dict[str, Any], key: str) -> int:
     if not isinstance(value, int):
         raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 정수가 아닙니다.")
     return value
+
+
+def read_required_string_list(data: dict[str, Any], key: str) -> list[str]:
+    value = data.get(key)
+    if not isinstance(value, list) or not value:
+        raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 비어 있거나 배열이 아닙니다.")
+
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise RuntimeError(f"assistant_profile.json의 '{key}' 항목에 빈 문자열이 있습니다.")
+        result.append(item.strip())
+    return result
