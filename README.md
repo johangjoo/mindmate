@@ -5,9 +5,9 @@
 ## 현재 구조
 
 - 웨이크워드는 `openWakeWord` 기반입니다.
-- 한국어 호출어는 `openWakeWord` 기본 모델이 아니라 커스텀 모델 파일이 필요합니다.
+- 한국어 호출어는 기본 제공 모델이 없어서 커스텀 모델 파일이 필요합니다.
 - 대화 중 음성 입출력은 OpenAI Realtime API로 처리합니다.
-- 라즈베리파이에서는 `PipeWire/PulseAudio echo-cancel` 가상 장치를 기본 입력/출력으로 두고 쓰는 구성을 권장합니다.
+- Raspberry Pi에서는 `PipeWire/PulseAudio echo-cancel` 가상 장치를 기본 입력/출력으로 쓰는 구성을 권장합니다.
 
 ## 설정 파일
 
@@ -16,7 +16,7 @@
 - `settings/assistant_profile.json`
   - 캐릭터 설정
   - 오디오 설정
-  - 웨이크워드 표시 문구
+  - 웨이크워드 호출어
   - `openWakeWord` 모델 경로와 감도 설정
 
 ## 실행 전 준비
@@ -35,7 +35,7 @@ python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-라즈베리파이에서는 `openWakeWord`의 Linux 의존성(`tflite-runtime`) 때문에 일반 `requirements.txt` 설치가 실패할 수 있습니다. 이 프로젝트는 `onnx` 경로만 쓰므로 라즈베리파이에서는 아래 스크립트를 사용합니다.
+Raspberry Pi에서는 `openWakeWord`의 Linux 의존성(`tflite-runtime`) 때문에 일반 설치가 실패할 수 있습니다. 이 프로젝트는 `onnx` 경로만 사용하므로, Raspberry Pi에서는 아래 스크립트로 설치합니다.
 
 ```bash
 bash ./scripts/install_openwakeword_rpi.sh
@@ -43,7 +43,7 @@ bash ./scripts/install_openwakeword_rpi.sh
 
 3. `openWakeWord` 커스텀 모델 준비
 
-`settings/assistant_profile.json`의 `wake_model_paths`에 들어 있는 경로에 커스텀 `.onnx` 또는 `.tflite` 모델 파일을 두어야 합니다.
+`settings/assistant_profile.json`의 `wake_model_paths`에 들어 있는 경로에 커스텀 `.onnx` 모델 파일을 넣어야 합니다.
 
 예시:
 
@@ -62,7 +62,7 @@ python .\src\main.py
 실행 흐름:
 
 1. 대기 모드에서 호출어를 기다립니다.
-2. 예: `민드야`
+2. 호출어 `마인드메이트` 또는 `마인드 메이트`를 말합니다.
 3. 호출어가 감지되면 Realtime 대화 모드로 들어갑니다.
 4. 일정 시간 입력이 없으면 다시 대기 모드로 돌아갑니다.
 

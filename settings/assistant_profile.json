@@ -9,11 +9,9 @@
   "input_device": "default",
   "output_device": "default",
   "wake_phrases": [
-    "민드야",
     "마인드메이트"
   ],
   "wake_aliases": [
-    "민드야",
     "마인드메이트",
     "마인드 메이트"
   ],
