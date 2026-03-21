@@ -11,6 +11,7 @@ from wakeword.vosk_detector import VoskWakeWordDetector
 
 async def _main() -> None:
     config = load_config()
+    barge_in_enabled = config.profile.aec_enabled and config.profile.barge_in_enabled
     wake_detector = VoskWakeWordDetector(
         model_path=config.profile.wake_model_path,
         wake_phrases=config.profile.wake_aliases,
@@ -32,6 +33,7 @@ async def _main() -> None:
                 instructions=config.profile.instructions,
                 language=config.profile.language,
                 transcription_prompt=config.profile.transcription_prompt,
+                barge_in_enabled=barge_in_enabled,
             )
         )
         audio_io = SoundDeviceAudioIO(
@@ -45,6 +47,7 @@ async def _main() -> None:
             client,
             audio_io,
             idle_timeout_seconds=config.profile.awake_idle_seconds,
+            barge_in_enabled=barge_in_enabled,
         )
 
         if reason == "exit":

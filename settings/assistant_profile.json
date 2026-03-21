@@ -4,6 +4,8 @@
   "language": "ko",
   "sample_rate": 24000,
   "chunk_ms": 100,
+  "aec_enabled": true,
+  "barge_in_enabled": true,
   "input_device": "plughw:2,0",
   "output_device": "plughw:3,0",
   "wake_phrases": [

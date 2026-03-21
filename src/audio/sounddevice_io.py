@@ -53,6 +53,7 @@ class SoundDeviceAudioIO:
         self._status_callback: Callable[[str], None] | None = None
         self._input_resample_state: tuple[bytes, int] | None = None
         self._output_resample_state: tuple[bytes, int] | None = None
+        self._played_output_bytes = 0
 
         self._input_stream = sd.RawInputStream(
             samplerate=self._input_sample_rate,
@@ -112,6 +113,7 @@ class SoundDeviceAudioIO:
     def clear_output_audio(self) -> None:
         with self._playback_lock:
             self._playback_buffer.clear()
+        self._output_resample_state = None
 
     def get_buffered_output_duration(self) -> float:
         with self._playback_lock:
@@ -119,6 +121,16 @@ class SoundDeviceAudioIO:
 
         bytes_per_second = self._output_sample_rate * self.format.channels * 2
         return buffered_bytes / bytes_per_second
+
+    def get_played_output_duration_ms(self) -> int:
+        bytes_per_second = self._output_sample_rate * self.format.channels * 2
+        if bytes_per_second <= 0:
+            return 0
+        return int((self._played_output_bytes / bytes_per_second) * 1000)
+
+    def reset_output_tracking(self) -> None:
+        self._played_output_bytes = 0
+        self._output_resample_state = None
 
     def set_status_callback(self, callback: Callable[[str], None]) -> None:
         self._status_callback = callback
@@ -166,6 +178,7 @@ class SoundDeviceAudioIO:
                 take = min(required_bytes, len(self._playback_buffer))
                 chunk = bytes(self._playback_buffer[:take]) + bytes(required_bytes - take)
                 del self._playback_buffer[:take]
+                self._played_output_bytes += take
 
         outdata[:] = chunk
 

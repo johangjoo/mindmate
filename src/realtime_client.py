@@ -22,6 +22,7 @@ class RealtimeClientOptions:
     language: str
     transcription_prompt: str
     instructions: str
+    barge_in_enabled: bool
 
 
 class RealtimeClient:
@@ -65,7 +66,7 @@ class RealtimeClient:
                             "turn_detection": {
                                 "type": "server_vad",
                                 "create_response": True,
-                                "interrupt_response": False,
+                                "interrupt_response": self._options.barge_in_enabled,
                                 "prefix_padding_ms": 300,
                                 "silence_duration_ms": 500,
                             },
@@ -93,6 +94,21 @@ class RealtimeClient:
             {
                 "type": "input_audio_buffer.append",
                 "audio": base64.b64encode(pcm16).decode("ascii"),
+            }
+        )
+
+    async def truncate_conversation_item(
+        self,
+        item_id: str,
+        content_index: int,
+        audio_end_ms: int,
+    ) -> None:
+        await self.send_event(
+            {
+                "type": "conversation.item.truncate",
+                "item_id": item_id,
+                "content_index": content_index,
+                "audio_end_ms": max(0, audio_end_ms),
             }
         )
 

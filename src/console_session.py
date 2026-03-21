@@ -17,6 +17,7 @@ async def run_console_session(
     client: RealtimeClient,
     audio_io: SoundDeviceAudioIO,
     idle_timeout_seconds: int,
+    barge_in_enabled: bool,
 ) -> SessionExitReason:
     print("OpenAI Realtime API에 연결 중입니다...")
     await client.connect()
@@ -35,14 +36,17 @@ async def run_console_session(
     assistant_text_line_open = False
     assistant_block_until = 0.0
     playback_cooldown_seconds = 0.6
+    current_assistant_item_id: str | None = None
+    current_assistant_content_index = 0
     last_activity_at = time.monotonic()
 
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
         nonlocal assistant_audio_line_open
         nonlocal assistant_text_line_open
-        nonlocal assistant_block_until
         nonlocal last_activity_at
+        nonlocal current_assistant_item_id
+        nonlocal current_assistant_content_index
 
         event_type = str(event.get("type", ""))
 
@@ -50,7 +54,17 @@ async def run_console_session(
             return
 
         if event_type == "input_audio_buffer.speech_started":
-            audio_io.clear_output_audio()
+            if barge_in_enabled and current_assistant_item_id is not None:
+                played_ms = audio_io.get_played_output_duration_ms()
+                audio_io.clear_output_audio()
+                await client.truncate_conversation_item(
+                    item_id=current_assistant_item_id,
+                    content_index=current_assistant_content_index,
+                    audio_end_ms=played_ms,
+                )
+                audio_io.reset_output_tracking()
+                current_assistant_item_id = None
+                current_assistant_content_index = 0
             last_activity_at = time.monotonic()
             print("\n[사용자 발화 감지]")
             return
@@ -78,11 +92,18 @@ async def run_console_session(
         if event_type == "response.output_audio.delta":
             delta = str(event.get("delta", ""))
             if delta:
+                item_id = str(event.get("item_id", "")).strip() or None
+                content_index = int(event.get("content_index", 0))
+                if item_id and item_id != current_assistant_item_id:
+                    current_assistant_item_id = item_id
+                    current_assistant_content_index = content_index
+                    audio_io.reset_output_tracking()
                 audio_duration = audio_io.queue_output_audio(base64.b64decode(delta))
                 now = time.monotonic()
                 last_activity_at = now
-                assistant_block_until = max(assistant_block_until, now) + audio_duration
-            return
+                if not barge_in_enabled:
+                    assistant_block_until = max(assistant_block_until, now) + audio_duration
+                return
 
         if event_type == "response.output_audio_transcript.delta":
             delta = str(event.get("delta", ""))
@@ -129,12 +150,13 @@ async def run_console_session(
                 print("", flush=True)
             assistant_audio_line_open = False
             assistant_text_line_open = False
-            assistant_block_until = max(
-                assistant_block_until,
-                time.monotonic()
-                + audio_io.get_buffered_output_duration()
-                + playback_cooldown_seconds,
-            )
+            if not barge_in_enabled:
+                assistant_block_until = max(
+                    assistant_block_until,
+                    time.monotonic()
+                    + audio_io.get_buffered_output_duration()
+                    + playback_cooldown_seconds,
+                )
             last_activity_at = time.monotonic()
             return
 
@@ -146,7 +168,11 @@ async def run_console_session(
         stream_microphone_audio(
             client,
             audio_io,
-            should_block_microphone=lambda: time.monotonic() < assistant_block_until,
+            should_block_microphone=(
+                (lambda: False)
+                if barge_in_enabled
+                else (lambda: time.monotonic() < assistant_block_until)
+            ),
         )
     )
 

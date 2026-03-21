@@ -22,6 +22,8 @@ class AssistantProfile:
     language: str
     sample_rate: int
     chunk_ms: int
+    aec_enabled: bool
+    barge_in_enabled: bool
     input_device: str
     output_device: str
     wake_phrases: tuple[str, ...]
@@ -73,6 +75,8 @@ def load_assistant_profile() -> AssistantProfile:
         language=read_required_string(data, "language"),
         sample_rate=read_required_int(data, "sample_rate"),
         chunk_ms=read_required_int(data, "chunk_ms"),
+        aec_enabled=read_optional_bool(data, "aec_enabled", default=False),
+        barge_in_enabled=read_optional_bool(data, "barge_in_enabled", default=False),
         input_device=read_required_string(data, "input_device"),
         output_device=read_required_string(data, "output_device"),
         wake_phrases=tuple(read_required_string_list(data, "wake_phrases")),
@@ -110,3 +114,10 @@ def read_required_string_list(data: dict[str, Any], key: str) -> list[str]:
             raise RuntimeError(f"assistant_profile.json의 '{key}' 항목에 빈 문자열이 있습니다.")
         result.append(item.strip())
     return result
+
+
+def read_optional_bool(data: dict[str, Any], key: str, default: bool) -> bool:
+    value = data.get(key, default)
+    if not isinstance(value, bool):
+        raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 bool이 아닙니다.")
+    return value
