@@ -15,6 +15,7 @@ async def _main() -> None:
         model_path=config.profile.wake_model_path,
         wake_phrases=config.profile.wake_aliases,
         sample_rate=config.profile.wake_sample_rate,
+        input_device=config.profile.input_device,
     )
 
     print(f"[대기 모드] 호출어를 기다리는 중: {', '.join(config.profile.wake_phrases)}")

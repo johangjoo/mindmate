@@ -8,6 +8,7 @@ from collections.abc import Callable
 import sounddevice as sd
 
 from audio.contracts import AudioChunk, AudioFormat
+from audio.device_resolver import resolve_device
 
 
 class SoundDeviceAudioIO:
@@ -32,13 +33,15 @@ class SoundDeviceAudioIO:
         self._playback_buffer = bytearray()
         self._playback_lock = threading.Lock()
         self._status_callback: Callable[[str], None] | None = None
+        resolved_input_device = resolve_device(input_device, "input")
+        resolved_output_device = resolve_device(output_device, "output")
 
         self._input_stream = sd.RawInputStream(
             samplerate=sample_rate,
             channels=channels,
             dtype="int16",
             blocksize=self._chunk_frames,
-            device=input_device,
+            device=resolved_input_device,
             callback=self._on_input,
         )
         self._output_stream = sd.RawOutputStream(
@@ -46,7 +49,7 @@ class SoundDeviceAudioIO:
             channels=channels,
             dtype="int16",
             blocksize=self._chunk_frames,
-            device=output_device,
+            device=resolved_output_device,
             callback=self._on_output,
         )
 

@@ -25,6 +25,7 @@ async def main() -> None:
         model_path=profile.wake_model_path,
         wake_phrases=profile.wake_aliases,
         sample_rate=profile.wake_sample_rate,
+        input_device=profile.input_device,
         on_recognition=print_recognition,
     )
 

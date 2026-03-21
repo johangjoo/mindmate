@@ -11,6 +11,8 @@ from typing import Callable
 import sounddevice as sd
 from vosk import KaldiRecognizer, Model
 
+from audio.device_resolver import resolve_device
+
 
 class VoskWakeWordDetector:
     # 로컬 마이크 입력만으로 호출어를 감지하는 대기 모드 감지기입니다.
@@ -21,6 +23,7 @@ class VoskWakeWordDetector:
         wake_phrases: tuple[str, ...],
         sample_rate: int = 16000,
         channels: int = 1,
+        input_device: int | str | None = None,
         on_recognition: Callable[[str, str], None] | None = None,
     ) -> None:
         if not model_path.exists():
@@ -33,6 +36,7 @@ class VoskWakeWordDetector:
         self._wake_phrases = tuple(normalize_text(item) for item in wake_phrases)
         self._sample_rate = sample_rate
         self._channels = channels
+        self._input_device = resolve_device(input_device, "input")
         self._queue: queue.Queue[bytes] = queue.Queue(maxsize=50)
         self._on_recognition = on_recognition
 
@@ -44,6 +48,7 @@ class VoskWakeWordDetector:
             channels=self._channels,
             dtype="int16",
             blocksize=4000,
+            device=self._input_device,
             callback=self._on_audio,
         ):
             while True:
