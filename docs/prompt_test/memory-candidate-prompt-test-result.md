@@ -77,13 +77,13 @@ category 허용값:
 
 ## 결과 :
 
-모델별로 3번씩 테스트 후 가장 좋은 결과물로 작성.
+모델별로 3번씩 테스트 후 가장 좋은 결과물로 작성.  
 각 모델들이 출력한 모양 그대로 작성함.
 
 ### gpt 5.4 mini :
 
-3번의 테스트 모두 비슷한 결과물을 출력함.
-OpenAI platform에서 gpt-5.4-mini 모델로 테스트 시행.
+3번의 테스트 모두 비슷한 결과물을 출력함.  
+OpenAI platform에서 gpt-5.4-mini 모델로 테스트 시행.  
 JSON 형식으로 출력됨.
 ```
 {
@@ -105,8 +105,8 @@ JSON 형식으로 출력됨.
 
 ### Gemini 3.1 flash lite :
 
-2번의 테스트 시행.
-google AI studio 에서 테스트 시행.
+2번의 테스트 시행.  
+google AI studio 에서 테스트 시행.  
 ```
 {
 "memory_candidates": [
@@ -123,8 +123,8 @@ google AI studio 에서 테스트 시행.
 
 ### Gemini 3.1 flash :
 ---
-1번의 테스트 시행
-google AI studio 에서 테스트 시행.
+1번의 테스트 시행  
+google AI studio 에서 테스트 시행.  
 ```
 {
 "memory_candidates": [
@@ -142,10 +142,10 @@ google AI studio 에서 테스트 시행.
 
 ### claude Haiku 4.5 :
 ---
-3번의 테스트 시행.
-Claud 공식 사이트에서 Haiku 4.5 모델로 테스트 시행.
-속도 빠름.
-JSON 형식으로 출력됨.
+3번의 테스트 시행.  
+Claud 공식 사이트에서 Haiku 4.5 모델로 테스트 시행.  
+속도 빠름.  
+JSON 형식으로 출력됨.  
 ```
 {
   "memory_candidates": [
