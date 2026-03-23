@@ -108,3 +108,42 @@ python -m pytest tests/test_main.py
 - `tests/`: 유닛 테스트 코드
 - `Dockerfile` & `docker-compose.yml`: 컨테이너 설정 파일
 - `requirements.txt`: 파이썬 패키지 의존성 리스트
+
+---
+
+## 📊 데이터베이스 모니터링
+
+Docker 컨테이너로 실행 중인 데이터베이스의 상태를 확인하는 방법입니다.
+
+### 1. 실시간 CLI 모니터링 (터미널)
+
+- **Redis (단기기억)**:
+  ```bash
+  # 실시간 유입되는 명령어 모니터링
+  docker exec -it mindmate-redis-1 redis-cli monitor
+  # 현재 저장된 모든 키 확인
+  docker exec -it mindmate-redis-1 redis-cli keys *
+  ```
+- **MongoDB (장기기억)**:
+  ```bash
+  # DB 실시간 통계 확인 (쿼리량, 메모리 등)
+  docker exec -it mindmate-mongodb-1 mongostat
+  # DB 쉘 직접 접속
+  docker exec -it mindmate-mongodb-1 mongosh
+  ```
+
+### 2. GUI 도구 (시각화)
+
+외부 포트가 개방되어 있으므로 아래 도구들을 통해 로컬에서 접속이 가능합니다.
+
+- **Redis**: [RedisInsight](https://redis.com/redis-explorer/redisinsight/) 활용 (Port: `6379`)
+- **MongoDB**: [MongoDB Compass](https://www.mongodb.com/products/compass) 활용 (Port: `27017`)
+
+### 3. 컨테이너 로그 확인
+
+```bash
+# Redis 에러 및 이벤트 로그
+docker logs mindmate-redis-1
+# MongoDB 엔진 로그
+docker logs mindmate-mongodb-1
+```
