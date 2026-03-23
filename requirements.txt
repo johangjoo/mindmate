@@ -1,8 +1,8 @@
 fastapi
-uvicorn[standard]
-sqlalchemy[asyncio]
-psycopg[binary]
+uvicorn
 redis
-python-dotenv
+motor
+pydantic
 pydantic-settings
-asyncpg
+python-dotenv
+openai
