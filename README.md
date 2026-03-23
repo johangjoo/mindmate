@@ -132,12 +132,14 @@ Docker 컨테이너로 실행 중인 데이터베이스의 상태를 확인하�
   docker exec -it mindmate-mongodb-1 mongosh
   ```
 
-### 2. GUI 도구 (시각화)
+### 2. 웹 대시보드 (Web GUI)
 
-외부 포트가 개방되어 있으므로 아래 도구들을 통해 로컬에서 접속이 가능합니다.
+별도의 설치 없이 브라우저에서 바로 DB 상태를 모니터링하고 데이터를 조작할 수 있습니다.
 
-- **Redis**: [RedisInsight](https://redis.com/redis-explorer/redisinsight/) 활용 (Port: `6379`)
-- **MongoDB**: [MongoDB Compass](https://www.mongodb.com/products/compass) 활용 (Port: `27017`)
+- **MongoDB 관리 (Mongo Express)**: [http://localhost:8081](http://localhost:8081)
+- **Redis 관리 (Redis Commander)**: [http://localhost:8082](http://localhost:8082)
+
+### 3. 로컬 전용 GUI 도구 (전문가용)
 
 ### 3. 컨테이너 로그 확인
 
