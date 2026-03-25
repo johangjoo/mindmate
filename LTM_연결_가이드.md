@@ -3,17 +3,70 @@
 ## 목차
 
 1. 목적
-2. 가져가야 하는 파일
-3. 실제 연결할 위치
-4. `app/main.py`에서 해야 할 일
-5. 환경변수 설정
-6. 최종 연결 요약
+2. 폴더별 용도 설명
+3. 가져가야 하는 파일
+4. 실제 연결할 위치
+5. `app/main.py`에서 해야 할 일
+6. 환경변수 설정
+7. 최종 연결 요약
 
 ## 목적
 
 이 문서는 현재 구현된 LTM 로직을 FastAPI 기반 백엔드 개발 파트 코드에 연결하는 방법을 정리한 안내 문서다.
 
 이 문서는 **백엔드 개발 파트에 구현된 `extract_and_store_ltm` placeholder를 실제 동작하는 LTM 파이프라인으로 교체**하는 것을 목표로 한다.
+
+## 폴더별 용도 설명
+
+연결 전에 각 폴더가 어떤 책임을 가지는지 먼저 이해하면 파일 목록을 보기 쉽다.
+
+### 1. `app/models`
+
+장기기억 후보 판정 결과, 중복/갱신 판단 결과, 최종 저장 문서 형태처럼 **LTM 파이프라인에서 공통으로 쓰는 데이터 구조**를 정의하는 폴더다.
+
+### 2. `app/services`
+
+후보 판정 결과와 중복/갱신 결과를 조합하고, LLM을 호출하고, 전체 LTM 흐름을 순서대로 실행하는 **비즈니스 로직 계층**이다.
+
+### 3. `app/repositories`
+
+MongoDB에서 기존 기억을 조회하고, 최종 write payload를 실제 `insert / update / skip` 작업으로 반영하는 **저장소 접근 계층**이다.
+
+### 4. `docs/prompts`
+
+장기기억 후보 판정과 중복/갱신 판단에 사용하는 **LLM 프롬프트 문서**가 들어 있는 폴더다.
+
+### 5. `tests`
+
+payload 생성, 오케스트레이터 흐름, LLM 호출기, 저장소 동작이 의도대로 동작하는지 검증하는 **정식 테스트 코드**가 들어 있는 폴더다.
+
+### 파일 계층 구조
+
+```text
+app/
+├── models/
+│   ├── __init__.py
+│   └── ltm.py
+├── repositories/
+│   ├── __init__.py
+│   └── ltm_repository.py
+└── services/
+    ├── __init__.py
+    ├── ltm_orchestrator.py
+    ├── ltm_write_payload_service.py
+    └── memory_llm_client.py
+
+docs/
+└── prompts/
+    ├── memory-candidate-prompt-multiple.md
+    └── memory-dedup-update-prompt-multiple.md
+
+tests/
+├── test_ltm_orchestrator.py
+├── test_ltm_repository.py
+├── test_ltm_write_payload_service.py
+└── test_memory_llm_client.py
+```
 
 ## 가져가야 하는 파일
 
