@@ -75,21 +75,6 @@ mindmate/
 이 함수들은 전부 로컬 Python 코드로 실행됩니다.  
 새 도구를 추가하려면 `TOOL_DEFINITIONS`에 스키마를 추가하고, 같은 이름으로 실행 함수를 등록하면 됩니다.
 
-## 환경 변수
-
-`realtime_app/.env` 또는 프로젝트 루트 `.env`에 아래 값을 둘 수 있습니다.
-
-```env
-OPENAI_API_KEY=your_api_key
-OPENAI_REALTIME_MODEL=gpt-realtime-mini
-OPENAI_VOICE=alloy
-
-REDIS_HOST=localhost
-REDIS_PORT=6379
-MONGO_URI=mongodb://localhost:27017
-```
-
-추가 설정 값은 [`config.py`](/d:/Mind/mindmate/realtime_app/config.py)에서 확인할 수 있습니다.
 
 ## 설치
 
