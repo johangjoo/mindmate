@@ -104,26 +104,37 @@ class VoiceRealtimeChatClient:
 
     def _connect(self) -> WebSocket:
         url = f"wss://api.openai.com/v1/realtime?model={self.model}"
-        return create_connection(
+        ws = create_connection(
             url,
             header=[f"Authorization: Bearer {self.api_key}", "OpenAI-Beta: realtime=v1"],
         )
+        # 서버가 연결 직후 session.created 를 보내므로 먼저 소비한다.
+        while True:
+            event = json.loads(ws.recv())
+            etype = event.get("type", "")
+            if etype == "error":
+                error = event.get("error", {})
+                raise RuntimeError(f"연결 오류: {error.get('message', '알 수 없는 오류')}")
+            if etype == "session.created":
+                break
+        return ws
 
-    def _send_session_update(self) -> None:
+    def _send_session_update(self) -> None: #대화 규칙 세팅
         event = {
             "type": "session.update",
             "session": {
                 "instructions": (
-                    "You are MindMate, a helpful assistant for a capstone project. "
-                    "Use tools when the user asks about schedules, memory, or emotion analysis. "
-                    "If a tool is useful, call it. After receiving tool output, answer in Korean."
+                    "You are MindMate, a helpful voice assistant for a capstone project. "
+                    "Always respond in Korean regardless of what language the user speaks. "
+                    "Do not greet the user at the start of every response. "
+                    "Respond directly to what the user just said. "
+                    "Use tools when the user asks about schedules, memory, or emotion analysis."
                 ),
                 "modalities": ["text", "audio"],
                 "input_audio_format": "pcm16",
                 "output_audio_format": "pcm16",
                 "input_audio_transcription": {
-                    "model": "gpt-4o-mini-transcribe",
-                    "language": "ko",
+                    "model": "whisper-1",
                 },
                 "turn_detection": None,
                 "voice": VOICE,
@@ -132,6 +143,15 @@ class VoiceRealtimeChatClient:
             },
         }
         self._send(event)
+        # session.updated 를 받을 때까지 대기 – 여기서 실패하면 즉시 알 수 있다.
+        while True:
+            server_event = json.loads(self.ws.recv())  # type: ignore[union-attr]
+            etype = server_event.get("type", "")
+            if etype == "error":
+                self._raise_realtime_error(server_event)
+            if etype == "session.updated":
+                print("Session configured.")
+                break
 
     def _tool_definitions(self) -> list[dict[str, Any]]:
         return [
@@ -191,19 +211,30 @@ class VoiceRealtimeChatClient:
             del frames_count, time_info
             if status:
                 print(f"record warning: {status}")
-            frames.append(indata.astype(np.int16).tobytes())
+            frames.append(bytes(indata))
 
-        print("녹음 중입니다. 말을 마친 뒤 Enter 를 누르세요.")
         with self.sounddevice.InputStream(
             samplerate=SAMPLE_RATE,
             channels=CHANNELS,
             dtype="int16",
+            latency="high",
+            blocksize=4096,
             callback=callback,
         ):
+            print("🎙 녹음 중입니다. 말을 마친 뒤 Enter 를 누르세요.")
             input()
 
         audio = b"".join(frames)
-        print(f"녹음 완료: {len(audio)} bytes ({len(audio) / (SAMPLE_RATE * 2):.1f}초)")
+        duration = len(audio) / (SAMPLE_RATE * 2)
+        print(f"녹음 완료: {len(audio)} bytes ({duration:.1f}초)")
+
+        if len(audio) > 0:
+            pcm = np.frombuffer(audio, dtype=np.int16).astype(np.float32)
+            rms = float(np.sqrt(np.mean(pcm ** 2)))
+            print(f"오디오 레벨 (RMS): {rms:.1f}")
+            if rms < 30:
+                print("⚠ 경고: 오디오 레벨이 매우 낮습니다. 마이크가 제대로 연결됐는지 확인하세요.")
+
         return audio
 
     def _send_input_audio(self, audio_bytes: bytes) -> None:
@@ -310,6 +341,13 @@ class VoiceRealtimeChatClient:
                 transcript = str(server_event.get("transcript", ""))
                 if transcript:
                     transcript_parts.append(transcript)
+                continue
+
+            # 사용자 발화 전사 완료 – 모델이 실제로 들은 내용을 출력한다
+            if event_type == "conversation.item.input_audio_transcription.completed":
+                user_heard = str(server_event.get("transcript", "")).strip()
+                if user_heard:
+                    print(f"[내 말 인식] {user_heard}")
                 continue
 
             if event_type != "response.done":
