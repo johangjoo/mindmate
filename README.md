@@ -1,7 +1,7 @@
 # MindMate Realtime App
 
-`mindmate/realtime_app`은 OpenAI Realtime API를 이용해 텍스트 대화와 음성 테스트를 실행하는 Python 예제입니다.  
-현재 구조는 MCP 없이 `function calling`만 사용하며, 모델이 요청한 도구를 로컬 Python 함수로 실행하는 방식으로 동작합니다.
+`mindmate/realtime_app`은 OpenAI Realtime API를 이용해 텍스트 대화와 음성 테스트가 실행 가능하도록 합니다.  
+현재 구조는 `function calling`만 사용하며, 모델이 요청한 도구를 로컬 Python 함수로 실행하는 방식으로 동작합니다.
 
 ## 주요 기능
 
