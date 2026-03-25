@@ -128,6 +128,7 @@ class UrllibJSONTransport:
 
 
 def _coerce_json_object(text: str) -> dict[str, Any]:
+    # 모델 원문 응답을 디버그 출력한 뒤 JSON 객체로 강제 파싱한다.
     if _env_flag_is_true("MEMORY_LLM_DEBUG_RAW_RESPONSE"):
         print("\n[LLM 원문 응답]")
         print(text)
@@ -170,6 +171,7 @@ def _build_candidate_user_input(
     user_utterance: str,
     recent_context: list[str],
 ) -> str:
+    # 후보 판정 프롬프트에 전달할 사용자 입력을 JSON 문자열로 정리한다.
     # 공급자별 클라이언트는 얇게 두고, 판단 규칙은 프롬프트에 최대한 맡긴다.
     return json.dumps(
         {
@@ -187,6 +189,7 @@ def _build_dedup_user_input(
     memory_candidates: list[dict[str, Any]],
     existing_memories: list[dict[str, Any]],
 ) -> str:
+    # 중복/갱신 판단 프롬프트에 전달할 비교 입력을 JSON 문자열로 정리한다.
     return json.dumps(
         {
             "user_id": user_id,
@@ -212,6 +215,7 @@ def _extract_openai_text(response_payload: dict[str, Any]) -> str:
 
 
 def _extract_claude_text(response_payload: dict[str, Any]) -> str:
+    # Claude 응답 본문에서 첫 번째 텍스트 블록만 꺼낸다.
     for item in response_payload.get("content", []):
         if item.get("type") == "text":
             return item.get("text", "")
@@ -236,6 +240,7 @@ class OpenAIMemoryLLMClient:
         user_utterance: str,
         recent_context: list[str],
     ) -> dict[str, Any]:
+        # 후보 판정 프롬프트를 OpenAI Responses API에 보내고 JSON 결과를 돌려준다.
         response_payload = await self.transport.post_json(
             url=self.base_url,
             headers={
@@ -266,6 +271,7 @@ class OpenAIMemoryLLMClient:
         memory_candidates: list[dict[str, Any]],
         existing_memories: list[dict[str, Any]],
     ) -> dict[str, Any]:
+        # 중복/갱신 판단 프롬프트를 OpenAI Responses API에 보내고 JSON 결과를 돌려준다.
         response_payload = await self.transport.post_json(
             url=self.base_url,
             headers={
@@ -334,6 +340,7 @@ class ClaudeMemoryLLMClient:
         user_utterance: str,
         recent_context: list[str],
     ) -> dict[str, Any]:
+        # 후보 판정 프롬프트를 Claude Messages API에 보내고 JSON 결과를 돌려준다.
         response_payload = await self.transport.post_json(
             url=self.base_url,
             headers={
@@ -366,6 +373,7 @@ class ClaudeMemoryLLMClient:
         memory_candidates: list[dict[str, Any]],
         existing_memories: list[dict[str, Any]],
     ) -> dict[str, Any]:
+        # 중복/갱신 판단 프롬프트를 Claude Messages API에 보내고 JSON 결과를 돌려준다.
         response_payload = await self.transport.post_json(
             url=self.base_url,
             headers={

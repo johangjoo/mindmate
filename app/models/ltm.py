@@ -37,6 +37,7 @@ class MemoryCandidate:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "MemoryCandidate":
+        # LLM 후보 판정 결과를 검증 가능한 내부 모델로 변환한다.
         normalized_fact = str(payload["normalized_fact"]).strip()
         if not normalized_fact:
             raise ValueError("normalized_fact는 비어 있을 수 없습니다.")
@@ -70,6 +71,7 @@ class DedupDecision:
 
     @classmethod
     def from_dict(cls, payload: dict[str, Any]) -> "DedupDecision":
+        # 중복/갱신 판단 결과를 내부 판단 모델로 변환한다.
         decision = str(payload["decision"]).strip()
         if decision not in {"insert", "update", "duplicate"}:
             raise ValueError(f"지원하지 않는 decision 값입니다: {decision}")

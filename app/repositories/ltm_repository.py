@@ -58,6 +58,7 @@ class MongoLTMRepository:
         memory_candidates: list[dict[str, Any]],
         limit: int = 10,
     ) -> list[dict[str, Any]]:
+        # 현재 후보와 겹칠 가능성이 있는 활성 장기기억만 미리 조회한다.
         if limit <= 0 or not memory_candidates:
             return []
 
@@ -107,6 +108,7 @@ class MongoLTMRepository:
         *,
         writes: list[dict[str, Any]],
     ) -> dict[str, int]:
+        # 오케스트레이터가 만든 write 액션 목록을 실제 저장소 작업으로 반영한다.
         inserted_count = 0
         updated_count = 0
         skipped_count = 0
@@ -161,6 +163,7 @@ class MongoLTMRepository:
         ).to_dict()
 
     def _prepare_document(self, document: dict[str, Any]) -> dict[str, Any]:
+        # 저장 직전 공통 메타데이터를 채워 MongoDB 문서 형태를 완성한다.
         prepared_document = dict(document)
         now = utc_now_iso()
 

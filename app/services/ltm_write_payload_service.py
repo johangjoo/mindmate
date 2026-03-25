@@ -16,6 +16,7 @@ def _build_document(
     candidate: MemoryCandidate,
     supersedes_memory_id: str | None = None,
 ) -> dict[str, Any]:
+    # 하나의 후보 결과를 저장소에 넣을 장기기억 문서 형태로 바꾼다.
     # 후보 판정 결과를 장기기억 문서의 본문으로 사용한다.
     return LTMDocument(
         user_id=user_id,

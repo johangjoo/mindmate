@@ -7,6 +7,7 @@ from app.services.ltm_write_payload_service import build_ltm_write_payload
 
 
 def _strip_speaker_prefix(message: str) -> str:
+    # 대화 로그 문자열에서 화자 표기를 제거해 실제 발화 내용만 남긴다.
     # 발화 앞에 붙은 화자 접두사를 제거해 순수 텍스트만 남긴다.
     prefixes = ("User:", "AI:")
     for prefix in prefixes:
@@ -16,6 +17,7 @@ def _strip_speaker_prefix(message: str) -> str:
 
 
 def _extract_latest_user_utterance(chat_history: list[str]) -> str | None:
+    # 최근 대화 로그 중 장기기억 후보 판정에 사용할 마지막 사용자 발화를 찾는다.
     # 장기기억 추출 대상은 가장 최근 사용자 발화로 제한한다.
     for entry in reversed(chat_history):
         if entry.startswith("User:"):
@@ -26,6 +28,7 @@ def _extract_latest_user_utterance(chat_history: list[str]) -> str | None:
 
 
 def _build_recent_context(chat_history: list[str], *, max_items: int) -> list[str]:
+    # 후보 판정 프롬프트에 함께 넘길 직전 대화 문맥을 경량 리스트로 만든다.
     if max_items <= 0:
         return []
     # 현재 발화는 별도 인자로 전달하므로, 최근 문맥에는 직전 대화만 남긴다.
@@ -85,6 +88,7 @@ class LTMOrchestrationResult:
     writes: list[dict[str, Any]]
 
     def to_dict(self) -> dict[str, Any]:
+        # 상위 계층에서 바로 직렬화해 사용할 수 있도록 실행 결과를 dict로 변환한다.
         return {
             "user_id": self.user_id,
             "source_interaction_id": self.source_interaction_id,
@@ -107,6 +111,7 @@ async def extract_and_store_ltm(
     recent_context_items: int = 6,
 ) -> dict[str, Any]:
     """완료된 대화 턴 하나를 기준으로 LTM 저장 파이프라인을 수행한다."""
+    # 현재 턴에서 저장 후보가 될 최신 사용자 발화를 먼저 찾는다.
     latest_user_utterance = _extract_latest_user_utterance(chat_history)
     if not latest_user_utterance:
         # 사용자 발화가 없으면 장기기억으로 저장할 내용도 없다.
@@ -120,11 +125,13 @@ async def extract_and_store_ltm(
             writes=[],
         ).to_dict()
 
+    # 최신 발화와 함께 전달할 최근 대화 문맥을 정리한다.
     recent_context = _build_recent_context(
         chat_history,
         max_items=recent_context_items,
     )
 
+    # LLM 후보 판정기를 호출해 저장 가능한 장기기억 후보를 추출한다.
     candidate_payload = await memory_candidate_extractor(
         user_id=user_id,
         user_utterance=latest_user_utterance,
@@ -144,6 +151,7 @@ async def extract_and_store_ltm(
             writes=[],
         ).to_dict()
 
+    # 기존 장기기억과 비교할 후보군을 저장소에서 미리 조회한다.
     existing_memories = await ltm_repository.find_existing_memories(
         user_id=user_id,
         memory_candidates=memory_candidates,
