@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 load_dotenv()
 
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
-ASSISTANT_PROFILE_PATH = PROJECT_ROOT / "settings" / "assistant_profile.json"
+SETTINGS_DIR = PROJECT_ROOT / "settings"
+DEFAULT_ASSISTANT_PROFILE_PATH = SETTINGS_DIR / "assistant_profile.json"
 
 
 @dataclass(slots=True, frozen=True)
@@ -28,13 +29,11 @@ class AssistantProfile:
     output_device: str
     wake_phrases: tuple[str, ...]
     wake_aliases: tuple[str, ...]
-    wake_model_paths: tuple[Path, ...]
-    wake_sample_rate: int
-    wake_threshold: float
-    wake_patience: int
+    wake_builtin_keywords: tuple[str, ...]
+    wake_keyword_paths: tuple[Path, ...]
+    wake_model_path: Path | None
+    wake_sensitivity: float
     wake_debounce_seconds: float
-    wake_vad_threshold: float
-    wake_inference_framework: str
     awake_idle_seconds: int
     transcription_prompt: str
     instructions: str
@@ -44,37 +43,64 @@ class AssistantProfile:
 class AppConfig:
     api_key: str
     model: str
+    picovoice_access_key: str
+    profile_name: str
+    profile_path: Path
     profile: AssistantProfile
 
 
 def load_config() -> AppConfig:
-    api_key = os.getenv("OPENAI_API_KEY")
+    api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError(
             "OPENAI_API_KEY가 필요합니다. .env.example을 .env로 복사한 뒤 값을 넣어주세요."
         )
 
-    profile = load_assistant_profile()
+    picovoice_access_key = os.getenv("PICOVOICE_ACCESS_KEY", "").strip()
+    if not picovoice_access_key:
+        raise RuntimeError(
+            "PICOVOICE_ACCESS_KEY가 필요합니다. .env.example을 .env로 복사한 뒤 값을 넣어주세요."
+        )
+
+    profile_name, profile_path = resolve_assistant_profile_path()
+    profile = load_assistant_profile(profile_path)
 
     return AppConfig(
         api_key=api_key,
-        model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime"),
+        model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-mini").strip(),
+        picovoice_access_key=picovoice_access_key,
+        profile_name=profile_name,
+        profile_path=profile_path,
         profile=profile,
     )
 
 
-def load_assistant_profile() -> AssistantProfile:
-    if not ASSISTANT_PROFILE_PATH.exists():
+def resolve_assistant_profile_path() -> tuple[str, Path]:
+    profile_name = os.getenv("MINDMATE_PROFILE", "").strip().lower()
+    if not profile_name:
+        return "default", DEFAULT_ASSISTANT_PROFILE_PATH
+
+    candidate = SETTINGS_DIR / f"assistant_profile.{profile_name}.json"
+    if not candidate.exists():
         raise RuntimeError(
-            f"초기설정 파일이 없습니다: {ASSISTANT_PROFILE_PATH}. "
-            "settings/assistant_profile.json 파일을 확인해주세요."
+            f"MINDMATE_PROFILE={profile_name!r} 에 해당하는 설정 파일이 없습니다: {candidate}"
+        )
+    return profile_name, candidate
+
+
+def load_assistant_profile(profile_path: Path) -> AssistantProfile:
+    if not profile_path.exists():
+        raise RuntimeError(
+            f"초기설정 파일이 없습니다: {profile_path}. settings 폴더를 확인해주세요."
         )
 
-    raw = ASSISTANT_PROFILE_PATH.read_text(encoding="utf-8")
+    raw = profile_path.read_text(encoding="utf-8")
     data = json.loads(raw)
-    wake_model_paths = tuple(
-        PROJECT_ROOT / item for item in read_required_string_list(data, "wake_model_paths")
+
+    wake_keyword_paths = tuple(
+        PROJECT_ROOT / item for item in read_optional_string_list(data, "wake_keyword_paths")
     )
+    wake_model_path = read_optional_string(data, "wake_model_path", default="")
 
     return AssistantProfile(
         name=read_required_string(data, "name"),
@@ -88,13 +114,11 @@ def load_assistant_profile() -> AssistantProfile:
         output_device=read_required_string(data, "output_device"),
         wake_phrases=tuple(read_required_string_list(data, "wake_phrases")),
         wake_aliases=tuple(read_required_string_list(data, "wake_aliases")),
-        wake_model_paths=wake_model_paths,
-        wake_sample_rate=read_required_int(data, "wake_sample_rate"),
-        wake_threshold=read_required_float(data, "wake_threshold"),
-        wake_patience=read_required_int(data, "wake_patience"),
+        wake_builtin_keywords=tuple(read_optional_string_list(data, "wake_builtin_keywords")),
+        wake_keyword_paths=wake_keyword_paths,
+        wake_model_path=(PROJECT_ROOT / wake_model_path) if wake_model_path else None,
+        wake_sensitivity=read_required_float(data, "wake_sensitivity"),
         wake_debounce_seconds=read_required_float(data, "wake_debounce_seconds"),
-        wake_vad_threshold=read_required_float(data, "wake_vad_threshold"),
-        wake_inference_framework=read_required_string(data, "wake_inference_framework"),
         awake_idle_seconds=read_required_int(data, "awake_idle_seconds"),
         transcription_prompt=read_optional_string(data, "transcription_prompt", default=""),
         instructions=read_required_string(data, "instructions"),
@@ -130,7 +154,22 @@ def read_required_string_list(data: dict[str, Any], key: str) -> list[str]:
     result: list[str] = []
     for item in value:
         if not isinstance(item, str) or not item.strip():
-            raise RuntimeError(f"assistant_profile.json의 '{key}' 항목에 빈 문자열이 있습니다.")
+            raise RuntimeError(f"assistant_profile.json의 '{key}' 항목 중 빈 문자열이 있습니다.")
+        result.append(item.strip())
+    return result
+
+
+def read_optional_string_list(data: dict[str, Any], key: str) -> list[str]:
+    value = data.get(key, [])
+    if value is None:
+        return []
+    if not isinstance(value, list):
+        raise RuntimeError(f"assistant_profile.json의 '{key}' 값이 배열이 아닙니다.")
+
+    result: list[str] = []
+    for item in value:
+        if not isinstance(item, str) or not item.strip():
+            raise RuntimeError(f"assistant_profile.json의 '{key}' 항목 중 빈 문자열이 있습니다.")
         result.append(item.strip())
     return result
 

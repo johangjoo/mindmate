@@ -1,23 +1,42 @@
 # mindmate
 
-로컬 PC와 Raspberry Pi에서 `웨이크워드 대기 -> 호출어 감지 -> OpenAI Realtime 대화 -> 다시 대기` 흐름을 검증하기 위한 Mindmate 프로토타입입니다.
+라즈베리파이 또는 PC에서 `Porcupine 웨이크워드 -> OpenAI Realtime 대화` 흐름을 검증하기 위한 프로젝트입니다.
 
 ## 현재 구조
 
-- 웨이크워드는 `openWakeWord` 기반입니다.
-- 한국어 호출어는 기본 제공 모델이 없어서 커스텀 모델 파일이 필요합니다.
-- 대화 중 음성 입출력은 OpenAI Realtime API로 처리합니다.
-- Raspberry Pi에서는 `PipeWire/PulseAudio echo-cancel` 가상 장치를 기본 입력/출력으로 쓰는 구성을 권장합니다.
+- 웨이크워드: `Porcupine`
+- 대화 엔진: `OpenAI Realtime API`
+- 테스트 프로필:
+  - PC: 내장 `porcupine` 키워드
+  - Raspberry Pi: custom `.ppn` / `.pv`
+- 비교 실험:
+  - `whisper.cpp -> GPT-5 -> TTS` 벤치마크 스크립트 포함
 
-## 설정 파일
+## 주요 파일
 
-- `.env`
-  - OpenAI API 키
-- `settings/assistant_profile.json`
-  - 캐릭터 설정
-  - 오디오 설정
-  - 웨이크워드 호출어
-  - `openWakeWord` 모델 경로와 감도 설정
+- [src/main.py](/C:/Mindmate/src/main.py)
+  - 메인 실행 경로
+- [src/config.py](/C:/Mindmate/src/config.py)
+  - `.env` 와 프로필 설정 로드
+- [src/wakeword/porcupine_detector.py](/C:/Mindmate/src/wakeword/porcupine_detector.py)
+  - Porcupine 웨이크워드 감지기
+- [scripts/test_wakeword.py](/C:/Mindmate/scripts/test_wakeword.py)
+  - 웨이크워드 단독 테스트
+- [scripts/benchmark_whispercpp_gpt_tts.py](/C:/Mindmate/scripts/benchmark_whispercpp_gpt_tts.py)
+  - whisper.cpp / GPT / TTS 지연시간 비교
+- [scripts/realtime_tooling_example.py](/C:/Mindmate/scripts/realtime_tooling_example.py)
+  - Realtime tool-calling 구조 리뷰용 예제
+
+## 프로필 전환
+
+환경변수 `MINDMATE_PROFILE` 로 전환합니다.
+
+- `pc`
+  - [settings/assistant_profile.pc.json](/C:/Mindmate/settings/assistant_profile.pc.json)
+- `pi`
+  - [settings/assistant_profile.pi.json](/C:/Mindmate/settings/assistant_profile.pi.json)
+
+지정하지 않으면 기본 [settings/assistant_profile.json](/C:/Mindmate/settings/assistant_profile.json) 을 읽습니다.
 
 ## 실행 전 준비
 
@@ -28,75 +47,63 @@ cd C:\Mindmate
 .\.venv\Scripts\Activate.ps1
 ```
 
-2. 의존성 설치
+2. `.env` 준비
+
+필수 값:
+
+```env
+OPENAI_API_KEY=...
+PICOVOICE_ACCESS_KEY=...
+OPENAI_REALTIME_MODEL=gpt-realtime-mini
+```
+
+권장 값:
+
+```env
+MINDMATE_PROFILE=pc
+OPENAI_TEXT_MODEL=gpt-5
+OPENAI_TTS_MODEL=gpt-4o-mini-tts
+OPENAI_TTS_VOICE=alloy
+WHISPER_CPP_CLI=C:\Mindmate\tools\whisper.cpp\build\bin\Release\whisper-cli.exe
+WHISPER_CPP_MODEL=C:\Mindmate\tools\whisper.cpp\ggml-small.bin
+WHISPER_CPP_VAD_MODEL=C:\Mindmate\tools\whisper.cpp\ggml-silero-v6.2.0.bin
+```
+
+3. 의존성 설치
 
 ```powershell
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-Raspberry Pi에서는 `openWakeWord`의 Linux 의존성(`tflite-runtime`) 때문에 일반 설치가 실패할 수 있습니다. 이 프로젝트는 `onnx` 경로만 사용하므로, Raspberry Pi에서는 아래 스크립트로 설치합니다.
+## 웨이크워드 테스트
+
+PC:
+
+```powershell
+$env:MINDMATE_PROFILE="pc"
+python .\scripts\test_wakeword.py
+```
+
+라즈베리파이:
 
 ```bash
-bash ./scripts/install_openwakeword_rpi.sh
+export MINDMATE_PROFILE=pi
+python ./scripts/test_wakeword.py
 ```
 
-3. `openWakeWord` 커스텀 모델 준비
-
-`settings/assistant_profile.json`의 `wake_model_paths`에 들어 있는 경로에 커스텀 `.onnx` 모델 파일을 넣어야 합니다.
-
-예시:
-
-```json
-"wake_model_paths": [
-  "models/openwakeword/mindmate.onnx"
-]
-```
-
-## 실행
+## 메인 실행
 
 ```powershell
 python .\src\main.py
 ```
 
-실행 흐름:
-
-1. 대기 모드에서 호출어를 기다립니다.
-2. 호출어 `마인드메이트` 또는 `마인드 메이트`를 말합니다.
-3. 호출어가 감지되면 Realtime 대화 모드로 들어갑니다.
-4. 일정 시간 입력이 없으면 다시 대기 모드로 돌아갑니다.
-
-## 주요 설정 항목
-
-`settings/assistant_profile.json`에서 직접 수정할 수 있습니다.
-
-- `wake_phrases`
-- `wake_aliases`
-- `wake_model_paths`
-- `wake_threshold`
-- `wake_patience`
-- `wake_debounce_seconds`
-- `wake_vad_threshold`
-- `wake_inference_framework`
-- `wake_sample_rate`
-- `awake_idle_seconds`
-- `voice`
-- `instructions`
-
-## 웨이크워드 디버그
-
-아래 스크립트로 현재 모델 점수를 볼 수 있습니다.
+## whisper.cpp 벤치마크
 
 ```powershell
-python .\scripts\test_wakeword.py
+python .\scripts\benchmark_whispercpp_gpt_tts.py
 ```
 
-디버그 출력 예시:
+결과 파일은 아래에 저장됩니다.
 
-- `[score] mindmate=0.213`
-- `[감지 성공] mindmate`
-
-## 참고 문서
-
-- [openWakeWord](https://github.com/dscripka/openWakeWord)
-- [Realtime API reference](https://developers.openai.com/api/reference/resources/realtime)
+- [outputs](/C:/Mindmate/outputs)

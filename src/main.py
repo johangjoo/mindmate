@@ -6,21 +6,21 @@ from audio.sounddevice_io import SoundDeviceAudioIO
 from config import load_config
 from console_session import run_console_session
 from realtime_client import RealtimeClient, RealtimeClientOptions
-from wakeword.openwakeword_detector import OpenWakeWordDetector
+from wakeword.porcupine_detector import PorcupineWakeWordDetector
 
 
 async def _main() -> None:
     config = load_config()
     barge_in_enabled = config.profile.aec_enabled and config.profile.barge_in_enabled
-    wake_detector = OpenWakeWordDetector(
-        model_paths=config.profile.wake_model_paths,
-        wake_phrases=config.profile.wake_aliases,
-        sample_rate=config.profile.wake_sample_rate,
-        threshold=config.profile.wake_threshold,
-        patience=config.profile.wake_patience,
+    print(f"[프로필] {config.profile_name} ({config.profile_path})")
+    wake_detector = PorcupineWakeWordDetector(
+        access_key=config.picovoice_access_key,
+        wake_phrases=config.profile.wake_phrases,
+        builtin_keywords=config.profile.wake_builtin_keywords,
+        keyword_paths=config.profile.wake_keyword_paths,
+        model_path=config.profile.wake_model_path,
+        sensitivity=config.profile.wake_sensitivity,
         debounce_seconds=config.profile.wake_debounce_seconds,
-        vad_threshold=config.profile.wake_vad_threshold,
-        inference_framework=config.profile.wake_inference_framework,
         input_device=config.profile.input_device,
     )
 
