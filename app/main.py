@@ -1,103 +1,104 @@
 from fastapi import FastAPI, BackgroundTasks, HTTPException
-from pydantic import BaseModel, Field
-from datetime import datetime
-from typing import List, Optional
-import redis
-import motor.motor_asyncio
-import uuid
+from pydantic import BaseModel
+from typing import List, Optional, Dict
 import os
+import json
+import google.generativeai as genai
+from .memory_manager import MemoryManager
 from dotenv import load_dotenv
 
-# .env 파일 로드 (개발 환경용)
 load_dotenv()
 
-app = FastAPI(title="MindMate AI Backend")
+app = FastAPI(title="MindMate AI Companion Server")
+memory = MemoryManager("memory.json")
 
-# DB 연결 설정
-REDIS_HOST = os.getenv("REDIS_HOST", "localhost")
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+# Gemini 설정
+GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
+if not GOOGLE_API_KEY:
+    print("Warning: GOOGLE_API_KEY is not set.")
+genai.configure(api_key=GOOGLE_API_KEY)
+model = genai.GenerativeModel('gemini-1.5-flash')
 
-REDIS_CLIENT = redis.Redis(host=REDIS_HOST, port=6379, db=0, decode_responses=True)
-MONGO_CLIENT = motor.motor_asyncio.AsyncIOMotorClient(MONGO_URI)
-db = MONGO_CLIENT.mindmate
-
-# 단기기억(STM) 설정
-STM_MAX_PAIRS = 10
-STM_TTL = 3600  # 1시간
-
-# MongoDB 장기기억 스키마 (LTM)
-class LongTermMemory(BaseModel):
-    memory_id: str = Field(default_factory=lambda: str(uuid.uuid4()))
-    user_id: str
-    category: str  # profile, preference, schedule 등
-    content: str
-    keywords: List[str]
-    embedding: List[float] = [] # 벡터 검색용 (OpenAI 등 활용 가능)
-    created_at: datetime = Field(default_factory=datetime.utcnow)
+class UserProfile(BaseModel):
+    name: str
+    age: int
+    job: str
+    persona: str  # 말투, 성격 등 (예: "다정하고 차분한 말투", "츤데레")
 
 class ChatRequest(BaseModel):
-    user_id: str
     message: str
 
-# LTM 추출 로직 (Background Task)
-async def extract_and_store_ltm(user_id: str, chat_history: List[str]):
+async def process_chat_history_background(raw_text: str):
     """
-    LLM을 호출하여 대화 전사문(chat_history)에서 핵심 정보를 추출하고 
-    MongoDB에 저장하는 로직의 자리표시자입니다.
+    LLM을 통해 대화 내용을 요약하고 할 일을 추출하여 JSON을 업데이트합니다.
     """
-    print(f"[LTM] Processing memories for user: {user_id}...")
-    
-    # 예시: LLM 분석 후 결과라고 가정
-    # dummy_memory = LongTermMemory(
-    #     user_id=user_id,
-    #     category="preference",
-    #     content="사용자는 강아지보다 고양이를 더 좋아한다고 말함",
-    #     keywords=["고양이", "반려동물", "선호도"],
-    #     embedding=[0.1, 0.2, 0.3] # 실제 구현 시 임베딩 생성 필요
-    # )
-    # await db.memories.insert_one(dummy_memory.dict())
-    
-    # 실제로는 LLM API(OpenAI 등)를 호출하여 대화 내용을 분석하는 코드가 들어갑니다.
-    pass
+    prompt = f"""
+    아래 대화 내용을 분석해서 1) 핵심 요약(한 문장)과 2) 추출된 할 일(리스트)을 JSON 형식으로 응답해줘.
+    JSON 형식 예시: {{"summary": "...", "tasks": ["...", "..."]}}
+
+    대화 내용:
+    {raw_text}
+    """
+    try:
+        response = model.generate_content(prompt)
+        # JSON 문자열만 추출 (가끔 ```json ... ``` 으로 응답하는 경우 대비)
+        response_text = response.text.strip()
+        if "```json" in response_text:
+            response_text = response_text.split("```json")[1].split("```")[0].strip()
+        
+        analysis = json.loads(response_text)
+        summary = analysis.get("summary", "대화 요약 없음")
+        tasks = analysis.get("tasks", [])
+        
+        memory.add_chat_record(raw_text, summary, tasks)
+        print(f"[Background] Memory updated: {summary}")
+    except Exception as e:
+        print(f"[Background Error] Failed to process chat history: {e}")
+
+@app.post("/initialize")
+async def initialize_user(profile: UserProfile):
+    """
+    사용자 프로필을 초기 저장합니다.
+    """
+    memory.initialize_user(profile.dict())
+    return {"status": "initialized", "profile": profile}
 
 @app.post("/chat")
 async def chat(request: ChatRequest, background_tasks: BackgroundTasks):
-    user_id = request.user_id
-    user_msg = request.message
-
-    # 1. STM 조회 (Redis에서 최근 대화 맥락 가져오기)
-    stm_key = f"stm:{user_id}"
-    context = REDIS_CLIENT.lrange(stm_key, 0, -1)
-
-    # 2. LTM 검색 (Hybrid Search 전략 - 구현 필요)
-    # MongoDB에서 embedding이나 keywords를 기반으로 과거 기억을 조회하여 
-    # AI의 답변 생성 프롬프트에 활용할 수 있습니다.
+    """
+    사용자의 메시지에 맞춰 AI의 답변을 생성합니다.
+    """
+    user_profile = memory.get_user_profile()
+    if not user_profile:
+        raise HTTPException(status_code=400, detail="User profile not initialized. Call /initialize first.")
     
-    # 3. 답변 생성 (여기서는 Mock 응답으로 대체)
-    # 실제 구현 시 OpenAI API 등을 활용하여 context와 함께 질문을 던집니다.
-    ai_response = f"네, 기억하고 있어요! '{user_msg}'라고 하셨죠? 저는 당신의 곁에 항상 있을게요." 
-
-    # 4. STM 갱신
-    # 새로운 사용자 메시지와 AI의 답변을 저장
-    REDIS_CLIENT.rpush(stm_key, f"User: {user_msg}", f"AI: {ai_response}")
+    last_summary = memory.get_last_summary()
     
-    # 최근 10개(STM_MAX_PAIRS * 2)의 대화 쌍만 유지하도록 리스트 크기 조절
-    REDIS_CLIENT.ltrim(stm_key, -(STM_MAX_PAIRS * 2), -1)
+    # AI 답변 생성을 위한 프롬프트 구성
+    system_instruction = f"""
+    당신은 사용자의 AI 반려 로봇입니다. 
+    사용자 정보: 나이 {user_profile.get('age')}, 직업 {user_profile.get('job')}.
+    당신의 페르소나: {user_profile.get('persona')}.
+    이전 대화 요약: {last_summary if last_summary else "첫 대화입니다."}
     
-    # TTL 설정 (일정 시간 활동 없으면 자동 휘발)
-    REDIS_CLIENT.expire(stm_key, STM_TTL)
-
-    # 5. LTM 추출 백그라운드 작업 예약
-    # 대화가 끝난 후 비동기로 요약 및 저장 수행
-    full_history_for_ltm = REDIS_CLIENT.lrange(stm_key, 0, -1)
-    background_tasks.add_task(extract_and_store_ltm, user_id, full_history_for_ltm)
-
-    return {
-        "user_id": user_id,
-        "response": ai_response,
-        "context_count": len(full_history_for_ltm) // 2
-    }
+    사용자의 요청에 위 페르소나를 유지하며 다정하게 응답하세요.
+    """
+    
+    try:
+        # 답변 생성
+        response = model.generate_content([system_instruction, f"User: {request.message}"])
+        ai_response = response.text
+        
+        # 백그라운드에서 분석 및 저장 진행
+        background_tasks.add_task(process_chat_history_background, f"User: {request.message}\nAI: {ai_response}")
+        
+        return {
+            "response": ai_response,
+            "persona": user_profile.get('persona')
+        }
+    except Exception as e:
+        raise HTTPException(status_code=500, detail=f"LLM Error: {str(e)}")
 
 @app.get("/health")
-async def health_check():
+async def health():
     return {"status": "ok"}

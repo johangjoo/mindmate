@@ -1,8 +1,5 @@
 fastapi
 uvicorn
-redis
-motor
+google-generativeai
 pydantic
-pydantic-settings
 python-dotenv
-openai

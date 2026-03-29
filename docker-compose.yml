@@ -1,48 +1,21 @@
 version: '3.8'
 
 services:
-  app:
-    build: .
+  mindmate-backend:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: mindmate-server
     ports:
       - "8000:8000"
-    environment:
-      - REDIS_HOST=redis
-      - MONGO_URI=mongodb://mongodb:27017
-    depends_on:
-      - redis
-      - mongodb
-
-  redis:
-    image: redis:alpine
-    ports:
-      - "6379:6379"
-    restart: always
-
-  mongodb:
-    image: mongo:latest
-    ports:
-      - "27017:27017"
     volumes:
-      - mongodb_data:/data/db
-    restart: always
-
-  mongo-express:
-    image: mongo-express:latest
-    ports:
-      - "8081:8081"
+      - .:/workspace
+      - ./memory.json:/workspace/memory.json
+    env_file:
+      - .env
     environment:
-      - ME_CONFIG_MONGODB_URL=mongodb://mongodb:27017/
-    depends_on:
-      - mongodb
-
-  redis-commander:
-    image: rediscommander/redis-commander:latest
-    ports:
-      - "8082:8081"
-    environment:
-      - REDIS_HOSTS=local:redis:6379
-    depends_on:
-      - redis
+      - PYTHONUNBUFFERED=1
+    restart: unless-stopped
 
 volumes:
-  mongodb_data:
+  memory_data:
