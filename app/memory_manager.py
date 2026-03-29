@@ -25,13 +25,34 @@ class MemoryManager:
 
     def _load(self) -> Dict[str, Any]:
         with self.lock:
-            with open(self.file_path, 'r', encoding='utf-8') as f:
-                return json.load(f)
+            try:
+                if not os.path.exists(self.file_path):
+                    return self._create_initial_data()
+                with open(self.file_path, 'r', encoding='utf-8') as f:
+                    return json.load(f)
+            except (json.JSONDecodeError, IOError) as e:
+                # 파일이 깨졌거나 읽을 수 없는 경우 초기 데이터 반환
+                print(f"Error loading memory file: {e}. Returning initial data.")
+                return self._create_initial_data()
 
     def _save(self, data: Dict[str, Any]):
         with self.lock:
-            with open(self.file_path, 'w', encoding='utf-8') as f:
-                json.dump(data, f, indent=4, ensure_ascii=False)
+            try:
+                with open(self.file_path, 'w', encoding='utf-8') as f:
+                    json.dump(data, f, indent=4, ensure_ascii=False)
+            except IOError as e:
+                print(f"Error saving memory file: {e}")
+
+    def _create_initial_data(self) -> Dict[str, Any]:
+        return {
+            "user_profile": {},
+            "core_index": [],
+            "data_store": {
+                "tasks": {},
+                "summaries": {},
+                "raw_texts": {}
+            }
+        }
 
     def initialize_user(self, profile: Dict[str, Any]):
         data = self._load()

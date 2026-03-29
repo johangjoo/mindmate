@@ -1,29 +1,39 @@
+import logging
 from fastapi import FastAPI, BackgroundTasks, HTTPException
 from pydantic import BaseModel
 from typing import List, Optional, Dict
 import os
 import json
-import google.generativeai as genai
+from google import genai
 from .memory_manager import MemoryManager
 from dotenv import load_dotenv
+
+# 로깅 설정
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(asctime)s [%(levelname)s] %(message)s",
+    handlers=[logging.StreamHandler()]
+)
+logger = logging.getLogger(__name__)
 
 load_dotenv()
 
 app = FastAPI(title="MindMate AI Companion Server")
 memory = MemoryManager("memory.json")
 
-# Gemini 설정
+# Gemini 설정 및 검증
 GOOGLE_API_KEY = os.getenv("GOOGLE_API_KEY")
 if not GOOGLE_API_KEY:
-    print("Warning: GOOGLE_API_KEY is not set.")
-genai.configure(api_key=GOOGLE_API_KEY)
-model = genai.GenerativeModel('gemini-1.5-flash')
+    logger.error("GOOGLE_API_KEY is not set. Please check your .env file.")
+
+client = genai.Client(api_key=GOOGLE_API_KEY)
+MODEL_ID = "gemini-2.0-flash"
 
 class UserProfile(BaseModel):
     name: str
     age: int
     job: str
-    persona: str  # 말투, 성격 등 (예: "다정하고 차분한 말투", "츤데레")
+    persona: str
 
 class ChatRequest(BaseModel):
     message: str
@@ -40,27 +50,33 @@ async def process_chat_history_background(raw_text: str):
     {raw_text}
     """
     try:
-        response = model.generate_content(prompt)
-        # JSON 문자열만 추출 (가끔 ```json ... ``` 으로 응답하는 경우 대비)
+        response = client.models.generate_content(model=MODEL_ID, contents=prompt)
         response_text = response.text.strip()
+        
+        # Markdown 코드 블록 제거
         if "```json" in response_text:
             response_text = response_text.split("```json")[1].split("```")[0].strip()
+        elif "```" in response_text:
+            response_text = response_text.split("```")[1].split("```")[0].strip()
         
         analysis = json.loads(response_text)
         summary = analysis.get("summary", "대화 요약 없음")
         tasks = analysis.get("tasks", [])
         
         memory.add_chat_record(raw_text, summary, tasks)
-        print(f"[Background] Memory updated: {summary}")
+        logger.info(f"Memory updated: {summary}")
+    except json.JSONDecodeError as je:
+        logger.error(f"JSON Parsing Error: {je} | Raw: {response_text}")
     except Exception as e:
-        print(f"[Background Error] Failed to process chat history: {e}")
+        logger.error(f"Background Processing Error: {e}")
 
 @app.post("/initialize")
 async def initialize_user(profile: UserProfile):
     """
     사용자 프로필을 초기 저장합니다.
     """
-    memory.initialize_user(profile.dict())
+    memory.initialize_user(profile.model_dump())
+    logger.info(f"User initialized: {profile.name}")
     return {"status": "initialized", "profile": profile}
 
 @app.post("/chat")
@@ -86,7 +102,10 @@ async def chat(request: ChatRequest, background_tasks: BackgroundTasks):
     
     try:
         # 답변 생성
-        response = model.generate_content([system_instruction, f"User: {request.message}"])
+        response = client.models.generate_content(
+            model=MODEL_ID, 
+            contents=[system_instruction, f"User: {request.message}"]
+        )
         ai_response = response.text
         
         # 백그라운드에서 분석 및 저장 진행
