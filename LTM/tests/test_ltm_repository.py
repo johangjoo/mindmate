@@ -1,6 +1,6 @@
 import unittest
 
-from app.repositories.ltm_repository import MongoLTMRepository
+from LTM.app.repositories.ltm_repository import MongoLTMRepository
 
 
 class FakeCursor:

@@ -3,7 +3,7 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from app.services.memory_llm_client import (
+from LTM.app.services.memory_llm_client import (
     ClaudeMemoryLLMClient,
     DEFAULT_MEMORY_CANDIDATE_PROMPT_PATH,
     DEFAULT_MEMORY_DEDUP_PROMPT_PATH,

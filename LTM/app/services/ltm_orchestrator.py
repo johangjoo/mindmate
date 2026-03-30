@@ -3,7 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Protocol
 
-from app.services.ltm_write_payload_service import build_ltm_write_payload
+from LTM.app.services.ltm_write_payload_service import build_ltm_write_payload
 
 
 def _strip_speaker_prefix(message: str) -> str:

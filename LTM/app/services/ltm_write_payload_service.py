@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from app.models.ltm import DedupDecision, LTMDocument, LTMWrite, MemoryCandidate
+from LTM.app.models.ltm import DedupDecision, LTMDocument, LTMWrite, MemoryCandidate
 
 
 class LTMWritePayloadError(ValueError):

@@ -1,6 +1,6 @@
 import unittest
 
-from app.services.ltm_write_payload_service import (
+from LTM.app.services.ltm_write_payload_service import (
     LTMWritePayloadError,
     build_ltm_write_payload,
 )

@@ -1,6 +1,6 @@
 import unittest
 
-from app.services.ltm_orchestrator import extract_and_store_ltm
+from LTM.app.services.ltm_orchestrator import extract_and_store_ltm
 
 
 class FakeCandidateExtractor:
