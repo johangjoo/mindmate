@@ -5,6 +5,20 @@ from __future__ import annotations
 from typing import Callable, Dict, List
 
 
+_IGNORED_EVENT_TYPES = {
+    # 대화가 정상 진행될 때 자주 오지만 별도 처리가 필요 없는 이벤트들이다.
+    "conversation.item.created",
+    "response.output_item.added",
+    "response.output_item.done",
+    "response.content_part.added",
+    "response.content_part.done",
+    "response.audio.done",
+    "response.function_call_arguments.delta",
+    "response.function_call_arguments.done",
+    "rate_limits.updated",
+}
+
+
 class EventRouter:
     """이벤트 타입과 핸들러 함수를 연결해 관리한다."""
 
@@ -25,7 +39,8 @@ class EventRouter:
         handlers = self._handlers.get(event_type)
 
         if not handlers:
-            print(f"[ROUTER] [unhandled] {event_type}")
+            if event_type not in _IGNORED_EVENT_TYPES:
+                print(f"[ROUTER] [unhandled] {event_type}")
             return
 
         for handler in handlers:

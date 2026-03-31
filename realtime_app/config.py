@@ -43,9 +43,17 @@ SAMPLE_RATE: int = 24_000
 CHANNELS: int = 1
 AUDIO_FORMAT: str = "pcm16"
 VOICE: str = os.getenv("OPENAI_VOICE", "alloy").strip() or "alloy"
+DEFAULT_WEATHER_LOCATION: str = (
+    os.getenv("DEFAULT_WEATHER_LOCATION", "Seoul").strip() or "Seoul"
+)
 
 RECONNECT_MAX_RETRIES: int = 3
 RECONNECT_DELAY_SEC: float = 2.0
+
+DATABASE_PATH: str = os.getenv(
+    "MINDMATE_DB_PATH",
+    str((Path(__file__).resolve().parent / "data" / "mindmate.db").resolve()),
+)
 
 REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
 REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))

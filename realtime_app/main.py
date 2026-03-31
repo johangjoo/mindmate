@@ -72,6 +72,9 @@ def main() -> None:
                 }
             )
             # 방금 보낸 입력을 바탕으로 응답 생성을 요청한다.
+            # 응답 시작 이벤트가 아주 잠깐 늦게 와도 프롬프트가 먼저 다시 뜨지 않도록
+            # 여기서 먼저 응답 대기 상태를 켜 둔다.
+            session_state.is_responding = True
             send_event({"type": "response.create"})
 
             timeout = 15.0

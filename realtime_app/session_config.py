@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 if __package__:
-    from .config import AUDIO_FORMAT, VOICE
+    from .config import AUDIO_FORMAT, DEFAULT_WEATHER_LOCATION, VOICE
     from .local_tools import TOOL_DEFINITIONS
 else:
-    from config import AUDIO_FORMAT, VOICE
+    from config import AUDIO_FORMAT, DEFAULT_WEATHER_LOCATION, VOICE
     from local_tools import TOOL_DEFINITIONS
 
 
@@ -17,6 +17,9 @@ _INSTRUCTIONS = """
 답변은 친절하되 불필요하게 길지 않게 말한다.
 확실하지 않은 내용은 아는 척하지 말고 솔직하게 설명한다.
 도구는 정말 필요할 때만 사용하고, 도구를 사용했다면 결과를 자연스럽게 풀어서 설명한다.
+사용자가 현재 날씨를 물으면 `get_weather` 도구를 우선 사용한다.
+사용자가 내일 날씨나 이번 주 예보를 물으면 `get_daily_weather` 도구를 우선 사용한다.
+사용자가 날씨를 물었지만 지역을 말하지 않았다면 기본 지역인 {default_weather_location} 기준으로 먼저 조회해도 된다.
 """.strip()
 
 
@@ -32,10 +35,12 @@ def build_session_update(use_vad: bool = False) -> dict:
             "interrupt_response": True,
         }
 
+    instructions = _INSTRUCTIONS.format(default_weather_location=DEFAULT_WEATHER_LOCATION)
+
     return {
         "type": "session.update",
         "session": {
-            "instructions": _INSTRUCTIONS,
+            "instructions": instructions,
             "modalities": ["text", "audio"],
             "voice": VOICE,
             "input_audio_format": AUDIO_FORMAT,
