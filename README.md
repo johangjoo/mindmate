@@ -5,11 +5,15 @@ Mindmate는 `wakeword -> OpenAI Realtime API` 흐름을 PC와 Raspberry Pi에서
 ## 프로필 구조
 
 - `pc`: `settings/assistant_profile.pc.json`
-  - `openWakeWord` 기반 custom ONNX wakeword 사용
 - `pi`: `settings/assistant_profile.pi.json`
-  - `Porcupine` 기반 custom `.ppn` / `.pv` 사용
-- 기본값
-  - `MINDMATE_PROFILE`를 지정하지 않으면 `pc` 프로필을 사용
+- 기본값: `MINDMATE_PROFILE`를 지정하지 않으면 `pc`
+
+현재 두 프로필은 모두 `openWakeWord` 기반 custom ONNX wakeword를 사용합니다.
+PC와 Pi의 차이는 주로 하드웨어 의존 항목만 남겨두는 방향입니다.
+
+- `input_device`
+- `output_device`
+- 필요하면 `chunk_ms`, `awake_idle_seconds`
 
 ## 주요 파일
 
@@ -19,14 +23,12 @@ Mindmate는 `wakeword -> OpenAI Realtime API` 흐름을 PC와 Raspberry Pi에서
   - `.env` 와 프로필 로드
 - `src/wakeword/factory.py`
   - 프로필에 따라 wakeword 엔진 선택
-- `src/wakeword/porcupine_detector.py`
-  - Porcupine 감지기
 - `src/wakeword/openwakeword_detector.py`
   - openWakeWord 감지기
 - `scripts/test_wakeword.py`
   - wakeword 단독 테스트
 - `scripts/check_pi_ready.py`
-  - Pi 실행 전 환경/모델 파일 점검
+  - Pi 실행 전 의존성, 모델 파일, 리소스 파일, 오디오 장치 점검
 - `scripts/list_audio_devices.py`
   - 입력/출력 장치 목록 확인
 - `scripts/benchmark_whispercpp_gpt_tts.py`
@@ -41,12 +43,6 @@ OPENAI_API_KEY=...
 OPENAI_REALTIME_MODEL=gpt-realtime-mini
 ```
 
-`pi` 프로필 또는 `Porcupine` 엔진을 쓰는 경우 추가:
-
-```env
-PICOVOICE_ACCESS_KEY=...
-```
-
 선택:
 
 ```env
@@ -56,7 +52,17 @@ OPENAI_TTS_MODEL=gpt-4o-mini-tts
 OPENAI_TTS_VOICE=alloy
 ```
 
+`PICOVOICE_ACCESS_KEY`는 현재 기본 실행 경로에서는 필요하지 않습니다.
+나중에 `Porcupine`으로 되돌릴 때만 필요합니다.
+
 ## 설치
+
+PC와 Raspberry Pi 모두 공통으로:
+
+```bash
+python -m pip install --upgrade pip
+python -m pip install -r requirements.txt
+```
 
 ### Raspberry Pi
 
@@ -95,7 +101,11 @@ export MINDMATE_PROFILE=pi
 python ./scripts/check_pi_ready.py
 ```
 
-`models/porcupine/*.ppn`, `models/porcupine/*.pv` 파일은 저장소에 포함되지 않으므로 Pi에도 직접 복사해 두어야 합니다.
+Pi에서는 아래 파일들이 실제로 있어야 합니다.
+
+- `models/wakewords/mindmate_hybrid_v1.onnx`
+- `models/wakewords/openwakeword_resources/melspectrogram.onnx`
+- `models/wakewords/openwakeword_resources/embedding_model.onnx`
 
 ### PC
 
@@ -103,19 +113,19 @@ python ./scripts/check_pi_ready.py
 cd C:\Mindmate
 .\.venv\Scripts\Activate.ps1
 python -m pip install --upgrade pip
-python -m pip install -r requirements-pc.txt
+python -m pip install -r requirements.txt
 $env:MINDMATE_PROFILE="pc"
 ```
 
 ## 오디오 장치 확인
 
-라즈베리파이에서 마이크나 스피커 장치 이름을 확인하려면:
+PC나 Raspberry Pi에서 장치 이름을 확인하려면:
 
 ```bash
 python ./scripts/list_audio_devices.py
 ```
 
-필요하면 그 이름을 프로필의 `input_device`, `output_device`에 넣으면 됩니다.
+필요하면 프로필의 `input_device`, `output_device`에 그 이름을 넣으면 됩니다.
 
 ## wakeword 테스트
 
@@ -157,5 +167,5 @@ python ./src/main.py
 
 ## 참고
 
-- Pi는 `requirements.txt`만 설치해도 실행 가능하도록 구성했습니다.
-- PC의 `openWakeWord` 실험은 `requirements-pc.txt`를 사용하면 됩니다.
+- 현재 기본 방향은 `openWakeWord` 통일입니다.
+- `Porcupine` 관련 코드는 남겨두었지만 기본 프로필에서는 사용하지 않습니다.

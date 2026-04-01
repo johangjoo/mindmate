@@ -93,7 +93,7 @@ def load_assistant_profile(profile_path: Path) -> AssistantProfile:
     raw = profile_path.read_text(encoding="utf-8")
     data = json.loads(raw)
 
-    wake_engine = read_optional_string(data, "wake_engine", default="porcupine").lower()
+    wake_engine = read_optional_string(data, "wake_engine", default="openwakeword").lower()
     wake_keyword_paths = tuple(
         PROJECT_ROOT / item for item in read_optional_string_list(data, "wake_keyword_paths")
     )

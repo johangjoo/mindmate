@@ -26,7 +26,24 @@ def main() -> int:
 
     ok = True
 
+    if profile.wake_engine == "openwakeword":
+        try:
+            import openwakeword  # noqa: F401
+
+            print("[dependency] ok: openwakeword")
+        except Exception as exc:
+            print(f"[dependency] missing: openwakeword ({exc})")
+            ok = False
+
     if profile.wake_engine == "porcupine":
+        try:
+            import pvporcupine  # noqa: F401
+
+            print("[dependency] ok: pvporcupine")
+        except Exception as exc:
+            print(f"[dependency] missing: pvporcupine ({exc})")
+            ok = False
+
         for path in profile.wake_keyword_paths:
             exists = path.exists()
             print(f"[keyword] {'ok' if exists else 'missing'}: {path}")
@@ -41,6 +58,16 @@ def main() -> int:
         for path in profile.wake_openwakeword_model_paths:
             exists = path.exists()
             print(f"[model] {'ok' if exists else 'missing'}: {path}")
+            ok = ok and exists
+
+        resource_dir = PROJECT_ROOT / "models" / "wakewords" / "openwakeword_resources"
+        resource_paths = (
+            resource_dir / "melspectrogram.onnx",
+            resource_dir / "embedding_model.onnx",
+        )
+        for path in resource_paths:
+            exists = path.exists()
+            print(f"[resource] {'ok' if exists else 'missing'}: {path}")
             ok = ok and exists
 
     try:

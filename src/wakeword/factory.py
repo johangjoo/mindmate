@@ -60,7 +60,7 @@ def load_openwakeword_detector() -> type[Any]:
 
     raise RuntimeError(
         "openWakeWord engine is selected, but the dependency is not installed. "
-        "Install PC dependencies with `pip install -r requirements-pc.txt`."
+        "Install common dependencies with `pip install -r requirements.txt`."
     ) from errors[-1]
 
 
@@ -83,5 +83,5 @@ def load_porcupine_detector() -> type[Any]:
 
     raise RuntimeError(
         "Porcupine engine is selected, but the dependency is not installed. "
-        "Install common dependencies with `pip install -r requirements.txt`."
+        "Install pvporcupine separately with `pip install pvporcupine==4.0.2`."
     ) from errors[-1]
