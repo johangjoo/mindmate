@@ -1,82 +1,123 @@
 # mindmate
 
-라즈베리파이 또는 PC에서 `Porcupine 웨이크워드 -> OpenAI Realtime 대화` 흐름을 검증하기 위한 프로젝트입니다.
+Mindmate는 `wakeword -> OpenAI Realtime API` 흐름을 PC와 Raspberry Pi에서 테스트하기 위한 프로젝트입니다.
 
-## 현재 구조
+## 프로필 구조
 
-- 웨이크워드: `Porcupine`
-- 대화 엔진: `OpenAI Realtime API`
-- 테스트 프로필:
-  - PC: 내장 `porcupine` 키워드
-  - Raspberry Pi: custom `.ppn` / `.pv`
-- 비교 실험:
-  - `whisper.cpp -> GPT-5 -> TTS` 벤치마크 스크립트 포함
+- `pc`: `settings/assistant_profile.pc.json`
+  - `openWakeWord` 기반 custom ONNX wakeword 사용
+- `pi`: `settings/assistant_profile.pi.json`
+  - `Porcupine` 기반 custom `.ppn` / `.pv` 사용
+- 기본값
+  - `MINDMATE_PROFILE`를 지정하지 않으면 `pc` 프로필을 사용
 
 ## 주요 파일
 
-- [src/main.py](/C:/Mindmate/src/main.py)
+- `src/main.py`
   - 메인 실행 경로
-- [src/config.py](/C:/Mindmate/src/config.py)
-  - `.env` 와 프로필 설정 로드
-- [src/wakeword/porcupine_detector.py](/C:/Mindmate/src/wakeword/porcupine_detector.py)
-  - Porcupine 웨이크워드 감지기
-- [scripts/test_wakeword.py](/C:/Mindmate/scripts/test_wakeword.py)
-  - 웨이크워드 단독 테스트
-- [scripts/benchmark_whispercpp_gpt_tts.py](/C:/Mindmate/scripts/benchmark_whispercpp_gpt_tts.py)
-  - whisper.cpp / GPT / TTS 지연시간 비교
-- [scripts/realtime_tooling_example.py](/C:/Mindmate/scripts/realtime_tooling_example.py)
-  - Realtime tool-calling 구조 리뷰용 예제
+- `src/config.py`
+  - `.env` 와 프로필 로드
+- `src/wakeword/factory.py`
+  - 프로필에 따라 wakeword 엔진 선택
+- `src/wakeword/porcupine_detector.py`
+  - Porcupine 감지기
+- `src/wakeword/openwakeword_detector.py`
+  - openWakeWord 감지기
+- `scripts/test_wakeword.py`
+  - wakeword 단독 테스트
+- `scripts/check_pi_ready.py`
+  - Pi 실행 전 환경/모델 파일 점검
+- `scripts/list_audio_devices.py`
+  - 입력/출력 장치 목록 확인
+- `scripts/benchmark_whispercpp_gpt_tts.py`
+  - `whisper.cpp -> GPT -> TTS` 지연시간 비교
 
-## 프로필 전환
+## 환경 변수
 
-환경변수 `MINDMATE_PROFILE` 로 전환합니다.
-
-- `pc`
-  - [settings/assistant_profile.pc.json](/C:/Mindmate/settings/assistant_profile.pc.json)
-- `pi`
-  - [settings/assistant_profile.pi.json](/C:/Mindmate/settings/assistant_profile.pi.json)
-
-지정하지 않으면 기본 [settings/assistant_profile.json](/C:/Mindmate/settings/assistant_profile.json) 을 읽습니다.
-
-## 실행 전 준비
-
-1. 가상환경 활성화
-
-```powershell
-cd C:\Mindmate
-.\.venv\Scripts\Activate.ps1
-```
-
-2. `.env` 준비
-
-필수 값:
+필수:
 
 ```env
 OPENAI_API_KEY=...
-PICOVOICE_ACCESS_KEY=...
 OPENAI_REALTIME_MODEL=gpt-realtime-mini
 ```
 
-권장 값:
+`pi` 프로필 또는 `Porcupine` 엔진을 쓰는 경우 추가:
+
+```env
+PICOVOICE_ACCESS_KEY=...
+```
+
+선택:
 
 ```env
 MINDMATE_PROFILE=pc
 OPENAI_TEXT_MODEL=gpt-5
 OPENAI_TTS_MODEL=gpt-4o-mini-tts
 OPENAI_TTS_VOICE=alloy
-WHISPER_CPP_CLI=C:\Mindmate\tools\whisper.cpp\build\bin\Release\whisper-cli.exe
-WHISPER_CPP_MODEL=C:\Mindmate\tools\whisper.cpp\ggml-small.bin
-WHISPER_CPP_VAD_MODEL=C:\Mindmate\tools\whisper.cpp\ggml-silero-v6.2.0.bin
 ```
 
-3. 의존성 설치
+## 설치
 
-```powershell
+### Raspberry Pi
+
+1. 시스템 패키지
+
+```bash
+sudo apt update
+sudo apt install -y python3-venv portaudio19-dev
+```
+
+2. 가상환경
+
+```bash
+cd ~/Mindmate
+python3 -m venv .venv
+source .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install -r requirements.txt
 ```
 
-## 웨이크워드 테스트
+3. `.env` 설정
+
+```bash
+cp .env.example .env
+```
+
+4. 프로필 지정
+
+```bash
+export MINDMATE_PROFILE=pi
+```
+
+5. 실행 전 점검
+
+```bash
+python ./scripts/check_pi_ready.py
+```
+
+`models/porcupine/*.ppn`, `models/porcupine/*.pv` 파일은 저장소에 포함되지 않으므로 Pi에도 직접 복사해 두어야 합니다.
+
+### PC
+
+```powershell
+cd C:\Mindmate
+.\.venv\Scripts\Activate.ps1
+python -m pip install --upgrade pip
+python -m pip install -r requirements-pc.txt
+$env:MINDMATE_PROFILE="pc"
+```
+
+## 오디오 장치 확인
+
+라즈베리파이에서 마이크나 스피커 장치 이름을 확인하려면:
+
+```bash
+python ./scripts/list_audio_devices.py
+```
+
+필요하면 그 이름을 프로필의 `input_device`, `output_device`에 넣으면 됩니다.
+
+## wakeword 테스트
 
 PC:
 
@@ -85,7 +126,7 @@ $env:MINDMATE_PROFILE="pc"
 python .\scripts\test_wakeword.py
 ```
 
-라즈베리파이:
+Raspberry Pi:
 
 ```bash
 export MINDMATE_PROFILE=pi
@@ -94,16 +135,27 @@ python ./scripts/test_wakeword.py
 
 ## 메인 실행
 
+PC:
+
 ```powershell
+$env:MINDMATE_PROFILE="pc"
 python .\src\main.py
 ```
 
-## whisper.cpp 벤치마크
+Raspberry Pi:
 
-```powershell
-python .\scripts\benchmark_whispercpp_gpt_tts.py
+```bash
+export MINDMATE_PROFILE=pi
+python ./src/main.py
 ```
 
-결과 파일은 아래에 저장됩니다.
+## wakeword 학습 자동화
 
-- [outputs](/C:/Mindmate/outputs)
+- 문서: `docs/wakeword_training_automation.md`
+- 실행 스크립트: `scripts/run_wakeword_training.py`
+- 요청 예시: `settings/wakeword_training_request.json`
+
+## 참고
+
+- Pi는 `requirements.txt`만 설치해도 실행 가능하도록 구성했습니다.
+- PC의 `openWakeWord` 실험은 `requirements-pc.txt`를 사용하면 됩니다.

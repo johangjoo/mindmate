@@ -8,8 +8,12 @@ dependencies = [
   "python-dotenv==1.1.1",
   "sounddevice==0.5.5",
   "pvporcupine==4.0.2",
-  "openwakeword==0.6.0",
   "websockets==15.0.1",
+]
+
+[project.optional-dependencies]
+pc = [
+  "openwakeword==0.6.0",
 ]
 
 [build-system]

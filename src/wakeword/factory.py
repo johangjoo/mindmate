@@ -1,15 +1,12 @@
 from __future__ import annotations
 
 from collections.abc import Callable
+from typing import Any
 
 try:
     from config import AppConfig
-    from wakeword.openwakeword_detector import OpenWakeWordDetector
-    from wakeword.porcupine_detector import PorcupineWakeWordDetector
 except ModuleNotFoundError:
     from src.config import AppConfig
-    from src.wakeword.openwakeword_detector import OpenWakeWordDetector
-    from src.wakeword.porcupine_detector import PorcupineWakeWordDetector
 
 
 def create_wakeword_detector(
@@ -17,7 +14,8 @@ def create_wakeword_detector(
     on_recognition: Callable[[str, str], None] | None = None,
 ):
     if config.profile.wake_engine == "openwakeword":
-        return OpenWakeWordDetector(
+        detector_class = load_openwakeword_detector()
+        return detector_class(
             wake_phrases=config.profile.wake_phrases,
             model_paths=config.profile.wake_openwakeword_model_paths,
             threshold=config.profile.wake_sensitivity,
@@ -27,7 +25,8 @@ def create_wakeword_detector(
         )
 
     if config.profile.wake_engine == "porcupine":
-        return PorcupineWakeWordDetector(
+        detector_class = load_porcupine_detector()
+        return detector_class(
             access_key=config.picovoice_access_key,
             wake_phrases=config.profile.wake_phrases,
             builtin_keywords=config.profile.wake_builtin_keywords,
@@ -40,3 +39,49 @@ def create_wakeword_detector(
         )
 
     raise RuntimeError(f"Unsupported wake_engine: {config.profile.wake_engine}")
+
+
+def load_openwakeword_detector() -> type[Any]:
+    errors: list[ModuleNotFoundError] = []
+
+    try:
+        from wakeword.openwakeword_detector import OpenWakeWordDetector
+
+        return OpenWakeWordDetector
+    except ModuleNotFoundError as exc:
+        errors.append(exc)
+
+    try:
+        from src.wakeword.openwakeword_detector import OpenWakeWordDetector
+
+        return OpenWakeWordDetector
+    except ModuleNotFoundError as exc:
+        errors.append(exc)
+
+    raise RuntimeError(
+        "openWakeWord engine is selected, but the dependency is not installed. "
+        "Install PC dependencies with `pip install -r requirements-pc.txt`."
+    ) from errors[-1]
+
+
+def load_porcupine_detector() -> type[Any]:
+    errors: list[ModuleNotFoundError] = []
+
+    try:
+        from wakeword.porcupine_detector import PorcupineWakeWordDetector
+
+        return PorcupineWakeWordDetector
+    except ModuleNotFoundError as exc:
+        errors.append(exc)
+
+    try:
+        from src.wakeword.porcupine_detector import PorcupineWakeWordDetector
+
+        return PorcupineWakeWordDetector
+    except ModuleNotFoundError as exc:
+        errors.append(exc)
+
+    raise RuntimeError(
+        "Porcupine engine is selected, but the dependency is not installed. "
+        "Install common dependencies with `pip install -r requirements.txt`."
+    ) from errors[-1]
