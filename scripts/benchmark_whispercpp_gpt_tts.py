@@ -4,11 +4,11 @@ import argparse
 import json
 import os
 import subprocess
+import tempfile
 import time
 import urllib.error
 import urllib.request
 import wave
-from datetime import datetime
 from pathlib import Path
 
 import numpy as np
@@ -56,6 +56,8 @@ def main() -> None:
     whisper_vad_model = os.getenv(
         "WHISPER_CPP_VAD_MODEL",
         str(PROJECT_ROOT / "tools" / "whisper.cpp" / "ggml-silero-v6.2.0.bin"),
+
+        
     ).strip()
     text_model = os.getenv("OPENAI_TEXT_MODEL", "gpt-5").strip()
     tts_model = os.getenv("OPENAI_TTS_MODEL", "gpt-4o-mini-tts").strip()
@@ -81,62 +83,62 @@ def main() -> None:
     )
     print(f"녹음 종료: {recorded_seconds:.2f}초")
 
-    run_dir = create_run_dir()
-    input_wav = run_dir / "input.wav"
-    transcript_base = run_dir / "transcript"
-    tts_wav = run_dir / "tts.wav"
+    with tempfile.TemporaryDirectory(prefix="mindmate-whisper-bench-") as tmp_dir_raw:
+        tmp_dir = Path(tmp_dir_raw)
+        input_wav = tmp_dir / "input.wav"
+        transcript_base = tmp_dir / "transcript"
+        tts_wav = tmp_dir / "tts.wav"
 
-    write_wav(
-        path=input_wav,
-        pcm16=audio,
-        samplerate=args.samplerate,
-        channels=args.channels,
-    )
+        write_wav(
+            path=input_wav,
+            pcm16=audio,
+            samplerate=args.samplerate,
+            channels=args.channels,
+        )
 
-    stt_started = time.perf_counter()
-    transcript = transcribe_with_whisper_cpp(
-        cli_path=whisper_cli,
-        model_path=whisper_model,
-        input_wav=input_wav,
-        output_base=transcript_base,
-        language=args.language,
-        vad_model_path=Path(whisper_vad_model) if whisper_vad_model else None,
-    )
-    stt_elapsed = time.perf_counter() - stt_started
-    print(f"\n[전사] {transcript}")
+        stt_started = time.perf_counter()
+        transcript = transcribe_with_whisper_cpp(
+            cli_path=whisper_cli,
+            model_path=whisper_model,
+            input_wav=input_wav,
+            output_base=transcript_base,
+            language=args.language,
+            vad_model_path=Path(whisper_vad_model) if whisper_vad_model else None,
+        )
+        stt_elapsed = time.perf_counter() - stt_started
+        print(f"\n[전사] {transcript}")
 
-    llm_started = time.perf_counter()
-    answer = generate_text_response(
-        api_key=api_key,
-        model=text_model,
-        system_prompt=args.system_prompt,
-        user_text=transcript,
-    )
-    llm_elapsed = time.perf_counter() - llm_started
-    print(f"\n[GPT 응답] {answer}")
+        llm_started = time.perf_counter()
+        answer = generate_text_response(
+            api_key=api_key,
+            model=text_model,
+            system_prompt=args.system_prompt,
+            user_text=transcript,
+        )
+        llm_elapsed = time.perf_counter() - llm_started
+        print(f"\n[GPT 응답] {answer}")
 
-    tts_started = time.perf_counter()
-    synthesize_speech(
-        api_key=api_key,
-        model=tts_model,
-        voice=tts_voice,
-        text=answer,
-        output_wav=tts_wav,
-    )
-    tts_elapsed = time.perf_counter() - tts_started
+        tts_started = time.perf_counter()
+        synthesize_speech(
+            api_key=api_key,
+            model=tts_model,
+            voice=tts_voice,
+            text=answer,
+            output_wav=tts_wav,
+        )
+        tts_elapsed = time.perf_counter() - tts_started
 
-    print("\n[지연시간]")
-    print(f"- 녹음 길이: {recorded_seconds:.3f}s")
-    print(f"- whisper.cpp 전사: {stt_elapsed:.3f}s")
-    print(f"- GPT 응답 생성: {llm_elapsed:.3f}s")
-    print(f"- TTS 생성: {tts_elapsed:.3f}s")
-    print(f"- 총 처리시간(전사+생성+합성): {stt_elapsed + llm_elapsed + tts_elapsed:.3f}s")
-    print(f"- 결과 폴더: {run_dir}")
+        print("\n[지연시간]")
+        print(f"- 녹음 길이: {recorded_seconds:.3f}s")
+        print(f"- whisper.cpp 전사: {stt_elapsed:.3f}s")
+        print(f"- GPT 응답 생성: {llm_elapsed:.3f}s")
+        print(f"- TTS 생성: {tts_elapsed:.3f}s")
+        print(f"- 총 처리시간(전사+생성+합성): {stt_elapsed + llm_elapsed + tts_elapsed:.3f}s")
 
-    if not args.no_play:
-        play_wav(tts_wav)
-    else:
-        print(f"\n[TTS 파일 저장] {tts_wav}")
+        if not args.no_play:
+            play_wav(tts_wav)
+        else:
+            print(f"\n[TTS 파일 저장] {tts_wav}")
 
 
 def record_until_enter(samplerate: int, channels: int) -> tuple[np.ndarray, float]:
@@ -324,14 +326,6 @@ def play_wav(path: Path) -> None:
         print("winsound를 사용할 수 없는 환경이라 자동 재생은 건너뜁니다.")
         return
     winsound.PlaySound(str(path), winsound.SND_FILENAME)
-
-
-def create_run_dir() -> Path:
-    base_dir = PROJECT_ROOT / "outputs" / "benchmarks"
-    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
-    run_dir = base_dir / timestamp
-    run_dir.mkdir(parents=True, exist_ok=True)
-    return run_dir
 
 
 def required_env(name: str) -> str:

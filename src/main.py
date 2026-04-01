@@ -6,29 +6,23 @@ from audio.sounddevice_io import SoundDeviceAudioIO
 from config import load_config
 from console_session import run_console_session
 from realtime_client import RealtimeClient, RealtimeClientOptions
-from wakeword.porcupine_detector import PorcupineWakeWordDetector
+from wakeword.factory import create_wakeword_detector
 
 
 async def _main() -> None:
     config = load_config()
     barge_in_enabled = config.profile.aec_enabled and config.profile.barge_in_enabled
-    print(f"[프로필] {config.profile_name} ({config.profile_path})")
-    wake_detector = PorcupineWakeWordDetector(
-        access_key=config.picovoice_access_key,
-        wake_phrases=config.profile.wake_phrases,
-        builtin_keywords=config.profile.wake_builtin_keywords,
-        keyword_paths=config.profile.wake_keyword_paths,
-        model_path=config.profile.wake_model_path,
-        sensitivity=config.profile.wake_sensitivity,
-        debounce_seconds=config.profile.wake_debounce_seconds,
-        input_device=config.profile.input_device,
-    )
+    print(f"[profile] {config.profile_name} ({config.profile_path})")
+    wake_detector = create_wakeword_detector(config)
 
-    print(f"[대기 모드] 호출어를 기다리는 중: {', '.join(config.profile.wake_phrases)}")
+    print(
+        f"[idle] waiting for {config.profile.wake_engine}: "
+        f"{', '.join(config.profile.wake_phrases)}"
+    )
 
     while True:
         detected_phrase = await wake_detector.wait_for_wake_phrase()
-        print(f"[웨이크워드 감지] {detected_phrase}")
+        print(f"[wakeword] {detected_phrase}")
 
         client = RealtimeClient(
             RealtimeClientOptions(
@@ -58,7 +52,10 @@ async def _main() -> None:
         if reason == "exit":
             break
 
-        print(f"[대기 모드] 호출어를 기다리는 중: {', '.join(config.profile.wake_phrases)}")
+        print(
+            f"[idle] waiting for {config.profile.wake_engine}: "
+            f"{', '.join(config.profile.wake_phrases)}"
+        )
 
 
 if __name__ == "__main__":

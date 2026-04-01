@@ -1,0 +1,30 @@
+{
+  "experiment_name": "jinsoek_v1",
+  "target_phrases": [
+    "jin seok",
+    "jin seok ah"
+  ],
+  "custom_negative_phrases": [
+    
+  ],
+  "n_samples": 3000,
+  "n_samples_val": 300,
+  "tts_batch_size": 50,
+  "augmentation_batch_size": 16,
+  "augmentation_rounds": 1,
+  "steps": [
+    "generate",
+    "augment",
+    "train"
+  ],
+  "copy_to_windows": true,
+  "windows_model_output_name": "mindmate_hybrid_v1.onnx",
+  "target_false_positives_per_hour": 0.5,
+  "wsl": {
+    "distro": "Ubuntu-22.04",
+    "openwakeword_root": "/home/johangjoo/mindmate_project/openWakeWord",
+    "piper_sample_generator_path": "/home/johangjoo/mindmate_project/piper-sample-generator",
+    "conda_init": "/home/johangjoo/miniconda3/etc/profile.d/conda.sh",
+    "conda_env": "oww"
+  }
+}
