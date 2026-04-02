@@ -68,7 +68,7 @@ def test_chat_endpoint(mock_generate):
     mock_generate.return_value = mock_response
     
     # 3. 채팅 요청
-    payload = {"message": "안녕?"}
+    payload = {"user_name": "홍길동", "message": "안녕?"}
     response = client.post("/chat", json=payload)
     
     assert response.status_code == 200
@@ -79,9 +79,9 @@ def test_chat_endpoint(mock_generate):
 
 def test_chat_without_initialize():
     # 초기화 없이 채팅 시도
-    response = client.post("/chat", json={"message": "안녕?"})
+    response = client.post("/chat", json={"user_name": "unknown", "message": "안녕?"})
     assert response.status_code == 400
-    assert response.json()["detail"] == "User profile not initialized. Call /initialize first."
+    assert response.json()["detail"] == "User profile 'unknown' not initialized. Call /initialize first."
 
 @patch("app.main.client.models.generate_content")
 def test_chat_storage_integrity(mock_generate):
@@ -100,7 +100,7 @@ def test_chat_storage_integrity(mock_generate):
     
     # 3. 채팅 요청
     user_msg = "오늘 날씨 어때?"
-    client.post("/chat", json={"message": user_msg})
+    client.post("/chat", json={"user_name": "테스터", "message": user_msg})
     
     # 4. JSON 파일 내용 직접 확인
     with open(TEST_MEMORY_FILE, "r", encoding="utf-8") as f:

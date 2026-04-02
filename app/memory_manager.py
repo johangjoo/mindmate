@@ -1,103 +1,137 @@
 import json
 import os
-import threading
+import asyncio
 from datetime import datetime
 from typing import Dict, List, Optional, Any
+from abc import ABC, abstractmethod
 
-class MemoryManager:
+# Motor (Async MongoDB)
+try:
+    from motor.motor_asyncio import AsyncIOMotorClient
+    MOTOR_AVAILABLE = True
+except ImportError:
+    MOTOR_AVAILABLE = False
+
+class BaseMemoryManager(ABC):
+    @abstractmethod
+    async def initialize_user(self, profile: Dict[str, Any]):
+        pass
+
+    @abstractmethod
+    async def get_user_profile(self, user_name: str) -> Optional[Dict[str, Any]]:
+        pass
+
+    @abstractmethod
+    async def get_last_summary(self, user_name: str) -> str:
+        pass
+
+    @abstractmethod
+    async def add_chat_record(self, user_name: str, raw_text: str, summary: str, tasks: List[str], metadata: Optional[Dict[str, Any]] = None, session_id: Optional[str] = None):
+        pass
+
+class FileMemoryManager(BaseMemoryManager):
     def __init__(self, file_path: str = "memory.json"):
         self.file_path = file_path
-        self.lock = threading.Lock()
         self._ensure_file_exists()
 
     def _ensure_file_exists(self):
         if not os.path.exists(self.file_path):
-            initial_data = {
-                "user_profile": {},
-                "core_index": [],
-                "data_store": {
-                    "tasks": {},
-                    "summaries": {},
-                    "raw_texts": {}
-                }
-            }
-            self._save(initial_data)
+            with open(self.file_path, 'w', encoding='utf-8') as f:
+                json.dump({"users": {}}, f, indent=4, ensure_ascii=False)
 
     def _load(self) -> Dict[str, Any]:
-        with self.lock:
-            try:
-                if not os.path.exists(self.file_path):
-                    return self._create_initial_data()
-                with open(self.file_path, 'r', encoding='utf-8') as f:
-                    return json.load(f)
-            except (json.JSONDecodeError, IOError) as e:
-                # 파일이 깨졌거나 읽을 수 없는 경우 초기 데이터 반환
-                print(f"Error loading memory file: {e}. Returning initial data.")
-                return self._create_initial_data()
+        try:
+            with open(self.file_path, 'r', encoding='utf-8') as f:
+                return json.load(f)
+        except:
+            return {"users": {}}
 
     def _save(self, data: Dict[str, Any]):
-        with self.lock:
-            try:
-                with open(self.file_path, 'w', encoding='utf-8') as f:
-                    json.dump(data, f, indent=4, ensure_ascii=False)
-            except IOError as e:
-                print(f"Error saving memory file: {e}")
+        with open(self.file_path, 'w', encoding='utf-8') as f:
+            json.dump(data, f, indent=4, ensure_ascii=False)
 
-    def _create_initial_data(self) -> Dict[str, Any]:
-        return {
-            "user_profile": {},
+    async def initialize_user(self, profile: Dict[str, Any]):
+        user_name = profile.get("name")
+        data = self._load()
+        data["users"][user_name] = {
+            "user_profile": profile,
             "core_index": [],
-            "data_store": {
-                "tasks": {},
-                "summaries": {},
-                "raw_texts": {}
-            }
-        }
-
-    def initialize_user(self, profile: Dict[str, Any]):
-        data = self._load()
-        data["user_profile"] = profile
-        data["core_index"] = []
-        data["data_store"] = {
-            "tasks": {},
-            "summaries": {},
-            "raw_texts": {}
+            "data_store": {"tasks": {}, "summaries": {}, "raw_texts": {}, "metadata": {}}
         }
         self._save(data)
 
-    def get_user_profile(self) -> Dict[str, Any]:
+    async def get_user_profile(self, user_name: str) -> Optional[Dict[str, Any]]:
         data = self._load()
-        return data.get("user_profile", {})
+        user_data = data.get("users", {}).get(user_name)
+        return user_data.get("user_profile") if user_data else None
 
-    def get_last_summary(self) -> str:
+    async def get_last_summary(self, user_name: str) -> str:
         data = self._load()
-        core_index = data.get("core_index", [])
-        if not core_index:
+        user_data = data.get("users", {}).get(user_name)
+        if not user_data or not user_data.get("core_index"):
             return ""
-        
-        last_entry = core_index[-1]
-        summary_id = last_entry.get("summary_ref")
-        return data["data_store"]["summaries"].get(summary_id, "")
+        last_id = user_data["core_index"][-1]["summary_ref"]
+        return user_data["data_store"]["summaries"].get(last_id, "")
 
-    def add_chat_record(self, raw_text: str, summary: str, tasks: List[str]):
+    async def add_chat_record(self, user_name: str, raw_text: str, summary: str, tasks: List[str], metadata: Optional[Dict[str, Any]] = None, session_id: Optional[str] = None):
         data = self._load()
+        if user_name not in data["users"]: return
         
-        record_id = str(len(data["core_index"]) + 1)
-        timestamp = datetime.now().isoformat()
+        user_data = data["users"][user_name]
+        record_id = str(len(user_data["core_index"]) + 1)
         
-        # Update data_store
-        data["data_store"]["raw_texts"][record_id] = raw_text
-        data["data_store"]["summaries"][record_id] = summary
-        data["data_store"]["tasks"][record_id] = tasks
+        user_data["data_store"]["raw_texts"][record_id] = raw_text
+        user_data["data_store"]["summaries"][record_id] = summary
+        user_data["data_store"]["tasks"][record_id] = tasks
+        user_data["data_store"]["metadata"][record_id] = metadata or {}
         
-        # Update core_index
-        index_entry = {
-            "id": record_id,
-            "date": timestamp,
-            "task_ref": record_id,
-            "summary_ref": record_id,
-            "raw_ref": record_id
-        }
-        data["core_index"].append(index_entry)
-        
+        user_data["core_index"].append({
+            "id": record_id, "date": datetime.now().isoformat(), "session_id": session_id,
+            "task_ref": record_id, "summary_ref": record_id, "raw_ref": record_id, "metadata_ref": record_id
+        })
         self._save(data)
+
+class MongoMemoryManager(BaseMemoryManager):
+    def __init__(self, mongodb_uri: str, db_name: str = "mindmate"):
+        if not MOTOR_AVAILABLE:
+            raise ImportError("motor package is required for MongoMemoryManager")
+        self.client = AsyncIOMotorClient(mongodb_uri)
+        self.db = self.client[db_name]
+        self.users = self.db["users"]
+        self.records = self.db["records"]
+
+    async def initialize_user(self, profile: Dict[str, Any]):
+        user_name = profile.get("name")
+        await self.users.update_one(
+            {"name": user_name},
+            {"$set": {"profile": profile, "updated_at": datetime.now()}},
+            upsert=True
+        )
+
+    async def get_user_profile(self, user_name: str) -> Optional[Dict[str, Any]]:
+        user = await self.users.find_one({"name": user_name})
+        return user.get("profile") if user else None
+
+    async def get_last_summary(self, user_name: str) -> str:
+        last_record = await self.records.find_one(
+            {"user_name": user_name},
+            sort=[("timestamp", -1)]
+        )
+        return last_record.get("summary", "") if last_record else ""
+
+    async def add_chat_record(self, user_name: str, raw_text: str, summary: str, tasks: List[str], metadata: Optional[Dict[str, Any]] = None, session_id: Optional[str] = None):
+        await self.records.insert_one({
+            "user_name": user_name,
+            "session_id": session_id,
+            "raw_text": raw_text,
+            "summary": summary,
+            "tasks": tasks,
+            "metadata": metadata or {},
+            "timestamp": datetime.now()
+        })
+
+def get_memory_manager() -> BaseMemoryManager:
+    mongo_uri = os.getenv("MONGODB_URI")
+    if mongo_uri:
+        return MongoMemoryManager(mongo_uri)
+    return FileMemoryManager(os.getenv("MEMORY_FILE", "memory.json"))
