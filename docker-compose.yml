@@ -10,7 +10,7 @@ services:
       - "8000:8000"
     volumes:
       - .:/workspace
-      - ./memory.json:/workspace/memory.json
+      - ./data/memory.json:/workspace/data/memory.json
     env_file:
       - .env
     environment:

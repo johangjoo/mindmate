@@ -12,6 +12,19 @@ try:
 except ImportError:
     MOTOR_AVAILABLE = False
 
+class BaseMemoryManager(ABC):
+    @abstractmethod
+    async def initialize_user(self, profile: Dict[str, Any]):
+        pass
+
+    @abstractmethod
+    async def get_user_profile(self, user_name: str) -> Optional[Dict[str, Any]]:
+        pass
+
+    @abstractmethod
+    async def get_last_summary(self, user_name: str) -> str:
+        pass
+
     @abstractmethod
     async def get_recent_summaries(self, user_name: str, limit: int = 5) -> List[Dict[str, Any]]:
         pass
@@ -20,13 +33,19 @@ except ImportError:
     async def get_recent_messages(self, user_name: str, limit: int = 10) -> List[Dict[str, Any]]:
         pass
 
+    @abstractmethod
+    async def add_chat_record(self, user_name: str, raw_text: str, summary: str, tasks: List[str], metadata: Optional[Dict[str, Any]] = None, session_id: Optional[str] = None):
+        pass
+
 class FileMemoryManager(BaseMemoryManager):
-    def __init__(self, file_path: str = "memory.json"):
+    def __init__(self, file_path: str = "data/memory.json"):
         self.file_path = file_path
         self._ensure_file_exists()
 
     def _ensure_file_exists(self):
         if not os.path.exists(self.file_path):
+            # Ensure directory exists
+            os.makedirs(os.path.dirname(self.file_path), exist_ok=True)
             with open(self.file_path, 'w', encoding='utf-8') as f:
                 json.dump({"users": {}}, f, indent=4, ensure_ascii=False)
 
@@ -165,4 +184,7 @@ def get_memory_manager() -> BaseMemoryManager:
     mongo_uri = os.getenv("MONGODB_URI")
     if mongo_uri:
         return MongoMemoryManager(mongo_uri)
-    return FileMemoryManager(os.getenv("MEMORY_FILE", "memory.json"))
+    return FileMemoryManager(os.getenv("MEMORY_FILE", "data/memory.json"))
+
+# Alias for backward compatibility
+MemoryManager = FileMemoryManager

@@ -1,20 +1,21 @@
 import json
 import os
+import asyncio
 from app.memory_manager import MemoryManager
 from datetime import datetime
 
-def test_manual_registration():
-    # 1. MemoryManager 초기화 (기존 memory.json 사용)
-    memory = MemoryManager("memory.json")
+async def test_manual_registration():
+    # 1. MemoryManager 초기화 (기존 data/memory.json 사용)
+    memory = MemoryManager("data/memory.json")
     
-    # 2. 사용자 초기화 (이미 되어있을 수도 있지만, 테스트를 위해 다시 함)
+    # 2. 사용자 초기화
     profile = {
         "name": "테스트 사용자",
         "age": 25,
         "job": "학생",
         "persona": "친절하고 똑똑한 친구"
     }
-    memory.initialize_user(profile)
+    await memory.initialize_user(profile)
     print(f"사용자 초기화 완료: {profile['name']}")
     
     # 3. 임의의 대화 데이터 생성
@@ -29,16 +30,17 @@ def test_manual_registration():
         summary = f"사용자가 오늘 할 일을 물어봤고, AI가 답변함. ({conv['user'][:10]}...)"
         tasks = ["파이썬 공부하기", "운동하기"] if "할 일" in conv['user'] else []
         
-        memory.add_chat_record(raw_text, summary, tasks)
+        await memory.add_chat_record(profile["name"], raw_text, summary, tasks)
         print(f"대화 등록 완료: {raw_text[:30]}...")
 
     # 5. 결과 확인
-    with open("memory.json", "r", encoding="utf-8") as f:
+    with open("data/memory.json", "r", encoding="utf-8") as f:
         data = json.load(f)
         
-    print("\n--- memory.json 결과 ---")
-    print(f"등록된 대화 수: {len(data['core_index'])}")
-    print(f"최근 요약: {memory.get_last_summary()}")
+    print("\n--- data/memory.json 결과 ---")
+    user_data = data.get("users", {}).get(profile["name"], {})
+    print(f"등록된 대화 수: {len(user_data.get('core_index', []))}")
+    print(f"최근 요약: {await memory.get_last_summary(profile['name'])}")
 
 if __name__ == "__main__":
-    test_manual_registration()
+    asyncio.run(test_manual_registration())

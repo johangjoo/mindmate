@@ -7,8 +7,8 @@ from app.main import app
 
 def run_actual_simulation():
     # Clean up memory.json for a fresh start
-    if os.path.exists("memory.json"):
-        os.remove("memory.json")
+    if os.path.exists("data/memory.json"):
+        os.remove("data/memory.json")
 
     client = TestClient(app)
     
@@ -79,14 +79,14 @@ def run_actual_simulation():
         simulation_results.append(user_data)
 
     # Save all results
-    output_file = "simulation_results.json"
+    output_file = "data/simulation_results.json"
     with open(output_file, "w", encoding="utf-8") as f:
         json.dump(simulation_results, f, indent=4, ensure_ascii=False)
     
-    if os.path.exists("memory.json"):
-        with open("memory.json", "r", encoding="utf-8") as f:
+    if os.path.exists("data/memory.json"):
+        with open("data/memory.json", "r", encoding="utf-8") as f:
             final_mem = json.load(f)
-            print("\nFinal memory.json users:", list(final_mem.get("users", {}).keys()))
+            print("\nFinal data/memory.json users:", list(final_mem.get("users", {}).keys()))
 
     print(f"\nSimulation complete! Results saved to {output_file}")
 

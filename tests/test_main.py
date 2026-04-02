@@ -8,7 +8,7 @@ import json
 os.environ["GOOGLE_API_KEY"] = "test_api_key"
 
 # 테스트용 memory.json 경로 설정 (테스트 후 삭제)
-TEST_MEMORY_FILE = "test_memory.json"
+TEST_MEMORY_FILE = "data/test_memory.json"
 
 @pytest.fixture(autouse=True)
 def setup_test_memory():
@@ -106,8 +106,9 @@ def test_chat_storage_integrity(mock_generate):
     with open(TEST_MEMORY_FILE, "r", encoding="utf-8") as f:
         data = json.load(f)
     
-    # data_store -> raw_texts 에 원문이 포함되어 있는지 확인
-    raw_texts = data.get("data_store", {}).get("raw_texts", {})
+    # data["users"]["테스터"]["data_store"]["raw_texts"] 에 원문이 포함되어 있는지 확인
+    user_data = data.get("users", {}).get("테스터", {})
+    raw_texts = user_data.get("data_store", {}).get("raw_texts", {})
     assert len(raw_texts) > 0
     
     # 저장된 원문 중 사용자 메시지가 포함되어 있는지 확인

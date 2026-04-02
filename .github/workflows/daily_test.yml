@@ -28,13 +28,13 @@ jobs:
       env:
         GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY }}
       run: |
-        python daily_test.py
+        python tests/daily_test.py
 
     - name: Commit and Push changes
       run: |
         git config --local user.email "action@github.com"
         git config --local user.name "GitHub Action"
-        git add memory.json
+        git add data/memory.json data/memory_virtual.json
         # 변경사항이 있을 때만 커밋
         git diff --quiet && git diff --staged --quiet || git commit -m "Daily AI Chat Test - $(date +'%Y-%m-%d')"
         git push

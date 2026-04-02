@@ -66,7 +66,7 @@ uvicorn app.main:app --reload
 python -m pytest tests/test_main.py
 
 # 데일리 통합 테스트 시뮬레이션
-python daily_test.py
+python tests/daily_test.py
 ```
 
 ### 3. GitHub Actions 자동 테스트
@@ -86,8 +86,9 @@ python daily_test.py
 ---
 
 ## 📂 프로젝트 구조
-- `app/main.py`: API 엔드포인트 및 비동기 분석 로직
-- `app/memory_manager.py`: JSON 기반 사용자 데이터 관리 객체
-- `daily_test.py`: 자동화된 일일 대화 시뮬레이션 스크립트
+- `app/`: 핵심 백엔드 로직 (FastAPI, Memory Manager)
+- `data/`: 사용자 데이터 및 결과 파일 (`memory.json`, `simulation_results.json`)
+- `scripts/`: 데이터 분석 및 시뮬레이션 유틸리티 스크립트
+- `tests/`: 유닛 테스트 및 일일 통합 테스트 스크립트
 - `.github/workflows/`: GitHub Actions 워크플로우 설정
-- `tests/`: 시스템 검증을 위한 유닛 테스트
+- `Dockerfile`, `docker-compose.yml`: 컨테이너화 설정

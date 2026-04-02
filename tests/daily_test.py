@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 load_dotenv()
 
 # 시뮬레이션 전용 메모리 파일 경로 설정 (실제 데이터와 분리)
-VIRTUAL_MEMORY_FILE = "memory_virtual.json"
+VIRTUAL_MEMORY_FILE = "data/memory_virtual.json"
 os.environ["MEMORY_FILE"] = VIRTUAL_MEMORY_FILE
 
 # app 임포트는 환경 변수 설정 이후에 수행
