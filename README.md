@@ -88,7 +88,39 @@ python tests/daily_test.py
 ## 📂 프로젝트 구조
 - `app/`: 핵심 백엔드 로직 (FastAPI, Memory Manager)
 - `data/`: 사용자 데이터 및 결과 파일 (`memory.json`, `simulation_results.json`)
+- `realtime_app/`: OpenAI Realtime API 기반 실시간 대화 앱 (YSI 브랜치 통합)
 - `scripts/`: 데이터 분석 및 시뮬레이션 유틸리티 스크립트
 - `tests/`: 유닛 테스트 및 일일 통합 테스트 스크립트
 - `.github/workflows/`: GitHub Actions 워크플로우 설정
 - `Dockerfile`, `docker-compose.yml`: 컨테이너화 설정
+
+---
+
+## ⚡ MindMate Realtime App (YSI Integration)
+
+OpenAI Realtime API를 사용하여 더 낮은 지연 시간으로 실시간 텍스트/음성 대화를 지원하는 새로운 인터페이스입니다.
+
+### 1. 주요 특징
+- **Low Latency**: WebSocket을 통한 실시간 스트리밍 대화.
+- **Function Calling**: `get_weather`, `emotion_analysis`, `memory_save/load` 등의 도구를 실시간으로 호출.
+- **Local SQLite DB**: `realtime_app/db/`에 대화 내용과 요약을 관계형 데이터로 저장.
+
+### 2. 실행 방법
+#### 필수 설정
+`.env` 파일에 `OPENAI_API_KEY`가 설정되어 있어야 합니다. (기존 `GOOGLE_API_KEY`와 별개)
+
+#### 텍스트 클라이언트 실행
+```bash
+# realtime_app 패키지 경로에서 실행
+python realtime_app/main.py
+```
+
+#### 음성 테스트 (PyAudio 필요)
+```bash
+python realtime_app/test_realtime_voice.py
+```
+
+### 3. 연동 및 대체 계획
+현재 시스템은 Gemini REST API(`app/main.py`)와 OpenAI Realtime API(`realtime_app/main.py`)가 병합된 상태입니다. 
+- **기억 연동**: `realtime_app/local_tools.py`를 통해 저장된 데이터는 `realtime_app/db/mindmate.db`에 저장됩니다.
+- **API 대체**: 실시간 대화 안정성이 검증된 후, 기존 `/chat` API를 Realtime 기반으로 전환하거나 병행 운용할 예정입니다.
