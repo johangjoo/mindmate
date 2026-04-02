@@ -12,21 +12,12 @@ try:
 except ImportError:
     MOTOR_AVAILABLE = False
 
-class BaseMemoryManager(ABC):
     @abstractmethod
-    async def initialize_user(self, profile: Dict[str, Any]):
+    async def get_recent_summaries(self, user_name: str, limit: int = 5) -> List[Dict[str, Any]]:
         pass
 
     @abstractmethod
-    async def get_user_profile(self, user_name: str) -> Optional[Dict[str, Any]]:
-        pass
-
-    @abstractmethod
-    async def get_last_summary(self, user_name: str) -> str:
-        pass
-
-    @abstractmethod
-    async def add_chat_record(self, user_name: str, raw_text: str, summary: str, tasks: List[str], metadata: Optional[Dict[str, Any]] = None, session_id: Optional[str] = None):
+    async def get_recent_messages(self, user_name: str, limit: int = 10) -> List[Dict[str, Any]]:
         pass
 
 class FileMemoryManager(BaseMemoryManager):
@@ -53,11 +44,14 @@ class FileMemoryManager(BaseMemoryManager):
     async def initialize_user(self, profile: Dict[str, Any]):
         user_name = profile.get("name")
         data = self._load()
-        data["users"][user_name] = {
-            "user_profile": profile,
-            "core_index": [],
-            "data_store": {"tasks": {}, "summaries": {}, "raw_texts": {}, "metadata": {}}
-        }
+        if user_name not in data["users"]:
+            data["users"][user_name] = {
+                "user_profile": profile,
+                "core_index": [],
+                "data_store": {"tasks": {}, "summaries": {}, "raw_texts": {}, "metadata": {}}
+            }
+        else:
+            data["users"][user_name]["user_profile"].update(profile)
         self._save(data)
 
     async def get_user_profile(self, user_name: str) -> Optional[Dict[str, Any]]:
@@ -66,16 +60,45 @@ class FileMemoryManager(BaseMemoryManager):
         return user_data.get("user_profile") if user_data else None
 
     async def get_last_summary(self, user_name: str) -> str:
+        summaries = await self.get_recent_summaries(user_name, limit=1)
+        return summaries[0].get("summary", "") if summaries else ""
+
+    async def get_recent_summaries(self, user_name: str, limit: int = 5) -> List[Dict[str, Any]]:
         data = self._load()
         user_data = data.get("users", {}).get(user_name)
-        if not user_data or not user_data.get("core_index"):
-            return ""
-        last_id = user_data["core_index"][-1]["summary_ref"]
-        return user_data["data_store"]["summaries"].get(last_id, "")
+        if not user_data: return []
+        
+        results = []
+        indices = user_data.get("core_index", [])[-limit:]
+        for idx in reversed(indices):
+            ref = idx["summary_ref"]
+            results.append({
+                "summary": user_data["data_store"]["summaries"].get(ref, ""),
+                "tasks": user_data["data_store"]["tasks"].get(ref, []),
+                "timestamp": idx["date"]
+            })
+        return results
+
+    async def get_recent_messages(self, user_name: str, limit: int = 10) -> List[Dict[str, Any]]:
+        data = self._load()
+        user_data = data.get("users", {}).get(user_name)
+        if not user_data: return []
+        
+        results = []
+        indices = user_data.get("core_index", [])[-limit:]
+        for idx in reversed(indices):
+            ref = idx["raw_ref"]
+            results.append({
+                "content": user_data["data_store"]["raw_texts"].get(ref, ""),
+                "timestamp": idx["date"]
+            })
+        return results
 
     async def add_chat_record(self, user_name: str, raw_text: str, summary: str, tasks: List[str], metadata: Optional[Dict[str, Any]] = None, session_id: Optional[str] = None):
         data = self._load()
-        if user_name not in data["users"]: return
+        if user_name not in data["users"]: 
+            await self.initialize_user({"name": user_name})
+            data = self._load()
         
         user_data = data["users"][user_name]
         record_id = str(len(user_data["core_index"]) + 1)
@@ -118,6 +141,14 @@ class MongoMemoryManager(BaseMemoryManager):
             sort=[("timestamp", -1)]
         )
         return last_record.get("summary", "") if last_record else ""
+
+    async def get_recent_summaries(self, user_name: str, limit: int = 5) -> List[Dict[str, Any]]:
+        cursor = self.records.find({"user_name": user_name}).sort("timestamp", -1).limit(limit)
+        return [{"summary": r["summary"], "tasks": r["tasks"], "timestamp": r["timestamp"].isoformat()} async for r in cursor]
+
+    async def get_recent_messages(self, user_name: str, limit: int = 10) -> List[Dict[str, Any]]:
+        cursor = self.records.find({"user_name": user_name}).sort("timestamp", -1).limit(limit)
+        return [{"content": r["raw_text"], "timestamp": r["timestamp"].isoformat()} async for r in cursor]
 
     async def add_chat_record(self, user_name: str, raw_text: str, summary: str, tasks: List[str], metadata: Optional[Dict[str, Any]] = None, session_id: Optional[str] = None):
         await self.records.insert_one({

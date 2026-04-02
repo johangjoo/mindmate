@@ -111,6 +111,34 @@ async def initialize_user(profile: UserProfile):
     logger.info(f"User initialized: {profile.name}")
     return {"status": "initialized", "profile": profile}
 
+@app.get("/profile/{user_name}")
+async def get_profile(user_name: str):
+    profile = await memory.get_user_profile(user_name)
+    if not profile:
+        raise HTTPException(status_code=404, detail="User not found")
+    return profile
+
+@app.get("/context/{user_name}")
+async def get_context(user_name: str, summary_limit: int = 5, message_limit: int = 10):
+    profile = await memory.get_user_profile(user_name)
+    summaries = await memory.get_recent_summaries(user_name, limit=summary_limit)
+    messages = await memory.get_recent_messages(user_name, limit=message_limit)
+    return {
+        "profile": profile,
+        "recent_summaries": summaries,
+        "recent_messages": messages
+    }
+
+@app.post("/summary")
+async def save_summary(user_name: str, summary: str, tasks: List[str] = [], session_id: Optional[str] = None):
+    await memory.add_chat_record(user_name, "", summary, tasks, {}, session_id)
+    return {"status": "success"}
+
+@app.post("/raw_message")
+async def save_raw_message(user_name: str, content: str, session_id: Optional[str] = None):
+    await memory.add_chat_record(user_name, content, "", [], {}, session_id)
+    return {"status": "success"}
+
 @app.post("/chat")
 async def chat(request: ChatRequest, background_tasks: BackgroundTasks):
     """
