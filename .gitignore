@@ -1,6 +1,6 @@
 .venv/
 __pycache__/
-WORKLOG.md
+docs/WORKLOG.md
 .env
 .codex/
 공부/
@@ -10,3 +10,5 @@ model/**/__pycache__/
 *.pt
 *.pth
 test_results.json
+docs/study
+AGENTS.md
