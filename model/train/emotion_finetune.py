@@ -1,0 +1,247 @@
+from __future__ import annotations
+
+import argparse
+import json
+import random
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Dict, Iterable, List, Optional
+
+import torch
+import torch.nn as nn
+from torch.optim import AdamW
+
+try:
+    from model.architectures.emotion_classifier import (
+        EMOTION_LABELS,
+        ID_TO_LABEL,
+        MODEL_NAME,
+        EmotionClassifier,
+        load_model_and_tokenizer,
+        load_tokenizer,
+    )
+    from model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
+except ModuleNotFoundError:
+    import sys
+
+    sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
+    from model.architectures.emotion_classifier import (
+        EMOTION_LABELS,
+        ID_TO_LABEL,
+        MODEL_NAME,
+        EmotionClassifier,
+        load_model_and_tokenizer,
+        load_tokenizer,
+    )
+    from model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
+
+
+@dataclass
+class TrainConfig:
+    dataset_path: str
+    valid_path: Optional[str] = None
+    output_dir: str = "model/checkpoints/emotion"
+    model_name: str = MODEL_NAME
+    max_length: int = 128
+    batch_size: int = 8
+    learning_rate: float = 2e-5
+    epochs: int = 3
+    dropout_prob: float = 0.1
+    seed: int = 42
+    valid_ratio: float = 0.2
+
+
+def set_seed(seed: int) -> None:
+    random.seed(seed)
+    torch.manual_seed(seed)
+    torch.cuda.manual_seed_all(seed)
+
+
+def get_device() -> torch.device:
+    # Apple Silicon 환경에서는 MPS를 우선 사용함.
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    return torch.device("cpu")
+
+
+def compute_accuracy(predictions: Iterable[int], labels: Iterable[int]) -> float:
+    prediction_list = list(predictions)
+    label_list = list(labels)
+    if not label_list:
+        return 0.0
+    correct = sum(int(pred == label) for pred, label in zip(prediction_list, label_list))
+    return correct / len(label_list)
+
+
+def evaluate(model: EmotionClassifier, dataloader, device: torch.device) -> Dict[str, float]:
+    criterion = nn.CrossEntropyLoss()
+    model.eval()
+
+    total_loss = 0.0
+    all_predictions: List[int] = []
+    all_labels: List[int] = []
+
+    with torch.no_grad():
+        for batch in dataloader:
+            input_ids = batch["input_ids"].to(device)
+            attention_mask = batch["attention_mask"].to(device)
+            labels = batch["labels"].to(device)
+
+            logits = model(input_ids=input_ids, attention_mask=attention_mask)
+            loss = criterion(logits, labels)
+
+            total_loss += loss.item()
+            all_predictions.extend(logits.argmax(dim=-1).cpu().tolist())
+            all_labels.extend(labels.cpu().tolist())
+
+    average_loss = total_loss / max(len(dataloader), 1)
+    accuracy = compute_accuracy(all_predictions, all_labels)
+    return {"loss": average_loss, "accuracy": accuracy}
+
+
+def train(config: TrainConfig) -> None:
+    set_seed(config.seed)
+    device = get_device()
+
+    tokenizer = load_tokenizer(config.model_name)
+    all_records = load_records(config.dataset_path)
+    validate_dataset_labels(all_records)
+    if config.valid_path:
+        train_records = all_records
+        valid_records = load_records(config.valid_path)
+    else:
+        train_records, valid_records = split_records(all_records, valid_ratio=config.valid_ratio, seed=config.seed)
+
+    train_loader = build_dataloader(
+        train_records,
+        tokenizer=tokenizer,
+        max_length=config.max_length,
+        batch_size=config.batch_size,
+        shuffle=True,
+    )
+    valid_loader = build_dataloader(
+        valid_records,
+        tokenizer=tokenizer,
+        max_length=config.max_length,
+        batch_size=config.batch_size,
+        shuffle=False,
+    )
+
+    model = EmotionClassifier(model_name=config.model_name, dropout_prob=config.dropout_prob).to(device)
+    optimizer = AdamW(model.parameters(), lr=config.learning_rate)
+    criterion = nn.CrossEntropyLoss()
+
+    best_valid_accuracy = 0.0
+    output_dir = Path(config.output_dir)
+    output_dir.mkdir(parents=True, exist_ok=True)
+
+    for epoch in range(1, config.epochs + 1):
+        model.train()
+        running_loss = 0.0
+
+        for batch in train_loader:
+            input_ids = batch["input_ids"].to(device)
+            attention_mask = batch["attention_mask"].to(device)
+            labels = batch["labels"].to(device)
+
+            optimizer.zero_grad()
+            logits = model(input_ids=input_ids, attention_mask=attention_mask)
+            loss = criterion(logits, labels)
+            loss.backward()
+            optimizer.step()
+
+            running_loss += loss.item()
+
+        train_loss = running_loss / max(len(train_loader), 1)
+        valid_metrics = evaluate(model, valid_loader, device)
+
+        print(
+            f"[Epoch {epoch}] "
+            f"train_loss={train_loss:.4f} "
+            f"valid_loss={valid_metrics['loss']:.4f} "
+            f"valid_accuracy={valid_metrics['accuracy']:.4f}"
+        )
+
+        if valid_metrics["accuracy"] > best_valid_accuracy:
+            best_valid_accuracy = valid_metrics["accuracy"]
+            torch.save(model.state_dict(), output_dir / "best_model.pt")
+            tokenizer.save_pretrained(output_dir)
+
+    metadata = {
+        "model_name": config.model_name,
+        "labels": EMOTION_LABELS,
+        "max_length": config.max_length,
+        "best_valid_accuracy": best_valid_accuracy,
+    }
+    (output_dir / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
+    print(f"학습 완료. 최고 검증 정확도: {best_valid_accuracy:.4f}")
+    print(f"device: {device}")
+    print(f"train_samples: {len(train_records)}, valid_samples: {len(valid_records)}")
+
+
+def predict_texts(model_dir: str, texts: List[str]) -> List[Dict[str, float | str]]:
+    device = get_device()
+    model, tokenizer, metadata = load_model_and_tokenizer(model_dir, device)
+    max_length = int(metadata.get("max_length", 128))
+
+    encoded = tokenizer(
+        texts,
+        padding=True,
+        truncation=True,
+        max_length=max_length,
+        return_tensors="pt",
+    )
+    encoded = {key: value.to(device) for key, value in encoded.items()}
+
+    with torch.no_grad():
+        logits = model(input_ids=encoded["input_ids"], attention_mask=encoded["attention_mask"])
+        probabilities = torch.softmax(logits, dim=-1)
+        predicted_ids = probabilities.argmax(dim=-1).tolist()
+        confidence_scores = probabilities.max(dim=-1).values.tolist()
+
+    results = []
+    for text, predicted_id, confidence in zip(texts, predicted_ids, confidence_scores):
+        results.append(
+            {
+                "text": text,
+                "emotion": ID_TO_LABEL[predicted_id],
+                "confidence": round(float(confidence), 4),
+            }
+        )
+    return results
+
+
+def parse_args() -> TrainConfig:
+    parser = argparse.ArgumentParser(description="단일 감정 분류 태스크 파인튜닝 스크립트")
+    parser.add_argument("--dataset-path", required=True, help="전체 데이터 파일 경로 (.json 또는 .jsonl)")
+    parser.add_argument("--valid-path", default=None, help="별도 검증 데이터 파일 경로")
+    parser.add_argument("--output-dir", default="model/checkpoints/emotion", help="모델 저장 경로")
+    parser.add_argument("--model-name", default=MODEL_NAME, help="backbone 모델 이름")
+    parser.add_argument("--max-length", type=int, default=128, help="최대 토큰 길이")
+    parser.add_argument("--batch-size", type=int, default=8, help="배치 크기")
+    parser.add_argument("--learning-rate", type=float, default=2e-5, help="학습률")
+    parser.add_argument("--epochs", type=int, default=3, help="학습 epoch 수")
+    parser.add_argument("--dropout-prob", type=float, default=0.1, help="dropout 비율")
+    parser.add_argument("--seed", type=int, default=42, help="랜덤 시드")
+    parser.add_argument("--valid-ratio", type=float, default=0.2, help="자동 분할 시 검증 데이터 비율")
+    args = parser.parse_args()
+
+    return TrainConfig(
+        dataset_path=args.dataset_path,
+        valid_path=args.valid_path,
+        output_dir=args.output_dir,
+        model_name=args.model_name,
+        max_length=args.max_length,
+        batch_size=args.batch_size,
+        learning_rate=args.learning_rate,
+        epochs=args.epochs,
+        dropout_prob=args.dropout_prob,
+        seed=args.seed,
+        valid_ratio=args.valid_ratio,
+    )
+
+
+if __name__ == "__main__":
+    train(parse_args())

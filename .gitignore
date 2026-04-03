@@ -2,3 +2,11 @@
 __pycache__/
 WORKLOG.md
 .env
+.codex/
+공부/
+model/test.ipynb
+model/checkpoints/
+model/**/__pycache__/
+*.pt
+*.pth
+test_results.json
