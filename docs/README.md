@@ -11,7 +11,6 @@
 ```text
 docs/
 ├── README.md
-├── WORKLOG.md
 └── emotion-analysis/
     ├── 감정 분석 계획안.md
     └── 감정 분석 모델 설계안.md
@@ -24,12 +23,6 @@ docs/
 | `emotion-analysis/` | 감정 분석 기능의 기획 및 모델 설계 문서 |
 
 ## 📄 문서 설명
-
-### `WORKLOG.md`
-
-- 현재 작업 상태 요약
-- 핵심 결정 사항 정리
-- 다음 작업 연결용 기록
 
 ### `emotion-analysis/감정 분석 계획안.md`
 
