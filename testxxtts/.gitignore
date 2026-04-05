@@ -1,0 +1,7 @@
+.venv/
+refs/*.wav
+refs/*.mp3
+outputs/*.wav
+outputs/*.json
+!refs/.gitkeep
+!outputs/.gitkeep
