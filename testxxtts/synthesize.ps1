@@ -13,10 +13,16 @@ $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pythonPath = Join-Path $root ".venv\Scripts\python.exe"
 $scriptPath = Join-Path $root "synthesize_xtts.py"
+$ttsHome = Join-Path $root "model_cache"
 
 if (-not (Test-Path $pythonPath)) {
     throw "XTTS sandbox is not installed yet. Run .\setup.ps1 first."
 }
+
+if (-not (Test-Path $ttsHome)) {
+    New-Item -ItemType Directory -Path $ttsHome | Out-Null
+}
+$env:TTS_HOME = $ttsHome
 
 $argsList = @($scriptPath, "--speaker-wav")
 foreach ($wav in $SpeakerWav) {

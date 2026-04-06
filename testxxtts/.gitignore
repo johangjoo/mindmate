@@ -1,7 +1,9 @@
 .venv/
+model_cache/
 refs/*.wav
 refs/*.mp3
 outputs/*.wav
 outputs/*.json
+outputs_*/
 !refs/.gitkeep
 !outputs/.gitkeep

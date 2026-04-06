@@ -1,11 +1,29 @@
 from __future__ import annotations
 
 import argparse
+import importlib
 import json
+import os
 from pathlib import Path
 
 import torch
-from TTS.api import TTS
+
+REQUIRED_TRANSFORMERS_SYMBOLS = (
+    "BeamSearchScorer",
+    "ConstrainedBeamSearchScorer",
+    "GenerationConfig",
+    "GenerationMixin",
+    "LogitsProcessorList",
+    "StoppingCriteriaList",
+)
+
+
+def configure_local_tts_home() -> Path:
+    root = Path(__file__).resolve().parent
+    cache_root = root / "model_cache"
+    cache_root.mkdir(parents=True, exist_ok=True)
+    os.environ["TTS_HOME"] = str(cache_root)
+    return cache_root / "tts"
 
 
 def parse_args() -> argparse.Namespace:
@@ -66,15 +84,64 @@ def resolve_device(raw: str) -> str:
     return "cuda" if torch.cuda.is_available() else "cpu"
 
 
+def verify_transformers_compatibility() -> None:
+    try:
+        transformers = importlib.import_module("transformers")
+    except ImportError as exc:
+        raise SystemExit(
+            "transformers is not installed in the XTTS sandbox. Re-run .\\setup.ps1."
+        ) from exc
+
+    missing = [
+        name for name in REQUIRED_TRANSFORMERS_SYMBOLS if not hasattr(transformers, name)
+    ]
+    if missing:
+        version = getattr(transformers, "__version__", "unknown")
+        raise SystemExit(
+            "Unsupported transformers version for XTTS sandbox. "
+            f"Found {version}; missing top-level symbols: {', '.join(missing)}. "
+            "Re-run .\\setup.ps1."
+        )
+
+    if not hasattr(transformers.PreTrainedModel, "generate"):
+        version = getattr(transformers, "__version__", "unknown")
+        raise SystemExit(
+            "Unsupported transformers version for XTTS sandbox. "
+            f"Found {version}; PreTrainedModel.generate is missing. "
+            "Re-run .\\setup.ps1."
+        )
+
+
+def patch_torch_load_for_xtts() -> None:
+    if getattr(torch.load, "_xtts_compat_patched", False):
+        return
+
+    original_torch_load = torch.load
+
+    def xtts_torch_load(*args, **kwargs):
+        # XTTS checkpoints require full object unpickling on torch 2.6+.
+        kwargs.setdefault("weights_only", False)
+        return original_torch_load(*args, **kwargs)
+
+    xtts_torch_load._xtts_compat_patched = True
+    torch.load = xtts_torch_load
+
+
 def main() -> None:
     args = parse_args()
     texts = load_texts(args)
     speaker_wavs = [str(Path(item).resolve()) for item in args.speaker_wav]
     output_dir = Path(args.output_dir).resolve()
     output_dir.mkdir(parents=True, exist_ok=True)
+    cache_dir = configure_local_tts_home()
 
     device = resolve_device(args.device)
+    verify_transformers_compatibility()
+    patch_torch_load_for_xtts()
+    from TTS.api import TTS
+
     print(f"[xtts] device={device}")
+    print(f"[xtts] cache={cache_dir}")
     print(f"[xtts] loading model={args.model_name}")
     tts = TTS(model_name=args.model_name, progress_bar=False).to(device)
 

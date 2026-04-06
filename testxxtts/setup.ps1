@@ -7,10 +7,17 @@ param(
 )
 
 $ErrorActionPreference = "Stop"
+$transformersVersion = "4.47.1"
 
 $root = Split-Path -Parent $MyInvocation.MyCommand.Path
 $venvDir = Join-Path $root ".venv"
 $pythonPath = Join-Path $venvDir "Scripts\python.exe"
+$ttsHome = Join-Path $root "model_cache"
+
+if (-not (Test-Path $ttsHome)) {
+    New-Item -ItemType Directory -Path $ttsHome | Out-Null
+}
+$env:TTS_HOME = $ttsHome
 
 function Invoke-BootstrapPython {
     param(
@@ -39,6 +46,8 @@ if (-not (Test-Path $venvDir)) {
     Write-Host "[setup] creating venv at $venvDir"
     Invoke-BootstrapPython -m venv $venvDir
 }
+
+Write-Host "[setup] using local TTS cache at $ttsHome"
 
 Write-Host "[setup] upgrading pip tooling"
 & $pythonPath -m pip install --upgrade pip "setuptools<81" wheel
@@ -70,16 +79,28 @@ if ($LASTEXITCODE -ne 0) {
     throw "XTTSv2 package install failed."
 }
 
+Write-Host "[setup] pinning transformers==$transformersVersion for XTTS compatibility"
+& $pythonPath -m pip install "transformers==$transformersVersion"
+if ($LASTEXITCODE -ne 0) {
+    throw "transformers compatibility pin failed."
+}
+
 Write-Host "[setup] applying Windows/Python 3.9 compatibility pins"
 & $pythonPath -m pip install "bangla==0.0.2" "networkx<3"
 if ($LASTEXITCODE -ne 0) {
     throw "XTTS compatibility pin install failed."
 }
 
-Write-Host "[setup] verifying import"
+Write-Host "[setup] verifying transformers compatibility"
+& $pythonPath -c "import transformers; expected='$transformersVersion'; actual=transformers.__version__; assert actual == expected, f'Expected transformers {expected}, got {actual}'; print(f'transformers {actual} OK')"
+if ($LASTEXITCODE -ne 0) {
+    throw "transformers compatibility verification failed."
+}
+
+Write-Host "[setup] verifying XTTS import"
 & $pythonPath -c "from TTS.api import TTS; print('XTTS import OK')"
 if ($LASTEXITCODE -ne 0) {
-    throw "XTTS import verification failed."
+    throw "XTTS import verification failed. Re-run .\\setup.ps1 to restore transformers compatibility."
 }
 
 Write-Host "[done] XTTSv2 sandbox is ready"
