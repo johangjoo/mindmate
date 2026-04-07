@@ -1,171 +1,163 @@
 # mindmate
 
-Mindmate는 `wakeword -> OpenAI Realtime API` 흐름을 PC와 Raspberry Pi에서 테스트하기 위한 프로젝트입니다.
+Mindmate는 로컬 음성 입력과 OpenAI Realtime 기반 대화 흐름을 실험하는 프로젝트입니다. 현재 저장소에는 두 축이 함께 있습니다.
 
-## 프로필 구조
+- `src/`: wakeword, 마이크 입력, Realtime 연결을 담당하는 음성 클라이언트
+- `server/`: MongoDB에 사용자 정보, 원문, 요약, 할 일을 저장하는 FastAPI 서버
 
-- `pc`: `settings/assistant_profile.pc.json`
-- `pi`: `settings/assistant_profile.pi.json`
-- 기본값: `MINDMATE_PROFILE`를 지정하지 않으면 `pc`
+## 현재 구조
 
-현재 두 프로필은 모두 `openWakeWord` 기반 custom ONNX wakeword를 사용합니다.
-PC와 Pi의 차이는 주로 하드웨어 의존 항목만 남겨두는 방향입니다.
+음성 쪽은 `wakeword -> transcription -> Realtime` 흐름을 담당하고, 서버 쪽은 대화 메모리를 따로 저장합니다.
 
-- `input_device`
-- `output_device`
-- 필요하면 `chunk_ms`, `awake_idle_seconds`
+```text
+voice client (src/)
+-> transcript text
+-> FastAPI server (server/)
+-> MongoDB
+```
+
+MongoDB에는 아래 컬렉션을 사용합니다.
+
+- `user_profiles`: 사용자 기본 설정
+- `interactions`: 대화 원문
+- `memory_summaries`: 요약된 기억
+- `tasks`: 할 일
 
 ## 주요 파일
 
-- `src/main.py`
-  - 메인 실행 경로
-- `src/config.py`
-  - `.env` 와 프로필 로드
-- `src/wakeword/factory.py`
-  - 프로필에 따라 wakeword 엔진 선택
-- `src/wakeword/openwakeword_detector.py`
-  - openWakeWord 감지기
-- `scripts/test_wakeword.py`
-  - wakeword 단독 테스트
-- `scripts/check_pi_ready.py`
-  - Pi 실행 전 의존성, 모델 파일, 리소스 파일, 오디오 장치 점검
-- `scripts/list_audio_devices.py`
-  - 입력/출력 장치 목록 확인
-- `scripts/benchmark_whispercpp_gpt_tts.py`
-  - `whisper.cpp -> GPT -> TTS` 지연시간 비교
+### 음성 클라이언트
+
+- `src/main.py`: wakeword 이후 Realtime 세션 시작
+- `src/config.py`: `.env` 와 프로필 로드
+- `src/console_session.py`: Realtime 이벤트 처리
+- `src/realtime_client.py`: OpenAI Realtime WebSocket 연결
+
+### 저장 서버
+
+- `server/main.py`: FastAPI 앱과 API 엔드포인트
+- `server/database.py`: MongoDB 연결과 컬렉션 접근
+- `server/schemas.py`: Pydantic 요청 모델
+- `server/fixtures/test_user.json`: 테스트용 사용자 데이터
+- `docker-compose.mongodb.yml`: MongoDB만 Docker로 실행하는 Compose 파일
+- `start_mindmate.cmd`: Docker + FastAPI 동시 실행 스크립트
 
 ## 환경 변수
+
+기본 예시는 `.env.example`에 들어 있습니다.
 
 필수:
 
 ```env
 OPENAI_API_KEY=...
 OPENAI_REALTIME_MODEL=gpt-realtime-mini
+MONGODB_URI=mongodb://localhost:27017
+MONGODB_DB_NAME=mindmate
 ```
 
 선택:
 
 ```env
+OPENAI_REALTIME_INSTRUCTIONS=...
 MINDMATE_PROFILE=pc
-OPENAI_TEXT_MODEL=gpt-5
-OPENAI_TTS_MODEL=gpt-4o-mini-tts
-OPENAI_TTS_VOICE=alloy
 ```
-
-`PICOVOICE_ACCESS_KEY`는 현재 기본 실행 경로에서는 필요하지 않습니다.
-나중에 `Porcupine`으로 되돌릴 때만 필요합니다.
 
 ## 설치
 
-PC와 Raspberry Pi 모두 공통으로:
-
-```bash
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
+```powershell
+cd C:\Mindmate
+python -m venv .venv
+C:\Mindmate\.venv\Scripts\python.exe -m pip install --upgrade pip
+C:\Mindmate\.venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-### Raspberry Pi
+## MongoDB 실행
 
-1. 시스템 패키지
-
-```bash
-sudo apt update
-sudo apt install -y python3-venv portaudio19-dev
-```
-
-2. 가상환경
-
-```bash
-cd ~/Mindmate
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-```
-
-3. `.env` 설정
-
-```bash
-cp .env.example .env
-```
-
-4. 프로필 지정
-
-```bash
-export MINDMATE_PROFILE=pi
-```
-
-5. 실행 전 점검
-
-```bash
-python ./scripts/check_pi_ready.py
-```
-
-Pi에서는 아래 파일들이 실제로 있어야 합니다.
-
-- `models/wakewords/mindmate_hybrid_v1.onnx`
-- `models/wakewords/openwakeword_resources/melspectrogram.onnx`
-- `models/wakewords/openwakeword_resources/embedding_model.onnx`
-
-### PC
+Docker Desktop이 켜진 상태에서:
 
 ```powershell
 cd C:\Mindmate
-.\.venv\Scripts\Activate.ps1
-python -m pip install --upgrade pip
-python -m pip install -r requirements.txt
-$env:MINDMATE_PROFILE="pc"
+docker compose -f docker-compose.mongodb.yml up -d
 ```
 
-## 오디오 장치 확인
-
-PC나 Raspberry Pi에서 장치 이름을 확인하려면:
-
-```bash
-python ./scripts/list_audio_devices.py
-```
-
-필요하면 프로필의 `input_device`, `output_device`에 그 이름을 넣으면 됩니다.
-
-## wakeword 테스트
-
-PC:
+종료:
 
 ```powershell
-$env:MINDMATE_PROFILE="pc"
-python .\scripts\test_wakeword.py
+docker compose -f docker-compose.mongodb.yml down
 ```
 
-Raspberry Pi:
+## FastAPI 실행
 
-```bash
-export MINDMATE_PROFILE=pi
-python ./scripts/test_wakeword.py
-```
-
-## 메인 실행
-
-PC:
+PowerShell 실행 정책과 상관없이 `.venv` Python을 직접 쓰는 방식이 가장 안전합니다.
 
 ```powershell
-$env:MINDMATE_PROFILE="pc"
-python .\src\main.py
+cd C:\Mindmate
+C:\Mindmate\.venv\Scripts\python.exe -m uvicorn server.main:app --reload
 ```
 
-Raspberry Pi:
+접속 주소:
 
-```bash
-export MINDMATE_PROFILE=pi
-python ./src/main.py
+- Swagger: `http://127.0.0.1:8000/docs`
+- Health: `http://127.0.0.1:8000/health`
+- DB Health: `http://127.0.0.1:8000/health/db`
+
+## 원클릭 실행
+
+아래 파일을 실행하면 MongoDB와 FastAPI를 순서대로 켭니다.
+
+- `start_mindmate.cmd`
+
+이 스크립트는:
+
+1. Docker Engine 상태 확인
+2. `docker-compose.mongodb.yml`로 MongoDB 시작
+3. 새 창에서 FastAPI 실행
+
+## 저장 서버 API
+
+주요 엔드포인트는 아래와 같습니다.
+
+- `POST /users`
+- `POST /users/import-test-file`
+- `GET /users`
+- `GET /users/{user_id}`
+- `POST /users/{user_id}/ingest-text`
+- `GET /users/{user_id}/interactions`
+- `POST /users/{user_id}/summaries`
+- `GET /users/{user_id}/summaries`
+- `POST /users/{user_id}/tasks`
+- `GET /users/{user_id}/tasks`
+- `GET /users/{user_id}/context`
+
+### 원문 저장 테스트
+
+1. `POST /users/import-test-file` 실행
+2. 응답에서 `id` 확인
+3. `POST /users/{user_id}/ingest-text` 실행
+
+예시 body:
+
+```json
+{
+  "session_id": "text-ingest-test",
+  "raw_text": "오늘 저녁 7시에 엄마한테 전화해야 해. 그리고 너무 피곤해.",
+  "source": "manual_text",
+  "tags": ["test", "ingest"]
+}
 ```
 
-## wakeword 학습 자동화
+4. `GET /users/{user_id}/interactions` 로 저장 확인
 
-- 문서: `docs/wakeword_training_automation.md`
-- 실행 스크립트: `scripts/run_wakeword_training.py`
-- 요청 예시: `settings/wakeword_training_request.json`
+## 음성 클라이언트 실행
+
+기존 음성 실행 경로는 그대로 유지됩니다.
+
+```powershell
+cd C:\Mindmate
+C:\Mindmate\.venv\Scripts\python.exe .\src\main.py
+```
 
 ## 참고
 
-- 현재 기본 방향은 `openWakeWord` 통일입니다.
-- `Porcupine` 관련 코드는 남겨두었지만 기본 프로필에서는 사용하지 않습니다.
+- `PICOVOICE_ACCESS_KEY`는 현재 기본 경로에서는 필요하지 않습니다.
+- `Porcupine` 관련 코드는 남아 있지만 기본 프로필은 `openWakeWord` 기준입니다.
+- MongoDB 내용을 GUI로 보고 싶으면 MongoDB Compass에서 `mongodb://localhost:27017`로 접속하면 됩니다.
