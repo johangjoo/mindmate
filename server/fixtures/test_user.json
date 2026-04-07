@@ -1,20 +1,10 @@
 {
-  "name": "김철수",
+  "user_name": "김철수",
   "age": 39,
-  "job": "회사원",
-  "persona": "친한 친구처럼 부드럽고 편하게 대화해줘",
   "birth_date": "1985-05-20",
-  "living_status": "1인 가구 직장인",
-  "notes": [
-    "아침 약 복용을 자주 잊음",
-    "저녁 산책을 좋아함"
-  ],
-  "pinned_facts": [
-    "최근 업무 스트레스로 피곤함을 자주 느낌"
-  ],
-  "preferences": {
-    "language": "ko",
-    "tone": "friendly",
-    "response_style": "짧고 다정한 답변 선호"
-  }
+  "persona": "친한 친구처럼 부드럽고 편하게 대화해줘",
+  "robot_name": "초코",
+  "job": "회사원",
+  "living_info": "1인 가구 직장인",
+  "location": "서울특별시 마포구"
 }

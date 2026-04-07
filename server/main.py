@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 
@@ -12,14 +12,11 @@ from pydantic import ValidationError
 from server.database import (
     ensure_indexes,
     get_interactions_collection,
-    get_memory_summaries_collection,
     get_tasks_collection,
-    get_user_profiles_collection,
+    get_users_collection,
     ping_database,
 )
 from server.schemas import (
-    InteractionCreate,
-    MemorySummaryCreate,
     TaskCreate,
     TextIngestCreate,
     UserProfileCreate,
@@ -53,8 +50,11 @@ def health_db() -> dict[str, str]:
 
 @app.post("/users")
 def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
-    users = get_user_profiles_collection()
+    users = get_users_collection()
+    object_id = ObjectId()
     document = profile.model_dump(mode="json")
+    document["_id"] = object_id
+    document["user_id"] = str(object_id)
     document["created_at"] = now_iso()
 
     inserted = users.insert_one(document)
@@ -83,7 +83,7 @@ def import_test_user_file() -> dict[str, Any]:
 
 @app.get("/users")
 def list_user_profiles() -> list[dict[str, Any]]:
-    users = get_user_profiles_collection().find().sort("created_at", -1)
+    users = get_users_collection().find().sort("created_at", -1)
     return [serialize_user(user) for user in users]
 
 
@@ -92,104 +92,61 @@ def get_user_profile(user_id: str) -> dict[str, Any]:
     return serialize_user(require_user_profile(user_id))
 
 
-@app.post("/users/{user_id}/interactions")
-def create_interaction(user_id: str, payload: InteractionCreate) -> dict[str, Any]:
-    require_user_profile(user_id)
-    document = payload.model_dump(mode="json")
-    document["user_id"] = user_id
-    document["created_at"] = payload.created_at.isoformat() if payload.created_at else now_iso()
-    return insert_interaction_document(document)
-
-
 @app.post("/users/{user_id}/ingest-text")
 def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
     require_user_profile(user_id)
-    document = {
-        "user_id": user_id,
-        "session_id": payload.session_id,
-        "user_message": payload.raw_text,
-        "assistant_message": "",
-        "source": payload.source,
-        "tags": payload.tags,
-        "created_at": payload.created_at.isoformat() if payload.created_at else now_iso(),
-        "ingest_type": "raw_text",
-    }
-    return insert_interaction_document(document)
+    created_at = payload.created_at or datetime.now(timezone.utc)
+    interaction_date = resolve_interaction_date(payload.interaction_date, created_at)
+    text_chunk = format_conversation_line(created_at, "USER", payload.raw_text)
+
+    return append_interaction_text(
+        user_id=user_id,
+        interaction_date=interaction_date,
+        text_chunk=text_chunk,
+    )
 
 
 @app.get("/users/{user_id}/interactions")
 def list_interactions(
     user_id: str,
     limit: int = Query(default=20, ge=1, le=100),
-    session_id: str | None = None,
+    interaction_date: date | None = None,
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
-    if session_id:
-        query["session_id"] = session_id
+    if interaction_date:
+        query["interaction_date"] = interaction_date.isoformat()
 
-    interactions = get_interactions_collection().find(query).sort("created_at", -1).limit(limit)
+    interactions = get_interactions_collection().find(query).sort("interaction_date", -1).limit(limit)
     return [serialize_document(item) for item in interactions]
-
-
-@app.post("/users/{user_id}/summaries")
-def create_memory_summary(user_id: str, payload: MemorySummaryCreate) -> dict[str, Any]:
-    require_user_profile(user_id)
-    summaries = get_memory_summaries_collection()
-    document = payload.model_dump(mode="json")
-    document["user_id"] = user_id
-    document["created_at"] = (
-        payload.created_at.isoformat() if payload.created_at else now_iso()
-    )
-
-    inserted = summaries.insert_one(document)
-    created = summaries.find_one({"_id": inserted.inserted_id})
-    if created is None:
-        raise HTTPException(status_code=500, detail="Summary was inserted but could not be read back.")
-
-    return serialize_document(created)
-
-
-@app.get("/users/{user_id}/summaries")
-def list_memory_summaries(
-    user_id: str,
-    limit: int = Query(default=10, ge=1, le=100),
-) -> list[dict[str, Any]]:
-    require_user_profile(user_id)
-    summaries = get_memory_summaries_collection().find({"user_id": user_id}).sort("created_at", -1).limit(limit)
-    return [serialize_document(item) for item in summaries]
 
 
 @app.post("/users/{user_id}/tasks")
 def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
     require_user_profile(user_id)
-    tasks = get_tasks_collection()
-    document = payload.model_dump(mode="json")
-    document["user_id"] = user_id
-    document["created_at"] = (
-        payload.created_at.isoformat() if payload.created_at else now_iso()
+    created_at = payload.created_at or datetime.now(timezone.utc)
+    task_date = resolve_task_date(payload.task_date, created_at)
+    text_chunk = format_task_line(created_at, payload.task_text)
+
+    return append_task_text(
+        user_id=user_id,
+        task_date=task_date,
+        text_chunk=text_chunk,
     )
-
-    inserted = tasks.insert_one(document)
-    created = tasks.find_one({"_id": inserted.inserted_id})
-    if created is None:
-        raise HTTPException(status_code=500, detail="Task was inserted but could not be read back.")
-
-    return serialize_document(created)
 
 
 @app.get("/users/{user_id}/tasks")
 def list_tasks(
     user_id: str,
-    status: str | None = None,
     limit: int = Query(default=20, ge=1, le=100),
+    task_date: date | None = None,
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
-    if status:
-        query["status"] = status
+    if task_date:
+        query["task_date"] = task_date.isoformat()
 
-    tasks = get_tasks_collection().find(query).sort("created_at", -1).limit(limit)
+    tasks = get_tasks_collection().find(query).sort("task_date", -1).limit(limit)
     return [serialize_document(item) for item in tasks]
 
 
@@ -197,33 +154,103 @@ def list_tasks(
 def get_user_context(
     user_id: str,
     interaction_limit: int = Query(default=10, ge=1, le=50),
-    summary_limit: int = Query(default=5, ge=1, le=20),
     task_limit: int = Query(default=10, ge=1, le=50),
 ) -> dict[str, Any]:
     profile = serialize_user(require_user_profile(user_id))
-    interactions = list_interactions(user_id=user_id, limit=interaction_limit, session_id=None)
-    summaries = list_memory_summaries(user_id=user_id, limit=summary_limit)
-    tasks = list_tasks(user_id=user_id, status="pending", limit=task_limit)
+    interactions = list_interactions(user_id=user_id, limit=interaction_limit, interaction_date=None)
+    tasks = list_tasks(user_id=user_id, limit=task_limit, task_date=None)
 
     return {
         "user": profile,
         "recent_interactions": interactions,
-        "recent_summaries": summaries,
-        "pending_tasks": tasks,
+        "recent_tasks": tasks,
     }
 
 
-def insert_interaction_document(document: dict[str, Any]) -> dict[str, Any]:
+def append_interaction_text(
+    user_id: str,
+    interaction_date: str,
+    text_chunk: str,
+) -> dict[str, Any]:
     interactions = get_interactions_collection()
-    inserted = interactions.insert_one(document)
-    created = interactions.find_one({"_id": inserted.inserted_id})
+    existing = interactions.find_one({"user_id": user_id, "interaction_date": interaction_date})
+
+    if existing is None:
+        object_id = ObjectId()
+        document = {
+            "_id": object_id,
+            "user_id": user_id,
+            "interaction_date": interaction_date,
+            "conversation_text": text_chunk,
+        }
+        interactions.insert_one(document)
+        created = interactions.find_one({"_id": object_id})
+    else:
+        updated_text = merge_conversation_text(existing.get("conversation_text", ""), text_chunk)
+        interactions.update_one(
+            {"_id": existing["_id"]},
+            {
+                "$set": {
+                    "conversation_text": updated_text,
+                },
+                "$unset": {
+                    "entry_count": "",
+                    "created_at": "",
+                    "last_updated_at": "",
+                },
+            },
+        )
+        created = interactions.find_one({"_id": existing["_id"]})
+
     if created is None:
-        raise HTTPException(status_code=500, detail="Interaction was inserted but could not be read back.")
+        raise HTTPException(status_code=500, detail="Interaction was stored but could not be read back.")
+    return serialize_document(created)
+
+
+def append_task_text(
+    user_id: str,
+    task_date: str,
+    text_chunk: str,
+) -> dict[str, Any]:
+    tasks = get_tasks_collection()
+    existing = tasks.find_one({"user_id": user_id, "task_date": task_date})
+
+    if existing is None:
+        object_id = ObjectId()
+        document = {
+            "_id": object_id,
+            "user_id": user_id,
+            "task_date": task_date,
+            "task_text": text_chunk,
+        }
+        tasks.insert_one(document)
+        created = tasks.find_one({"_id": object_id})
+    else:
+        updated_text = merge_conversation_text(existing.get("task_text", ""), text_chunk)
+        tasks.update_one(
+            {"_id": existing["_id"]},
+            {
+                "$set": {
+                    "task_text": updated_text,
+                },
+                "$unset": {
+                    "entry_count": "",
+                    "created_at": "",
+                    "last_updated_at": "",
+                },
+            },
+        )
+        created = tasks.find_one({"_id": existing["_id"]})
+
+    if created is None:
+        raise HTTPException(status_code=500, detail="Task was stored but could not be read back.")
     return serialize_document(created)
 
 
 def serialize_user(document: dict[str, Any]) -> dict[str, Any]:
-    return serialize_document(document)
+    serialized = serialize_document(document)
+    serialized.pop("id", None)
+    return serialized
 
 
 def serialize_document(document: dict[str, Any]) -> dict[str, Any]:
@@ -245,10 +272,7 @@ def serialize_value(value: Any) -> Any:
 
 
 def require_user_profile(user_id: str) -> dict[str, Any]:
-    if not ObjectId.is_valid(user_id):
-        raise HTTPException(status_code=400, detail="Invalid user id format.")
-
-    user = get_user_profiles_collection().find_one({"_id": ObjectId(user_id)})
+    user = get_users_collection().find_one({"user_id": user_id})
     if user is None:
         raise HTTPException(status_code=404, detail="User not found.")
     return user
@@ -256,3 +280,29 @@ def require_user_profile(user_id: str) -> dict[str, Any]:
 
 def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
+
+
+def resolve_interaction_date(interaction_date: date | None, created_at: datetime) -> str:
+    if interaction_date is not None:
+        return interaction_date.isoformat()
+    return created_at.date().isoformat()
+
+
+def resolve_task_date(task_date: date | None, created_at: datetime) -> str:
+    if task_date is not None:
+        return task_date.isoformat()
+    return created_at.date().isoformat()
+
+
+def format_conversation_line(created_at: datetime, speaker: str, content: str) -> str:
+    return f"[{created_at.isoformat()}] {speaker}: {content}"
+
+
+def format_task_line(created_at: datetime, content: str) -> str:
+    return f"[{created_at.isoformat()}] TASK: {content}"
+
+
+def merge_conversation_text(existing_text: str, new_text: str) -> str:
+    if not existing_text:
+        return new_text
+    return f"{existing_text}\n{new_text}"

@@ -22,16 +22,12 @@ def get_database() -> Database:
     return db
 
 
-def get_user_profiles_collection() -> Collection:
-    return db["user_profiles"]
+def get_users_collection() -> Collection:
+    return db["users"]
 
 
 def get_interactions_collection() -> Collection:
     return db["interactions"]
-
-
-def get_memory_summaries_collection() -> Collection:
-    return db["memory_summaries"]
 
 
 def get_tasks_collection() -> Collection:
@@ -39,13 +35,17 @@ def get_tasks_collection() -> Collection:
 
 
 def ensure_indexes() -> None:
-    get_user_profiles_collection().create_index([("name", ASCENDING)])
-    get_user_profiles_collection().create_index([("created_at", ASCENDING)])
-    get_interactions_collection().create_index([("user_id", ASCENDING), ("created_at", ASCENDING)])
-    get_interactions_collection().create_index([("session_id", ASCENDING)])
-    get_memory_summaries_collection().create_index([("user_id", ASCENDING), ("created_at", ASCENDING)])
-    get_tasks_collection().create_index([("user_id", ASCENDING), ("status", ASCENDING)])
-    get_tasks_collection().create_index([("due_date", ASCENDING)])
+    get_users_collection().create_index([("user_id", ASCENDING)], unique=True)
+    get_users_collection().create_index([("user_name", ASCENDING)])
+    get_users_collection().create_index([("created_at", ASCENDING)])
+    get_interactions_collection().create_index(
+        [("user_id", ASCENDING), ("interaction_date", ASCENDING)],
+        unique=True,
+    )
+    get_tasks_collection().create_index(
+        [("user_id", ASCENDING), ("task_date", ASCENDING)],
+        unique=True,
+    )
 
 
 def ping_database() -> bool:
