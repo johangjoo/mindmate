@@ -10,7 +10,7 @@ from transformers import AutoModel, AutoTokenizer
 
 from .emotion_labels import EMOTION_LABELS, ID_TO_LABEL, LABEL_TO_ID, MODEL_NAME
 
-
+# 저장된 metadata.json을 읽어 학습 당시 설정을 복원한다.
 def load_training_metadata(model_dir: str) -> Dict[str, object]:
     metadata_path = Path(model_dir) / "metadata.json"
     if not metadata_path.exists():
@@ -21,14 +21,14 @@ def load_training_metadata(model_dir: str) -> Dict[str, object]:
         }
     return json.loads(metadata_path.read_text(encoding="utf-8"))
 
-
+# tokenizer를 로드하고 fast tokenizer 실패 시 fallback을 적용한다.
 def load_tokenizer(model_name_or_path: str) -> AutoTokenizer:
     try:
         return AutoTokenizer.from_pretrained(model_name_or_path)
     except ValueError:
         return AutoTokenizer.from_pretrained(model_name_or_path, use_fast=False)
 
-
+# RoBERTa backbone 위에 단일 감정 분류 head를 얹은 분류 모델이다.
 class EmotionClassifier(nn.Module):
     def __init__(self, model_name: str = MODEL_NAME, dropout_prob: float = 0.1) -> None:
         super().__init__()
@@ -41,12 +41,13 @@ class EmotionClassifier(nn.Module):
         # 단일 감정 라벨을 예측하는 분류 head임.
         self.classifier = nn.Linear(hidden_size, len(EMOTION_LABELS))
 
+    # 토큰화된 입력을 받아 감정 클래스 logits를 반환한다.
     def forward(self, input_ids: torch.Tensor, attention_mask: torch.Tensor) -> torch.Tensor:
         outputs = self.backbone(input_ids=input_ids, attention_mask=attention_mask)
         pooled_output = self.dropout(outputs.last_hidden_state[:, 0])
         return self.classifier(pooled_output)
 
-
+# 저장된 checkpoint와 tokenizer, metadata를 한 번에 복원한다.
 def load_model_and_tokenizer(model_dir: str, device: torch.device) -> Tuple[EmotionClassifier, AutoTokenizer, Dict[str, object]]:
     metadata = load_training_metadata(model_dir)
     model_name = str(metadata.get("model_name", MODEL_NAME))

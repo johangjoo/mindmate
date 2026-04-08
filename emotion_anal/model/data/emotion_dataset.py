@@ -12,7 +12,7 @@ from transformers import AutoTokenizer
 
 from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS, LABEL_TO_ID
 
-
+# JSON 또는 JSONL 파일에서 학습/평가 레코드를 읽어온다.
 def load_records(path: str) -> List[Dict[str, str]]:
     file_path = Path(path)
     suffix = file_path.suffix.lower()
@@ -35,7 +35,7 @@ def load_records(path: str) -> List[Dict[str, str]]:
 
     raise ValueError("지원하지 않는 파일 형식임. .json 또는 .jsonl 사용 필요.")
 
-
+# 감정 라벨 비율을 유지하면서 train/valid로 나누는 stratified split 함수다.
 def split_records(records: List[Dict[str, str]], valid_ratio: float, seed: int) -> Tuple[List[Dict[str, str]], List[Dict[str, str]]]:
     if not 0.0 < valid_ratio < 1.0:
         raise ValueError("valid_ratio는 0과 1 사이 값이어야 함.")
@@ -70,7 +70,7 @@ def split_records(records: List[Dict[str, str]], valid_ratio: float, seed: int) 
     rng.shuffle(valid_records)
     return train_records, valid_records
 
-
+# 데이터셋에 정의되지 않은 라벨이나 누락된 라벨이 있는지 확인한다.
 def validate_dataset_labels(records: List[Dict[str, str]]) -> None:
     dataset_labels = {record["emotion"] for record in records}
     unknown_labels = sorted(dataset_labels - set(EMOTION_LABELS))
@@ -85,16 +85,18 @@ def validate_dataset_labels(records: List[Dict[str, str]]) -> None:
             UserWarning,
         )
 
-
+# 텍스트와 감정 라벨을 토크나이즈해 학습 가능한 샘플로 바꾸는 Dataset이다.
 class EmotionDataset(Dataset):
     def __init__(self, records: List[Dict[str, str]], tokenizer: AutoTokenizer, max_length: int) -> None:
         self.records = records
         self.tokenizer = tokenizer
         self.max_length = max_length
 
+    # 전체 샘플 수를 반환한다.
     def __len__(self) -> int:
         return len(self.records)
 
+    # 지정한 인덱스의 샘플을 모델 입력 텐서 형태로 변환한다.
     def __getitem__(self, index: int) -> Dict[str, torch.Tensor]:
         record = self.records[index]
         text = record["text"]
@@ -114,7 +116,7 @@ class EmotionDataset(Dataset):
             "labels": torch.tensor(LABEL_TO_ID[emotion], dtype=torch.long),
         }
 
-
+# 레코드 리스트를 PyTorch DataLoader로 감싸 학습/평가에 사용한다.
 def build_dataloader(records: List[Dict[str, str]], tokenizer: AutoTokenizer, max_length: int, batch_size: int, shuffle: bool) -> DataLoader:
     dataset = EmotionDataset(records, tokenizer=tokenizer, max_length=max_length)
     return DataLoader(dataset, batch_size=batch_size, shuffle=shuffle)

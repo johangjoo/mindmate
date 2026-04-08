@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 
+# 모델/집계 코드가 같은 라벨 정의를 공유하도록 상수를 분리했다.
 MODEL_NAME = "klue/roberta-base"
 EMOTION_LABELS = [
     "기쁨",

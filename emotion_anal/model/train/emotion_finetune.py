@@ -31,7 +31,7 @@ except ModuleNotFoundError:
     )
     from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
 
-
+# 학습 실행에 필요한 설정값을 한 객체로 묶는다.
 @dataclass
 class TrainConfig:
     dataset_path: str
@@ -48,13 +48,13 @@ class TrainConfig:
     early_stopping_patience: int = 2
     early_stopping_min_delta: float = 0.0
 
-
+# 재현 가능한 학습을 위해 난수 시드를 고정한다.
 def set_seed(seed: int) -> None:
     random.seed(seed)
     torch.manual_seed(seed)
     torch.cuda.manual_seed_all(seed)
 
-
+# 현재 환경에서 사용할 학습 장치를 선택한다.
 def get_device() -> torch.device:
     # Apple Silicon 환경에서는 MPS를 우선 사용함.
     if torch.backends.mps.is_available():
@@ -63,7 +63,7 @@ def get_device() -> torch.device:
         return torch.device("cuda")
     return torch.device("cpu")
 
-
+# 예측값과 정답 라벨로 정확도를 계산한다.
 def compute_accuracy(predictions: Iterable[int], labels: Iterable[int]) -> float:
     prediction_list = list(predictions)
     label_list = list(labels)
@@ -72,7 +72,7 @@ def compute_accuracy(predictions: Iterable[int], labels: Iterable[int]) -> float
     correct = sum(int(pred == label) for pred, label in zip(prediction_list, label_list))
     return correct / len(label_list)
 
-
+# 검증 또는 테스트용 dataloader를 돌며 평균 loss와 accuracy를 계산한다.
 def evaluate(model: EmotionClassifier, dataloader, device: torch.device) -> Dict[str, float]:
     criterion = nn.CrossEntropyLoss()
     model.eval()
@@ -98,7 +98,7 @@ def evaluate(model: EmotionClassifier, dataloader, device: torch.device) -> Dict
     accuracy = compute_accuracy(all_predictions, all_labels)
     return {"loss": average_loss, "accuracy": accuracy}
 
-
+# 단일 감정 분류 모델을 학습하고 최고 성능 checkpoint를 저장한다.
 def train(config: TrainConfig) -> None:
     set_seed(config.seed)
     device = get_device()
@@ -190,7 +190,7 @@ def train(config: TrainConfig) -> None:
     print(f"device: {device}")
     print(f"train_samples: {len(train_records)}, valid_samples: {len(valid_records)}")
 
-
+# 저장된 모델로 여러 문장의 감정과 confidence를 추론한다.
 def predict_texts(model_dir: str, texts: List[str]) -> List[Dict[str, float | str]]:
     device = get_device()
     model, tokenizer, metadata = load_model_and_tokenizer(model_dir, device)
@@ -222,7 +222,7 @@ def predict_texts(model_dir: str, texts: List[str]) -> List[Dict[str, float | st
         )
     return results
 
-
+# CLI 인자를 읽어 TrainConfig 객체로 변환한다.
 def parse_args() -> TrainConfig:
     parser = argparse.ArgumentParser(description="단일 감정 분류 태스크 파인튜닝 스크립트")
     parser.add_argument("--dataset-path", required=True, help="전체 데이터 파일 경로 (.json 또는 .jsonl)")

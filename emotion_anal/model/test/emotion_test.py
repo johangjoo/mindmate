@@ -22,7 +22,7 @@ except ModuleNotFoundError:
     from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records
     from emotion_anal.model.train.emotion_finetune import evaluate, get_device
 
-
+# 테스트 레코드별 예측 감정과 confidence를 계산한다.
 def predict_batch(model: EmotionClassifier, tokenizer: AutoTokenizer, records: List[Dict[str, str]], max_length: int, device: torch.device) -> List[Dict[str, object]]:
     predictions: List[Dict[str, object]] = []
     model.eval()
@@ -55,7 +55,7 @@ def predict_batch(model: EmotionClassifier, tokenizer: AutoTokenizer, records: L
 
     return predictions
 
-
+# 저장된 모델을 불러와 테스트셋 전체 지표와 샘플별 예측 결과를 만든다.
 def run_test(model_dir: str, test_path: str, batch_size: int = 8, max_length: int = 128) -> Dict[str, object]:
     device = get_device()
     model_path = Path(model_dir) / "best_model.pt"
@@ -77,11 +77,11 @@ def run_test(model_dir: str, test_path: str, batch_size: int = 8, max_length: in
         "predictions": predictions,
     }
 
-
+# 테스트 실행 결과를 JSON 파일로 저장한다.
 def save_results(results: Dict[str, object], output_path: str) -> None:
     Path(output_path).write_text(json.dumps(results, ensure_ascii=False, indent=2), encoding="utf-8")
 
-
+# 테스트 스크립트 실행에 필요한 CLI 인자를 파싱한다.
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="단일 감정 분류 모델 테스트 스크립트")
     parser.add_argument("--model-dir", required=True, help="학습된 모델이 저장된 디렉터리")
