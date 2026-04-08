@@ -1,12 +1,14 @@
 {
-  "experiment_name": "jinsoek_v1",
+  "experiment_name": "jinseok",
   "target_phrases": [
     "jin seok",
-    "jin seok ah"
+    "jin seok ah",
+    "jin suk",
+    "jin suk ah",
+    "jin seog",
+    "jin seog ah"
   ],
-  "custom_negative_phrases": [
-    
-  ],
+  "custom_negative_phrases": [],
   "n_samples": 3000,
   "n_samples_val": 300,
   "tts_batch_size": 50,
@@ -18,7 +20,7 @@
     "train"
   ],
   "copy_to_windows": true,
-  "windows_model_output_name": "mindmate_hybrid_v1.onnx",
+  "windows_model_output_name": "jinseok.onnx",
   "target_false_positives_per_hour": 0.5,
   "wsl": {
     "distro": "Ubuntu-22.04",

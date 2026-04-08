@@ -10,18 +10,18 @@
   "output_device": "default",
   "wake_engine": "openwakeword",
   "wake_phrases": [
-    "mindmate"
+    "jinseok"
   ],
   "wake_aliases": [
-    "mindmate"
+    "jinseok"
   ],
   "wake_builtin_keywords": [],
   "wake_keyword_paths": [],
   "wake_openwakeword_model_paths": [
-    "models/wakewords/mindmate_hybrid_v1.onnx"
+    "models/wakewords/jinseok.onnx"
   ],
   "wake_model_path": "",
-  "wake_sensitivity": 0.6,
+  "wake_sensitivity": 0.1,
   "wake_debounce_seconds": 0.8,
   "awake_idle_seconds": 20,
   "transcription_prompt": "",

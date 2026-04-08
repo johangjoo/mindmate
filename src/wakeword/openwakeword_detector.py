@@ -3,6 +3,7 @@ from __future__ import annotations
 import asyncio
 import audioop
 import queue
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -48,7 +49,9 @@ class OpenWakeWordDetector:
         self._labels = build_labels(wake_phrases=wake_phrases, model_paths=model_paths)
         self._model_names = tuple(path.stem for path in model_paths)
         self._label_by_model = dict(zip(self._model_names, self._labels))
+        self._threshold = float(threshold)
         self._thresholds = {model_name: threshold for model_name in self._model_names}
+        self._debug_score_floor = 0.01
         self._model = Model(
             wakeword_models=[str(path) for path in model_paths],
             inference_framework="onnx",
@@ -68,12 +71,19 @@ class OpenWakeWordDetector:
         self._queue: queue.Queue[bytes] = queue.Queue(maxsize=100)
         self._resample_state: tuple[bytes, int] | None = None
         self._pending_audio = bytearray()
+        self._last_score_log_time = 0.0
+        self._last_input_log_time = 0.0
+        self._has_received_audio = False
 
     async def wait_for_wake_phrase(self) -> str:
         self._reset_runtime_state()
         self._model.reset()
 
         blocksize = max(self._frame_length, 512)
+        print(
+            f"[wakeword-listening] device={self._input_device if self._input_device is not None else 'default'} "
+            f"capture_rate={self._capture_sample_rate} threshold={self._threshold:.3f}"
+        )
         with sd.RawInputStream(
             samplerate=self._capture_sample_rate,
             channels=self._channels,
@@ -106,8 +116,18 @@ class OpenWakeWordDetector:
                         threshold=self._thresholds,
                         debounce_time=self._debounce_seconds,
                     )
+                    best_model, best_score = max(
+                        scores.items(),
+                        key=lambda item: float(item[1]),
+                    )
+                    self._maybe_log_input(pcm, best_model, float(best_score))
+                    self._maybe_log_candidate(best_model, float(best_score))
                     detected_model = next(
-                        (name for name, score in scores.items() if float(score) > 0.0),
+                        (
+                            name
+                            for name, score in scores.items()
+                            if float(score) >= self._threshold
+                        ),
                         None,
                     )
                     if detected_model is None:
@@ -124,6 +144,9 @@ class OpenWakeWordDetector:
     def _on_audio(self, indata: bytes, frames: int, time_info: object, status: sd.CallbackFlags) -> None:
         if status:
             return
+        if not self._has_received_audio:
+            print("[wakeword-audio] input stream active")
+            self._has_received_audio = True
         try:
             self._queue.put_nowait(bytes(indata))
         except queue.Full:
@@ -132,11 +155,51 @@ class OpenWakeWordDetector:
     def _reset_runtime_state(self) -> None:
         self._resample_state = None
         self._pending_audio.clear()
+        self._last_score_log_time = 0.0
+        self._last_input_log_time = 0.0
+        self._has_received_audio = False
         while not self._queue.empty():
             try:
                 self._queue.get_nowait()
             except queue.Empty:
                 break
+
+    def _maybe_log_input(self, pcm: np.ndarray, model_name: str, score: float) -> None:
+        if pcm.size == 0:
+            return
+
+        peak = int(np.max(np.abs(pcm)))
+        rms = float(np.sqrt(np.mean(np.square(pcm.astype(np.float32)))))
+        audio_floor = 250
+
+        if peak < audio_floor and score < self._debug_score_floor:
+            return
+
+        now = time.monotonic()
+        if now - self._last_input_log_time < 0.2:
+            return
+
+        label = self._label_by_model.get(model_name, model_name)
+        print(
+            f"[wakeword-input] peak={peak} rms={rms:.1f} "
+            f"best={label} score={score:.3f} threshold={self._threshold:.3f}"
+        )
+        self._last_input_log_time = now
+
+    def _maybe_log_candidate(self, model_name: str, score: float) -> None:
+        if score < self._debug_score_floor:
+            return
+
+        now = time.monotonic()
+        if now - self._last_score_log_time < 0.5:
+            return
+
+        label = self._label_by_model.get(model_name, model_name)
+        if score >= self._threshold:
+            print(f"[wakeword-candidate] {label} score={score:.3f} threshold={self._threshold:.3f}")
+        else:
+            print(f"[wakeword-ignored] {label} score={score:.3f} threshold={self._threshold:.3f}")
+        self._last_score_log_time = now
 
 
 def build_labels(
