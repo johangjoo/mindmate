@@ -4,11 +4,12 @@ docs/WORKLOG.md
 .env
 .codex/
 공부/
-model/test.ipynb
-model/checkpoints/
-model/**/__pycache__/
+emotion_anal/model/architectures/test.ipynb
+emotion_anal/model/checkpoints/
+emotion_anal/**/__pycache__/
 *.pt
 *.pth
 test_results.json
 docs/study
 AGENTS.md
+docs/branch

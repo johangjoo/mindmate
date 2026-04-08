@@ -10,7 +10,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 from transformers import AutoTokenizer
 
-from model.architectures.emotion_classifier import EMOTION_LABELS, LABEL_TO_ID
+from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS, LABEL_TO_ID
 
 
 def load_records(path: str) -> List[Dict[str, str]]:

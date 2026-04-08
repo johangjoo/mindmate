@@ -8,18 +8,7 @@ import torch
 import torch.nn as nn
 from transformers import AutoModel, AutoTokenizer
 
-
-MODEL_NAME = "klue/roberta-base"
-EMOTION_LABELS = [
-    "기쁨",
-    "슬픔",
-    "분노",
-    "공포",
-    "혐오",
-    "놀람",
-]
-LABEL_TO_ID = {label: index for index, label in enumerate(EMOTION_LABELS)}
-ID_TO_LABEL = {index: label for label, index in LABEL_TO_ID.items()}
+from .emotion_labels import EMOTION_LABELS, ID_TO_LABEL, LABEL_TO_ID, MODEL_NAME
 
 
 def load_training_metadata(model_dir: str) -> Dict[str, object]:

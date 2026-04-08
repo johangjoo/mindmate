@@ -12,35 +12,31 @@ import torch.nn as nn
 from torch.optim import AdamW
 
 try:
-    from model.architectures.emotion_classifier import (
-        EMOTION_LABELS,
-        ID_TO_LABEL,
-        MODEL_NAME,
+    from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS, ID_TO_LABEL, MODEL_NAME
+    from emotion_anal.model.architectures.emotion_classifier import (
         EmotionClassifier,
         load_model_and_tokenizer,
         load_tokenizer,
     )
-    from model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
+    from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
 except ModuleNotFoundError:
     import sys
 
-    sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
-    from model.architectures.emotion_classifier import (
-        EMOTION_LABELS,
-        ID_TO_LABEL,
-        MODEL_NAME,
+    sys.path.append(str(Path(__file__).resolve().parents[3]))
+    from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS, ID_TO_LABEL, MODEL_NAME
+    from emotion_anal.model.architectures.emotion_classifier import (
         EmotionClassifier,
         load_model_and_tokenizer,
         load_tokenizer,
     )
-    from model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
+    from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
 
 
 @dataclass
 class TrainConfig:
     dataset_path: str
     valid_path: Optional[str] = None
-    output_dir: str = "model/checkpoints/emotion"
+    output_dir: str = "emotion_anal/model/checkpoints/emotion"
     model_name: str = MODEL_NAME
     max_length: int = 128
     batch_size: int = 8
@@ -49,6 +45,8 @@ class TrainConfig:
     dropout_prob: float = 0.1
     seed: int = 42
     valid_ratio: float = 0.2
+    early_stopping_patience: int = 2
+    early_stopping_min_delta: float = 0.0
 
 
 def set_seed(seed: int) -> None:
@@ -134,6 +132,7 @@ def train(config: TrainConfig) -> None:
     criterion = nn.CrossEntropyLoss()
 
     best_valid_accuracy = 0.0
+    epochs_without_improvement = 0
     output_dir = Path(config.output_dir)
     output_dir.mkdir(parents=True, exist_ok=True)
 
@@ -164,16 +163,27 @@ def train(config: TrainConfig) -> None:
             f"valid_accuracy={valid_metrics['accuracy']:.4f}"
         )
 
-        if valid_metrics["accuracy"] > best_valid_accuracy:
+        if valid_metrics["accuracy"] > best_valid_accuracy + config.early_stopping_min_delta:
             best_valid_accuracy = valid_metrics["accuracy"]
+            epochs_without_improvement = 0
             torch.save(model.state_dict(), output_dir / "best_model.pt")
             tokenizer.save_pretrained(output_dir)
+        else:
+            epochs_without_improvement += 1
+            if epochs_without_improvement >= config.early_stopping_patience:
+                print(
+                    f"Early stopping: 검증 정확도 개선이 "
+                    f"{config.early_stopping_patience} epoch 동안 없어 학습을 중단함"
+                )
+                break
 
     metadata = {
         "model_name": config.model_name,
         "labels": EMOTION_LABELS,
         "max_length": config.max_length,
         "best_valid_accuracy": best_valid_accuracy,
+        "early_stopping_patience": config.early_stopping_patience,
+        "early_stopping_min_delta": config.early_stopping_min_delta,
     }
     (output_dir / "metadata.json").write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
     print(f"학습 완료. 최고 검증 정확도: {best_valid_accuracy:.4f}")
@@ -217,7 +227,7 @@ def parse_args() -> TrainConfig:
     parser = argparse.ArgumentParser(description="단일 감정 분류 태스크 파인튜닝 스크립트")
     parser.add_argument("--dataset-path", required=True, help="전체 데이터 파일 경로 (.json 또는 .jsonl)")
     parser.add_argument("--valid-path", default=None, help="별도 검증 데이터 파일 경로")
-    parser.add_argument("--output-dir", default="model/checkpoints/emotion", help="모델 저장 경로")
+    parser.add_argument("--output-dir", default="emotion_anal/model/checkpoints/emotion", help="모델 저장 경로")
     parser.add_argument("--model-name", default=MODEL_NAME, help="backbone 모델 이름")
     parser.add_argument("--max-length", type=int, default=128, help="최대 토큰 길이")
     parser.add_argument("--batch-size", type=int, default=8, help="배치 크기")
@@ -226,6 +236,13 @@ def parse_args() -> TrainConfig:
     parser.add_argument("--dropout-prob", type=float, default=0.1, help="dropout 비율")
     parser.add_argument("--seed", type=int, default=42, help="랜덤 시드")
     parser.add_argument("--valid-ratio", type=float, default=0.2, help="자동 분할 시 검증 데이터 비율")
+    parser.add_argument("--early-stopping-patience", type=int, default=2, help="개선이 없을 때 허용할 epoch 수")
+    parser.add_argument(
+        "--early-stopping-min-delta",
+        type=float,
+        default=0.0,
+        help="개선으로 인정할 최소 valid accuracy 증가폭",
+    )
     args = parser.parse_args()
 
     return TrainConfig(
@@ -240,6 +257,8 @@ def parse_args() -> TrainConfig:
         dropout_prob=args.dropout_prob,
         seed=args.seed,
         valid_ratio=args.valid_ratio,
+        early_stopping_patience=args.early_stopping_patience,
+        early_stopping_min_delta=args.early_stopping_min_delta,
     )
 
 

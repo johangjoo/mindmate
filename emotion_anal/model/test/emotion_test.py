@@ -9,16 +9,18 @@ import torch
 from transformers import AutoTokenizer
 
 try:
-    from model.architectures.emotion_classifier import EMOTION_LABELS, EmotionClassifier, load_model_and_tokenizer
-    from model.data.emotion_dataset import build_dataloader, load_records
-    from model.train.emotion_finetune import evaluate, get_device
+    from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS
+    from emotion_anal.model.architectures.emotion_classifier import EmotionClassifier, load_model_and_tokenizer
+    from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records
+    from emotion_anal.model.train.emotion_finetune import evaluate, get_device
 except ModuleNotFoundError:
     import sys
 
-    sys.path.append(str(Path(__file__).resolve().parent.parent.parent))
-    from model.architectures.emotion_classifier import EMOTION_LABELS, EmotionClassifier, load_model_and_tokenizer
-    from model.data.emotion_dataset import build_dataloader, load_records
-    from model.train.emotion_finetune import evaluate, get_device
+    sys.path.append(str(Path(__file__).resolve().parents[3]))
+    from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS
+    from emotion_anal.model.architectures.emotion_classifier import EmotionClassifier, load_model_and_tokenizer
+    from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records
+    from emotion_anal.model.train.emotion_finetune import evaluate, get_device
 
 
 def predict_batch(model: EmotionClassifier, tokenizer: AutoTokenizer, records: List[Dict[str, str]], max_length: int, device: torch.device) -> List[Dict[str, object]]:
@@ -84,7 +86,7 @@ def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description="단일 감정 분류 모델 테스트 스크립트")
     parser.add_argument("--model-dir", required=True, help="학습된 모델이 저장된 디렉터리")
     parser.add_argument("--test-path", required=True, help="테스트 데이터 파일 경로 (.json 또는 .jsonl)")
-    parser.add_argument("--output-path", default="model/checkpoints/emotion/test_results.json", help="테스트 결과 저장 경로")
+    parser.add_argument("--output-path", default="emotion_anal/model/checkpoints/emotion/test_results.json", help="테스트 결과 저장 경로")
     parser.add_argument("--batch-size", type=int, default=8, help="테스트 배치 크기")
     parser.add_argument("--max-length", type=int, default=128, help="최대 토큰 길이")
     return parser.parse_args()
