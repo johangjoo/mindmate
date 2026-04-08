@@ -10,6 +10,7 @@ from fastapi import FastAPI, HTTPException, Query
 from pydantic import ValidationError
 
 from server.database import (
+    get_diaries_collection,
     ensure_indexes,
     get_interactions_collection,
     get_tasks_collection,
@@ -17,6 +18,7 @@ from server.database import (
     ping_database,
 )
 from server.schemas import (
+    DiaryCreate,
     TaskCreate,
     TextIngestCreate,
     UserProfileCreate,
@@ -95,7 +97,7 @@ def get_user_profile(user_id: str) -> dict[str, Any]:
 @app.post("/users/{user_id}/ingest-text")
 def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
     require_user_profile(user_id)
-    created_at = payload.created_at or datetime.now(timezone.utc)
+    created_at = datetime.now(timezone.utc)
     interaction_date = resolve_interaction_date(payload.interaction_date, created_at)
     text_chunk = format_conversation_line(created_at, "USER", payload.raw_text)
 
@@ -121,10 +123,39 @@ def list_interactions(
     return [serialize_document(item) for item in interactions]
 
 
+@app.post("/users/{user_id}/diaries")
+def create_diary(user_id: str, payload: DiaryCreate) -> dict[str, Any]:
+    require_user_profile(user_id)
+    created_at = datetime.now(timezone.utc)
+    diary_date = resolve_diary_date(payload.diary_date, created_at)
+    text_chunk = format_diary_line(created_at, payload.diary_text)
+
+    return append_diary_text(
+        user_id=user_id,
+        diary_date=diary_date,
+        text_chunk=text_chunk,
+    )
+
+
+@app.get("/users/{user_id}/diaries")
+def list_diaries(
+    user_id: str,
+    limit: int = Query(default=20, ge=1, le=100),
+    diary_date: date | None = None,
+) -> list[dict[str, Any]]:
+    require_user_profile(user_id)
+    query: dict[str, Any] = {"user_id": user_id}
+    if diary_date:
+        query["diary_date"] = diary_date.isoformat()
+
+    diaries = get_diaries_collection().find(query).sort("diary_date", -1).limit(limit)
+    return [serialize_document(item) for item in diaries]
+
+
 @app.post("/users/{user_id}/tasks")
 def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
     require_user_profile(user_id)
-    created_at = payload.created_at or datetime.now(timezone.utc)
+    created_at = datetime.now(timezone.utc)
     task_date = resolve_task_date(payload.task_date, created_at)
     text_chunk = format_task_line(created_at, payload.task_text)
 
@@ -154,15 +185,18 @@ def list_tasks(
 def get_user_context(
     user_id: str,
     interaction_limit: int = Query(default=10, ge=1, le=50),
+    diary_limit: int = Query(default=10, ge=1, le=50),
     task_limit: int = Query(default=10, ge=1, le=50),
 ) -> dict[str, Any]:
     profile = serialize_user(require_user_profile(user_id))
     interactions = list_interactions(user_id=user_id, limit=interaction_limit, interaction_date=None)
+    diaries = list_diaries(user_id=user_id, limit=diary_limit, diary_date=None)
     tasks = list_tasks(user_id=user_id, limit=task_limit, task_date=None)
 
     return {
         "user": profile,
         "recent_interactions": interactions,
+        "recent_diaries": diaries,
         "recent_tasks": tasks,
     }
 
@@ -247,6 +281,46 @@ def append_task_text(
     return serialize_document(created)
 
 
+def append_diary_text(
+    user_id: str,
+    diary_date: str,
+    text_chunk: str,
+) -> dict[str, Any]:
+    diaries = get_diaries_collection()
+    existing = diaries.find_one({"user_id": user_id, "diary_date": diary_date})
+
+    if existing is None:
+        object_id = ObjectId()
+        document = {
+            "_id": object_id,
+            "user_id": user_id,
+            "diary_date": diary_date,
+            "diary_text": text_chunk,
+        }
+        diaries.insert_one(document)
+        created = diaries.find_one({"_id": object_id})
+    else:
+        updated_text = merge_conversation_text(existing.get("diary_text", ""), text_chunk)
+        diaries.update_one(
+            {"_id": existing["_id"]},
+            {
+                "$set": {
+                    "diary_text": updated_text,
+                },
+                "$unset": {
+                    "entry_count": "",
+                    "created_at": "",
+                    "last_updated_at": "",
+                },
+            },
+        )
+        created = diaries.find_one({"_id": existing["_id"]})
+
+    if created is None:
+        raise HTTPException(status_code=500, detail="Diary was stored but could not be read back.")
+    return serialize_document(created)
+
+
 def serialize_user(document: dict[str, Any]) -> dict[str, Any]:
     serialized = serialize_document(document)
     serialized.pop("id", None)
@@ -294,12 +368,22 @@ def resolve_task_date(task_date: date | None, created_at: datetime) -> str:
     return created_at.date().isoformat()
 
 
+def resolve_diary_date(diary_date: date | None, created_at: datetime) -> str:
+    if diary_date is not None:
+        return diary_date.isoformat()
+    return created_at.date().isoformat()
+
+
 def format_conversation_line(created_at: datetime, speaker: str, content: str) -> str:
     return f"[{created_at.isoformat()}] {speaker}: {content}"
 
 
 def format_task_line(created_at: datetime, content: str) -> str:
     return f"[{created_at.isoformat()}] TASK: {content}"
+
+
+def format_diary_line(created_at: datetime, content: str) -> str:
+    return f"[{created_at.isoformat()}] DIARY: {content}"
 
 
 def merge_conversation_text(existing_text: str, new_text: str) -> str:

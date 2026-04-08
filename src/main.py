@@ -5,6 +5,7 @@ import asyncio
 from audio.sounddevice_io import SoundDeviceAudioIO
 from config import load_config
 from console_session import run_console_session
+from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient, RealtimeClientOptions
 from wakeword.factory import create_wakeword_detector
 
@@ -12,7 +13,15 @@ from wakeword.factory import create_wakeword_detector
 async def _main() -> None:
     config = load_config()
     barge_in_enabled = config.profile.aec_enabled and config.profile.barge_in_enabled
+    memory_server_client = MemoryServerClient(
+        base_url=config.memory_server_url,
+        user_id=config.memory_user_id,
+    )
     print(f"[profile] {config.profile_name} ({config.profile_path})")
+    if memory_server_client.enabled:
+        print(f"[memory] sync enabled -> {config.memory_server_url} (user_id={config.memory_user_id})")
+    else:
+        print("[memory] sync disabled")
     wake_detector = create_wakeword_detector(config)
 
     print(
@@ -47,6 +56,7 @@ async def _main() -> None:
             audio_io,
             idle_timeout_seconds=config.profile.awake_idle_seconds,
             barge_in_enabled=barge_in_enabled,
+            memory_server_client=memory_server_client,
         )
 
         if reason == "exit":

@@ -6,6 +6,7 @@ Mindmate server is a local FastAPI backend backed by MongoDB.
 
 - Store user profile data in `users`
 - Store raw conversations in `interactions`
+- Store daily diary text in `diaries`
 - Store daily task text in `tasks`
 - Provide simple lookup APIs for the voice client or Realtime tools
 
@@ -18,6 +19,10 @@ Mindmate server is a local FastAPI backend backed by MongoDB.
   - One document per `user_id + interaction_date`
   - Fields: `user_id`, `interaction_date`, `conversation_text`
   - Daily raw conversation is appended into `conversation_text`
+- `diaries`
+  - One document per `user_id + diary_date`
+  - Fields: `user_id`, `diary_date`, `diary_text`
+  - Daily diary text is appended into `diary_text`
 - `tasks`
   - One document per `user_id + task_date`
   - Fields: `user_id`, `task_date`, `task_text`
@@ -39,6 +44,8 @@ C:\Mindmate\.venv\Scripts\python.exe -m uvicorn server.main:app --reload
 - `GET /users/{user_id}`
 - `POST /users/{user_id}/ingest-text`
 - `GET /users/{user_id}/interactions`
+- `POST /users/{user_id}/diaries`
+- `GET /users/{user_id}/diaries`
 - `POST /users/{user_id}/tasks`
 - `GET /users/{user_id}/tasks`
 - `GET /users/{user_id}/context`

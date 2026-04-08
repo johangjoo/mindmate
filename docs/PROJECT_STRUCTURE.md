@@ -7,7 +7,7 @@
   - wakeword, 오디오 입력, Realtime 연결 담당
 - `server/`
   - MongoDB 기반 FastAPI 서버
-  - `users`, `interactions`, `tasks` 관리
+  - `users`, `interactions`, `diaries`, `tasks` 관리
 - `settings/`
   - 실행 설정 파일
 - `scripts/`
@@ -37,5 +37,7 @@
   - 사용자 기본 정보
 - `interactions`
   - `user_id + interaction_date` 기준 하루 원문 저장
+- `diaries`
+  - `user_id + diary_date` 기준 하루 diary 저장
 - `tasks`
   - `user_id + task_date` 기준 하루 task 저장

@@ -1,0 +1,60 @@
+from __future__ import annotations
+
+import asyncio
+import json
+from dataclasses import dataclass
+from datetime import datetime
+from urllib.error import HTTPError, URLError
+from urllib.request import Request, urlopen
+
+
+@dataclass(slots=True, frozen=True)
+class MemoryServerClient:
+    base_url: str
+    user_id: str
+    timeout_seconds: int = 10
+
+    @property
+    def enabled(self) -> bool:
+        return bool(self.base_url and self.user_id)
+
+    async def ingest_text(self, raw_text: str) -> dict[str, object] | None:
+        if not self.enabled:
+            return None
+
+        payload = {
+            "interaction_date": datetime.now().date().isoformat(),
+            "raw_text": raw_text,
+        }
+        return await asyncio.to_thread(
+            self._post_json,
+            f"{self.base_url}/users/{self.user_id}/ingest-text",
+            payload,
+        )
+
+    def _post_json(self, url: str, payload: dict[str, object]) -> dict[str, object]:
+        data = json.dumps(payload).encode("utf-8")
+        request = Request(
+            url=url,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "MindmateRaspberryPi/1.0",
+            },
+            method="POST",
+        )
+
+        try:
+            with urlopen(request, timeout=self.timeout_seconds) as response:
+                body = response.read().decode("utf-8")
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Memory server request failed: {exc.code} {detail}") from exc
+        except URLError as exc:
+            raise RuntimeError(f"Memory server request failed: {exc}") from exc
+
+        result = json.loads(body)
+        if not isinstance(result, dict):
+            raise RuntimeError("Memory server returned a non-object JSON response.")
+        return result

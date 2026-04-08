@@ -7,6 +7,7 @@ from collections.abc import Callable
 from typing import Any, Literal
 
 from audio.sounddevice_io import SoundDeviceAudioIO
+from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient
 
 
@@ -18,18 +19,19 @@ async def run_console_session(
     audio_io: SoundDeviceAudioIO,
     idle_timeout_seconds: int,
     barge_in_enabled: bool,
+    memory_server_client: MemoryServerClient | None = None,
 ) -> SessionExitReason:
-    print("OpenAI Realtime API에 연결 중입니다...")
+    print("Connecting to OpenAI Realtime API...")
     await client.connect()
 
-    audio_io.set_status_callback(lambda message: print(f"\n[오디오 상태] {message}"))
+    audio_io.set_status_callback(lambda message: print(f"\n[audio] {message}"))
     await audio_io.start()
 
-    print("연결되었습니다. 마이크 입력을 실시간으로 전송합니다.")
-    print("사용자 발화 전사와 모델 응답 전사를 콘솔에 출력합니다.")
-    print("모델 오디오는 기본 스피커로 재생됩니다.")
-    print("/sleep 를 입력하면 다시 대기 모드로 돌아갑니다.")
-    print("/exit 를 입력하면 프로그램을 종료합니다.")
+    print("Connected. Microphone audio is streaming in real time.")
+    print("User transcripts and assistant transcripts will be printed here.")
+    print("Assistant audio will play through the configured output device.")
+    print("Type /sleep to return to wakeword standby mode.")
+    print("Type /exit to close the program.")
 
     last_user_text = ""
     assistant_audio_line_open = False
@@ -69,7 +71,7 @@ async def run_console_session(
                 current_assistant_item_id = None
                 current_assistant_content_index = 0
             last_activity_at = time.monotonic()
-            print("\n[사용자 발화 감지]")
+            print("\n[user speech detected]")
             return
 
         if event_type == "conversation.item.input_audio_transcription.completed":
@@ -77,20 +79,26 @@ async def run_console_session(
             if should_ignore_transcript(transcript):
                 last_user_text = ""
                 response_requested_for_transcript = ""
-                print(f"\n[무시된 전사] {transcript}")
+                print(f"\n[ignored transcript] {transcript}")
                 return
 
             if transcript and transcript != last_user_text:
                 last_user_text = transcript
                 last_activity_at = time.monotonic()
-                print(f"\n사용자> {transcript}")
+                print(f"\nuser> {transcript}")
+                if memory_server_client is not None and memory_server_client.enabled:
+                    try:
+                        await memory_server_client.ingest_text(transcript)
+                        print("[memory] transcript saved")
+                    except Exception as exc:
+                        print(f"[memory] transcript save failed: {exc}")
             if transcript and transcript != response_requested_for_transcript:
                 await client.create_response()
                 response_requested_for_transcript = transcript
             return
 
         if event_type == "conversation.item.input_audio_transcription.failed":
-            print(f"\n[사용자 전사 실패] {event}")
+            print(f"\n[user transcription failed] {event}")
             return
 
         if event_type == "response.output_audio.delta":
@@ -166,7 +174,7 @@ async def run_console_session(
             return
 
         if event_type == "error":
-            print(f"\n[서버 오류] {event}")
+            print(f"\n[server error] {event}")
 
     receiver_task = asyncio.create_task(client.receive_forever(handle_event))
     uplink_task = asyncio.create_task(
@@ -184,7 +192,7 @@ async def run_console_session(
     try:
         while True:
             if time.monotonic() - last_activity_at >= idle_timeout_seconds:
-                print("\n[대화 종료] 일정 시간 입력이 없어 대기 모드로 돌아갑니다.")
+                print("\n[idle timeout] Returning to wakeword standby mode.")
                 return "sleep"
 
             try:
@@ -195,14 +203,14 @@ async def run_console_session(
             except asyncio.TimeoutError:
                 continue
             except EOFError:
-                print("\n입력이 종료되어 프로그램을 정리합니다.")
+                print("\nInput stream closed. Exiting.")
                 return "exit"
 
             line = line.strip()
             if not line:
                 continue
             if line == "/sleep":
-                print("\n[대화 종료] 수동으로 대기 모드로 돌아갑니다.")
+                print("\n[sleep] Returning to wakeword standby mode.")
                 return "sleep"
             if line == "/exit":
                 return "exit"
@@ -232,10 +240,10 @@ def should_ignore_transcript(transcript: str) -> bool:
         return True
 
     leaked_prompt_keywords = (
-        "한국어 음성",
-        "전사하세요",
-        "전사하십사오",
-        "전사",
+        "시그널음성",
+        "인사하세요",
+        "인사하십쇼",
+        "인사",
         "배경 소음",
         "기계음",
         "사용자 발화로 만들지",

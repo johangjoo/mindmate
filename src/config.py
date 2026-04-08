@@ -46,6 +46,8 @@ class AppConfig:
     api_key: str
     model: str
     picovoice_access_key: str
+    memory_server_url: str
+    memory_user_id: str
     profile_name: str
     profile_path: Path
     profile: AssistantProfile
@@ -69,6 +71,8 @@ def load_config() -> AppConfig:
         api_key=api_key,
         model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-mini").strip(),
         picovoice_access_key=picovoice_access_key,
+        memory_server_url=os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/"),
+        memory_user_id=os.getenv("MINDMATE_USER_ID", "").strip(),
         profile_name=profile_name,
         profile_path=profile_path,
         profile=profile,

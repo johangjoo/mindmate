@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 
 from pydantic import BaseModel, Field
 
@@ -18,10 +18,13 @@ class UserProfileCreate(BaseModel):
 class TextIngestCreate(BaseModel):
     interaction_date: date | None = None
     raw_text: str
-    created_at: datetime | None = None
 
 
 class TaskCreate(BaseModel):
     task_date: date | None = None
     task_text: str
-    created_at: datetime | None = None
+
+
+class DiaryCreate(BaseModel):
+    diary_date: date | None = None
+    diary_text: str

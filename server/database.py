@@ -30,6 +30,10 @@ def get_interactions_collection() -> Collection:
     return db["interactions"]
 
 
+def get_diaries_collection() -> Collection:
+    return db["diaries"]
+
+
 def get_tasks_collection() -> Collection:
     return db["tasks"]
 
@@ -40,6 +44,10 @@ def ensure_indexes() -> None:
     get_users_collection().create_index([("created_at", ASCENDING)])
     get_interactions_collection().create_index(
         [("user_id", ASCENDING), ("interaction_date", ASCENDING)],
+        unique=True,
+    )
+    get_diaries_collection().create_index(
+        [("user_id", ASCENDING), ("diary_date", ASCENDING)],
         unique=True,
     )
     get_tasks_collection().create_index(
