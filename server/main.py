@@ -25,7 +25,27 @@ from server.schemas import (
 )
 
 
-app = FastAPI(title="Mindmate Server")
+app = FastAPI(
+    title="Mindmate Server",
+    description=(
+        "Mindmate 음성 클라이언트가 사용할 로컬 메모리 서버입니다.\n\n"
+        "주요 사용 흐름:\n"
+        "1. `POST /users`로 사용자 프로필 생성\n"
+        "2. 응답으로 받은 `user_id`를 클라이언트 또는 Swagger 테스트에 사용\n"
+        "3. `POST /users/{user_id}/ingest-text`로 사용자 발화 원문 저장\n"
+        "4. 필요하면 `POST /users/{user_id}/diaries`, `POST /users/{user_id}/tasks`로 일기와 할 일 저장\n"
+        "5. `GET /users/{user_id}/context`로 최근 저장 내용을 한 번에 조회\n\n"
+        "같은 날짜로 저장하면 기존 문서를 덮어쓰지 않고 텍스트를 이어붙입니다."
+    ),
+    openapi_tags=[
+        {"name": "health", "description": "서버와 MongoDB 연결 상태를 확인합니다."},
+        {"name": "users", "description": "사용자 생성 및 사용자 기본 정보 조회 API입니다."},
+        {"name": "interactions", "description": "사용자 발화 원문을 날짜별로 저장하고 조회합니다."},
+        {"name": "diaries", "description": "사용자 일기 텍스트를 날짜별로 저장하고 조회합니다."},
+        {"name": "tasks", "description": "사용자 할 일 텍스트를 날짜별로 저장하고 조회합니다."},
+        {"name": "context", "description": "프로필과 최근 대화/일기/할 일을 한 번에 모아서 조회합니다."},
+    ],
+)
 BASE_DIR = Path(__file__).resolve().parent
 TEST_USER_FILE = BASE_DIR / "fixtures" / "test_user.json"
 
@@ -35,12 +55,22 @@ def startup() -> None:
     ensure_indexes()
 
 
-@app.get("/health")
+@app.get(
+    "/health",
+    tags=["health"],
+    summary="서버 상태 확인",
+    description="FastAPI 서버 프로세스가 살아 있는지만 빠르게 확인합니다. 데이터베이스 연결은 검사하지 않습니다.",
+)
 def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
-@app.get("/health/db")
+@app.get(
+    "/health/db",
+    tags=["health"],
+    summary="MongoDB 연결 확인",
+    description="MongoDB에 `ping`을 보내 실제 데이터베이스 연결 가능 여부를 확인합니다.",
+)
 def health_db() -> dict[str, str]:
     try:
         ping_database()
@@ -50,7 +80,15 @@ def health_db() -> dict[str, str]:
     return {"status": "ok", "db": "ok"}
 
 
-@app.post("/users")
+@app.post(
+    "/users",
+    tags=["users"],
+    summary="사용자 프로필 생성",
+    description=(
+        "새 사용자 프로필을 생성합니다. 응답에 포함된 `user_id`는 이후 대화, 일기, 할 일 저장 API에서 공통으로 사용합니다."
+    ),
+    response_description="생성된 사용자 프로필 정보",
+)
 def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
     users = get_users_collection()
     object_id = ObjectId()
@@ -67,7 +105,16 @@ def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
     return serialize_user(created)
 
 
-@app.post("/users/import-test-file")
+@app.post(
+    "/users/import-test-file",
+    tags=["users"],
+    summary="테스트 사용자 파일 불러오기",
+    description=(
+        "`server/fixtures/test_user.json` 파일을 읽어 테스트용 사용자를 생성합니다. "
+        "Swagger에서 빠르게 데모 데이터를 만들고 싶을 때 사용합니다."
+    ),
+    response_description="생성된 테스트 사용자 프로필 정보",
+)
 def import_test_user_file() -> dict[str, Any]:
     if not TEST_USER_FILE.exists():
         raise HTTPException(status_code=404, detail=f"Test user file not found: {TEST_USER_FILE}")
@@ -83,18 +130,39 @@ def import_test_user_file() -> dict[str, Any]:
     return create_user_profile(profile)
 
 
-@app.get("/users")
+@app.get(
+    "/users",
+    tags=["users"],
+    summary="사용자 목록 조회",
+    description="저장된 모든 사용자 프로필을 최근 생성 순으로 조회합니다.",
+    response_description="사용자 프로필 목록",
+)
 def list_user_profiles() -> list[dict[str, Any]]:
     users = get_users_collection().find().sort("created_at", -1)
     return [serialize_user(user) for user in users]
 
 
-@app.get("/users/{user_id}")
+@app.get(
+    "/users/{user_id}",
+    tags=["users"],
+    summary="특정 사용자 조회",
+    description="`user_id`로 특정 사용자 프로필 1건을 조회합니다.",
+    response_description="사용자 프로필",
+)
 def get_user_profile(user_id: str) -> dict[str, Any]:
     return serialize_user(require_user_profile(user_id))
 
 
-@app.post("/users/{user_id}/ingest-text")
+@app.post(
+    "/users/{user_id}/ingest-text",
+    tags=["interactions"],
+    summary="사용자 발화 원문 저장",
+    description=(
+        "음성 인식으로 얻은 사용자 발화 원문을 날짜별 대화 기록에 추가합니다. "
+        "같은 날짜로 여러 번 호출하면 `conversation_text` 뒤에 줄바꿈으로 누적됩니다."
+    ),
+    response_description="저장 또는 갱신된 날짜별 대화 문서",
+)
 def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
     require_user_profile(user_id)
     created_at = datetime.now(timezone.utc)
@@ -108,11 +176,22 @@ def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
     )
 
 
-@app.get("/users/{user_id}/interactions")
+@app.get(
+    "/users/{user_id}/interactions",
+    tags=["interactions"],
+    summary="대화 기록 조회",
+    description=(
+        "사용자 대화 원문을 조회합니다. `interaction_date`를 넣으면 특정 날짜만, 비우면 최근 기록 여러 건을 조회합니다."
+    ),
+    response_description="날짜별 대화 문서 목록",
+)
 def list_interactions(
     user_id: str,
-    limit: int = Query(default=20, ge=1, le=100),
-    interaction_date: date | None = None,
+    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    interaction_date: date | None = Query(
+        default=None,
+        description="특정 날짜만 조회하고 싶을 때 사용합니다. YYYY-MM-DD 형식입니다.",
+    ),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
@@ -123,7 +202,16 @@ def list_interactions(
     return [serialize_document(item) for item in interactions]
 
 
-@app.post("/users/{user_id}/diaries")
+@app.post(
+    "/users/{user_id}/diaries",
+    tags=["diaries"],
+    summary="일기 저장",
+    description=(
+        "사용자의 일기 텍스트를 날짜별 문서에 추가합니다. "
+        "같은 날짜로 여러 번 저장하면 `diary_text` 뒤에 이어붙습니다."
+    ),
+    response_description="저장 또는 갱신된 날짜별 일기 문서",
+)
 def create_diary(user_id: str, payload: DiaryCreate) -> dict[str, Any]:
     require_user_profile(user_id)
     created_at = datetime.now(timezone.utc)
@@ -137,11 +225,20 @@ def create_diary(user_id: str, payload: DiaryCreate) -> dict[str, Any]:
     )
 
 
-@app.get("/users/{user_id}/diaries")
+@app.get(
+    "/users/{user_id}/diaries",
+    tags=["diaries"],
+    summary="일기 조회",
+    description="사용자의 일기 문서를 조회합니다. 날짜를 지정하면 그날 일기만 가져옵니다.",
+    response_description="날짜별 일기 문서 목록",
+)
 def list_diaries(
     user_id: str,
-    limit: int = Query(default=20, ge=1, le=100),
-    diary_date: date | None = None,
+    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    diary_date: date | None = Query(
+        default=None,
+        description="특정 날짜의 일기만 조회할 때 사용합니다. YYYY-MM-DD 형식입니다.",
+    ),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
@@ -152,7 +249,16 @@ def list_diaries(
     return [serialize_document(item) for item in diaries]
 
 
-@app.post("/users/{user_id}/tasks")
+@app.post(
+    "/users/{user_id}/tasks",
+    tags=["tasks"],
+    summary="할 일 저장",
+    description=(
+        "사용자의 할 일 텍스트를 날짜별 문서에 추가합니다. "
+        "같은 날짜로 여러 번 저장하면 `task_text` 뒤에 이어붙습니다."
+    ),
+    response_description="저장 또는 갱신된 날짜별 할 일 문서",
+)
 def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
     require_user_profile(user_id)
     created_at = datetime.now(timezone.utc)
@@ -166,11 +272,20 @@ def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
     )
 
 
-@app.get("/users/{user_id}/tasks")
+@app.get(
+    "/users/{user_id}/tasks",
+    tags=["tasks"],
+    summary="할 일 조회",
+    description="사용자의 할 일 문서를 조회합니다. 날짜를 지정하면 그날 할 일만 가져옵니다.",
+    response_description="날짜별 할 일 문서 목록",
+)
 def list_tasks(
     user_id: str,
-    limit: int = Query(default=20, ge=1, le=100),
-    task_date: date | None = None,
+    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    task_date: date | None = Query(
+        default=None,
+        description="특정 날짜의 할 일만 조회할 때 사용합니다. YYYY-MM-DD 형식입니다.",
+    ),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
@@ -181,12 +296,36 @@ def list_tasks(
     return [serialize_document(item) for item in tasks]
 
 
-@app.get("/users/{user_id}/context")
+@app.get(
+    "/users/{user_id}/context",
+    tags=["context"],
+    summary="사용자 통합 컨텍스트 조회",
+    description=(
+        "사용자 프로필과 최근 대화, 최근 일기, 최근 할 일을 한 번에 조회합니다. "
+        "클라이언트가 대화 시작 전에 컨텍스트를 모아올 때 쓰기 좋습니다."
+    ),
+    response_description="사용자 프로필과 최근 기록 묶음",
+)
 def get_user_context(
     user_id: str,
-    interaction_limit: int = Query(default=10, ge=1, le=50),
-    diary_limit: int = Query(default=10, ge=1, le=50),
-    task_limit: int = Query(default=10, ge=1, le=50),
+    interaction_limit: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+        description="최근 대화 문서를 몇 건까지 포함할지 정합니다.",
+    ),
+    diary_limit: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+        description="최근 일기 문서를 몇 건까지 포함할지 정합니다.",
+    ),
+    task_limit: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+        description="최근 할 일 문서를 몇 건까지 포함할지 정합니다.",
+    ),
 ) -> dict[str, Any]:
     profile = serialize_user(require_user_profile(user_id))
     interactions = list_interactions(user_id=user_id, limit=interaction_limit, interaction_date=None)
