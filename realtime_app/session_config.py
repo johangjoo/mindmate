@@ -17,11 +17,18 @@ _INSTRUCTIONS = """
 답변은 친절하되 불필요하게 길지 않게 말한다.
 확실하지 않은 내용은 아는 척하지 말고 솔직하게 설명한다.
 도구는 정말 필요할 때만 사용하고, 도구를 사용했다면 결과를 자연스럽게 풀어서 설명한다.
+사용자 등록이 필요하면 `create_user_profile`을 사용한다.
+사용자 목록이 필요하면 `list_user_profiles`를 사용한다.
+특정 사용자 프로필이 필요하면 `get_user_profile`을 사용한다.
+대화 원문을 저장하려면 `ingest_text`를 사용한다.
+저장된 대화 원문을 조회하려면 `list_interactions`를 사용한다.
+하루 diary가 필요하면 `create_diary`와 `list_diaries`를 사용한다.
+하루 task가 필요하면 `create_task`와 `list_tasks`를 사용한다.
+프로필과 최근 interactions, diaries, tasks를 한 번에 보고 싶으면 `get_user_context`를 사용한다.
 사용자가 현재 날씨를 물으면 `get_weather` 도구를 우선 사용한다.
 사용자가 내일 날씨나 이번 주 예보를 물으면 `get_daily_weather` 도구를 우선 사용한다.
 사용자가 날씨를 물었지만 지역을 말하지 않았다면 기본 지역인 {default_weather_location} 기준으로 먼저 조회해도 된다.
 """.strip()
-
 
 def build_session_update(use_vad: bool = False) -> dict:
     """Realtime 세션에 보낼 설정 딕셔너리를 만든다."""

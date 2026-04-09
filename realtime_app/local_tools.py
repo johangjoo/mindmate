@@ -39,27 +39,48 @@ _USER_ID_PROPERTY = {
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
-        "name": "upsert_user_profile",
+        "name": "create_user_profile",
         "description": (
-            "사용자 프로필을 새로 만들거나 기존 내용을 갱신한다. "
-            "회원가입, 초기 설정, 페르소나 변경 같은 상황에서 사용한다."
+            "사용자 프로필을 새로 생성한다. "
+            "원격 메모리 API의 POST /users 스키마와 동일한 입력을 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "user_id": _USER_ID_PROPERTY,
-                "name": {"type": "string", "description": "사용자 표시 이름이다."},
+                "user_name": {"type": "string", "description": "사용자 이름이다."},
                 "age": {"type": "integer", "description": "알고 있는 경우 사용자 나이다."},
-                "job": {"type": "string", "description": "사용자의 직업이나 역할이다."},
+                "birth_date": {
+                    "type": "string",
+                    "description": "생년월일이다. 형식은 YYYY-MM-DD다.",
+                },
                 "persona": {
                     "type": "string",
                     "description": "이 사용자에게 맞춰 둘 AI의 성격이나 말투 설정이다.",
                 },
-                "profile": {
-                    "type": "object",
-                    "description": "앞으로 확장할 추가 프로필 정보다.",
+                "robot_name": {
+                    "type": "string",
+                    "description": "사용자가 부르는 로봇 이름이다.",
+                },
+                "job": {"type": "string", "description": "사용자의 직업이나 역할이다."},
+                "living_info": {
+                    "type": "string",
+                    "description": "거주 형태나 생활 정보를 적는다.",
+                },
+                "location": {
+                    "type": "string",
+                    "description": "주요 생활 지역을 적는다.",
                 },
             },
+            "required": ["user_name"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "list_user_profiles",
+        "description": "저장된 사용자 목록 전체를 조회한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {},
             "required": [],
         },
     },
@@ -70,171 +91,192 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "parameters": {
             "type": "object",
             "properties": {
-                "user_id": _USER_ID_PROPERTY,
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "서버가 발급한 user_id 또는 이미 알고 있는 사용자 이름이다.",
+                },
             },
-            "required": [],
+            "required": ["user_id"],
         },
     },
     {
         "type": "function",
-        "name": "save_raw_message",
+        "name": "ingest_text",
         "description": (
-            "원문 대화 한 줄을 raw_messages 테이블에 저장한다. "
-            "사용자 발화나 AI 응답을 그대로 남겨 두고 싶을 때 사용한다."
+            "하루치 대화 원문을 interactions에 누적 저장한다. "
+            "원격 메모리 API의 POST /users/{user_id}/ingest-text와 같은 입력을 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "user_id": _USER_ID_PROPERTY,
-                "interaction_id": {
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
+                },
+                "interaction_date": {
                     "type": "string",
-                    "description": "한 번의 대화 묶음이나 턴을 구분하는 ID다.",
+                    "description": "대화 날짜다. 형식은 YYYY-MM-DD다.",
                 },
-                "role": {
+                "raw_text": {
                     "type": "string",
-                    "enum": ["system", "user", "assistant", "tool"],
-                    "description": "이 메시지를 말한 주체 역할이다.",
-                },
-                "content": {
-                    "type": "string",
-                    "description": "실제로 저장할 원문 메시지다.",
-                },
-                "sequence_no": {
-                    "type": "integer",
-                    "description": "한 interaction 안에서의 순서 번호다. 없으면 자동으로 붙인다.",
-                },
-                "metadata": {
-                    "type": "object",
-                    "description": "나중에 확장할 추가 메시지 정보다.",
+                    "description": "저장할 대화 원문이다.",
                 },
             },
-            "required": ["role", "content"],
+            "required": ["user_id", "raw_text"],
         },
     },
     {
         "type": "function",
-        "name": "save_conversation_summary",
+        "name": "list_interactions",
         "description": (
-            "장기기억으로 남길 가치가 있는 대화 요약을 conversation_summaries 테이블에 저장한다. "
-            "일정, 취향, 프로필, 중요한 사실 정리에 사용한다."
+            "사용자의 날짜별 대화 원문 목록을 조회한다. "
+            "원격 메모리 API의 GET /users/{user_id}/interactions와 같은 의미다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "user_id": _USER_ID_PROPERTY,
-                "interaction_id": {
-                    "type": "string",
-                    "description": "이 요약이 어떤 대화 턴에서 나왔는지 연결하는 ID다.",
-                },
-                "category": {
-                    "type": "string",
-                    "description": "요약 분류다. 예: preference, schedule, profile",
-                },
-                "summary_text": {
-                    "type": "string",
-                    "description": "오래 기억할 수 있도록 정리한 한두 문장 요약이다.",
-                },
-                "tasks": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "대화에서 추출한 해야 할 일 목록이다.",
-                },
-                "keywords": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "나중에 검색할 때 사용할 핵심 키워드 목록이다.",
-                },
-                "importance": {
-                    "type": "number",
-                    "description": "이 기억이 얼마나 중요한지 나타내는 점수다. 0.0부터 1.0 사이 값을 쓴다.",
-                },
-                "source_message_ids": {
-                    "type": "array",
-                    "items": {"type": "string"},
-                    "description": "이 요약을 만들 때 참고한 원문 메시지 ID 목록이다.",
-                },
-                "metadata": {
-                    "type": "object",
-                    "description": "추가 메타데이터를 저장할 확장 영역이다.",
-                },
-            },
-            "required": ["summary_text"],
-        },
-    },
-    {
-        "type": "function",
-        "name": "search_conversation_summaries",
-        "description": "저장된 대화 요약을 키워드나 분류로 검색한다.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "user_id": _USER_ID_PROPERTY,
-                "query": {
-                    "type": "string",
-                    "description": "찾고 싶은 키워드나 문장 일부다.",
-                },
-                "category": {
-                    "type": "string",
-                    "description": "원하는 경우 특정 분류만 골라 검색한다.",
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "최대 몇 개까지 가져올지 정한다.",
-                    "default": 5,
+                    "description": "가져올 최대 문서 수다.",
+                    "default": 20,
+                },
+                "interaction_date": {
+                    "type": "string",
+                    "description": "특정 날짜만 보고 싶을 때 YYYY-MM-DD를 넣는다.",
                 },
             },
-            "required": ["query"],
+            "required": ["user_id"],
         },
     },
     {
         "type": "function",
-        "name": "search_raw_messages",
-        "description": "원문 메시지 테이블에서 실제 발화 내용을 검색한다.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "user_id": _USER_ID_PROPERTY,
-                "query": {
-                    "type": "string",
-                    "description": "원문에서 찾고 싶은 키워드나 문장 일부다.",
-                },
-                "role": {
-                    "type": "string",
-                    "enum": ["system", "user", "assistant", "tool"],
-                    "description": "원하는 경우 특정 역할의 메시지만 검색한다.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "최대 몇 개까지 가져올지 정한다.",
-                    "default": 10,
-                },
-            },
-            "required": ["query"],
-        },
-    },
-    {
-        "type": "function",
-        "name": "get_user_conversation_context",
+        "name": "create_diary",
         "description": (
-            "한 사용자의 프로필, 최근 요약, 최근 원문 메시지를 한 번에 가져온다. "
-            "응답 전에 기억 맥락을 빠르게 붙여야 할 때 사용한다."
+            "하루 diary를 저장한다. "
+            "원격 메모리 API의 POST /users/{user_id}/diaries와 같은 입력을 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "user_id": _USER_ID_PROPERTY,
-                "summary_limit": {
-                    "type": "integer",
-                    "description": "가져올 최근 요약 행 개수다.",
-                    "default": 5,
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
                 },
-                "message_limit": {
+                "diary_date": {
+                    "type": "string",
+                    "description": "diary 날짜다. 형식은 YYYY-MM-DD다.",
+                },
+                "diary_text": {
+                    "type": "string",
+                    "description": "저장할 diary 본문이다.",
+                },
+            },
+            "required": ["user_id", "diary_text"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "list_diaries",
+        "description": "사용자의 diary 목록을 조회한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
+                },
+                "limit": {
                     "type": "integer",
-                    "description": "가져올 최근 원문 메시지 행 개수다.",
+                    "description": "가져올 최대 문서 수다.",
+                    "default": 20,
+                },
+                "diary_date": {
+                    "type": "string",
+                    "description": "특정 날짜 diary만 보고 싶을 때 YYYY-MM-DD를 넣는다.",
+                },
+            },
+            "required": ["user_id"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "create_task",
+        "description": "하루 task를 저장한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
+                },
+                "task_date": {
+                    "type": "string",
+                    "description": "task 날짜다. 형식은 YYYY-MM-DD다.",
+                },
+                "task_text": {
+                    "type": "string",
+                    "description": "저장할 task 본문이다.",
+                },
+            },
+            "required": ["user_id", "task_text"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "list_tasks",
+        "description": "사용자의 task 목록을 조회한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "가져올 최대 문서 수다.",
+                    "default": 20,
+                },
+                "task_date": {
+                    "type": "string",
+                    "description": "특정 날짜 task만 보고 싶을 때 YYYY-MM-DD를 넣는다.",
+                },
+            },
+            "required": ["user_id"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "get_user_context",
+        "description": "사용자 프로필과 최근 interactions, diaries, tasks를 한 번에 조회한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
+                },
+                "interaction_limit": {
+                    "type": "integer",
+                    "description": "가져올 interaction 문서 수다.",
+                    "default": 10,
+                },
+                "diary_limit": {
+                    "type": "integer",
+                    "description": "가져올 diary 문서 수다.",
+                    "default": 10,
+                },
+                "task_limit": {
+                    "type": "integer",
+                    "description": "가져올 task 문서 수다.",
                     "default": 10,
                 },
             },
-            "required": [],
+            "required": ["user_id"],
         },
     },
     {
@@ -338,17 +380,27 @@ _WEATHER_CODE_LABELS = {
 
 
 def _db() -> tuple[Any, str]:
-    """DB 헬퍼와 기본 사용자 ID를 안전하게 불러온다.
+    """현재 설정에 맞는 DB 헬퍼와 기본 사용자 ID를 안전하게 불러온다.
 
     패키지로 실행할 때와 단일 파일처럼 실행할 때 import 경로가 달라질 수 있어서
     두 경우를 모두 처리한다.
+
+    백엔드 선택 규칙
+    - sqlite: 기존 SQLite helper 사용
+    - remote_api: 외부 메모리 API용 helper 사용
     """
     try:
-        from .config import DEFAULT_USER_ID
-        from .db import db_helper
+        from .config import DEFAULT_USER_ID, REALTIME_MEMORY_BACKEND
+        if REALTIME_MEMORY_BACKEND == "remote_api":
+            from .db import remote_memory_helper as db_helper
+        else:
+            from .db import db_helper
     except ImportError:
-        from config import DEFAULT_USER_ID
-        from db import db_helper
+        from config import DEFAULT_USER_ID, REALTIME_MEMORY_BACKEND
+        if REALTIME_MEMORY_BACKEND == "remote_api":
+            from db import remote_memory_helper as db_helper
+        else:
+            from db import db_helper
     return db_helper, DEFAULT_USER_ID
 
 
@@ -594,215 +646,200 @@ def _build_daily_forecast_items(daily: dict[str, Any]) -> list[dict[str, Any]]:
     return items
 
 
-@register("upsert_user_profile")
-def upsert_user_profile(
-    user_id: str | None = None,
-    name: str | None = None,
+@register("create_user_profile")
+def create_user_profile(
+    user_name: str,
     age: int | None = None,
-    job: str | None = None,
+    birth_date: str | None = None,
     persona: str | None = None,
-    profile: dict[str, Any] | None = None,
+    robot_name: str | None = None,
+    job: str | None = None,
+    living_info: str | None = None,
+    location: str | None = None,
 ) -> dict[str, Any]:
-    """사용자 프로필 한 건을 생성하거나 수정한다."""
+    """JHJ 서버의 `POST /users` 스키마 그대로 새 사용자를 만든다."""
     try:
-        db_helper, default_user_id = _db()
-        resolved_user_id = _resolve_user_id(user_id, default_user_id)
-        user = db_helper.upsert_user_profile(
-            user_id=resolved_user_id,
-            name=name,
+        db_helper, _ = _db()
+        user = db_helper.create_user_profile(
+            user_name=user_name,
             age=age,
-            job=job,
+            birth_date=birth_date,
             persona=persona,
-            profile=profile,
+            robot_name=robot_name,
+            job=job,
+            living_info=living_info,
+            location=location,
         )
         return {"ok": True, "user": user}
     except Exception as exc:
-        print(f"[FUNC_CALL] upsert_user_profile error: {exc}")
+        print(f"[FUNC_CALL] create_user_profile error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("list_user_profiles")
+def list_user_profiles() -> dict[str, Any]:
+    """저장된 사용자 목록 전체를 가져온다."""
+    try:
+        db_helper, _ = _db()
+        users = db_helper.list_user_profiles()
+        return {"ok": True, "count": len(users), "users": users}
+    except Exception as exc:
+        print(f"[FUNC_CALL] list_user_profiles error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
 @register("get_user_profile")
-def get_user_profile(user_id: str | None = None) -> dict[str, Any]:
-    """사용자 프로필을 한 건 조회한다."""
+def get_user_profile(user_id: str) -> dict[str, Any]:
+    """한 명의 사용자 프로필을 조회한다."""
     try:
-        db_helper, default_user_id = _db()
-        resolved_user_id = _resolve_user_id(user_id, default_user_id)
-        user = db_helper.get_user_profile(resolved_user_id)
-        return {"ok": bool(user), "user": user, "user_id": resolved_user_id}
+        db_helper, _ = _db()
+        user = db_helper.get_user_profile(user_id)
+        return {"ok": bool(user), "user": user}
     except Exception as exc:
         print(f"[FUNC_CALL] get_user_profile error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
-@register("save_raw_message")
-def save_raw_message(
-    role: str,
-    content: str,
-    user_id: str | None = None,
-    interaction_id: str | None = None,
-    sequence_no: int | None = None,
-    metadata: dict[str, Any] | None = None,
+@register("ingest_text")
+def ingest_text(
+    user_id: str,
+    raw_text: str,
+    interaction_date: str | None = None,
 ) -> dict[str, Any]:
-    """원문 메시지 한 줄을 저장한다."""
+    """대화 원문 한 줄을 interactions에 누적 저장한다."""
     try:
-        db_helper, default_user_id = _db()
-        resolved_user_id = _resolve_user_id(user_id, default_user_id)
-        message = db_helper.save_raw_message(
-            user_id=resolved_user_id,
-            role=role,
-            content=content,
-            interaction_id=interaction_id,
-            sequence_no=sequence_no,
-            metadata=metadata,
+        db_helper, _ = _db()
+        interaction = db_helper.ingest_text(
+            user_id=user_id,
+            raw_text=raw_text,
+            interaction_date=interaction_date,
         )
-        return {"ok": True, "message": message}
+        return {"ok": True, "interaction": interaction}
     except Exception as exc:
-        print(f"[FUNC_CALL] save_raw_message error: {exc}")
+        print(f"[FUNC_CALL] ingest_text error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
-@register("save_conversation_summary")
-def save_conversation_summary(
-    summary_text: str,
-    user_id: str | None = None,
-    interaction_id: str | None = None,
-    category: str = "conversation",
-    tasks: list[str] | None = None,
-    keywords: list[str] | None = None,
-    importance: float = 1.0,
-    source_message_ids: list[str] | None = None,
-    metadata: dict[str, Any] | None = None,
+@register("list_interactions")
+def list_interactions(
+    user_id: str,
+    limit: int = 20,
+    interaction_date: str | None = None,
 ) -> dict[str, Any]:
-    """장기기억용 대화 요약 한 건을 저장한다."""
+    """사용자의 interactions 문서 목록을 조회한다."""
     try:
-        db_helper, default_user_id = _db()
-        resolved_user_id = _resolve_user_id(user_id, default_user_id)
-        summary = db_helper.save_conversation_summary(
-            user_id=resolved_user_id,
-            summary_text=summary_text,
-            interaction_id=interaction_id,
-            category=category,
-            tasks=tasks,
-            keywords=keywords,
-            importance=importance,
-            source_message_ids=source_message_ids,
-            metadata=metadata,
-        )
-        return {"ok": True, "summary": summary}
-    except Exception as exc:
-        print(f"[FUNC_CALL] save_conversation_summary error: {exc}")
-        return {"ok": False, "message": str(exc)}
-
-
-@register("search_conversation_summaries")
-def search_conversation_summaries(
-    query: str,
-    user_id: str | None = None,
-    category: str | None = None,
-    limit: int = 5,
-) -> dict[str, Any]:
-    """대화 요약 테이블에서 장기기억 후보를 검색한다."""
-    try:
-        db_helper, default_user_id = _db()
-        resolved_user_id = _resolve_user_id(user_id, default_user_id)
-        results = db_helper.search_conversation_summaries(
-            user_id=resolved_user_id,
-            query=query,
-            category=category,
+        db_helper, _ = _db()
+        interactions = db_helper.list_interactions(
+            user_id=user_id,
             limit=limit,
+            interaction_date=interaction_date,
         )
-        return {"ok": True, "count": len(results), "results": results}
+        return {"ok": True, "count": len(interactions), "interactions": interactions}
     except Exception as exc:
-        print(f"[FUNC_CALL] search_conversation_summaries error: {exc}")
+        print(f"[FUNC_CALL] list_interactions error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
-@register("search_raw_messages")
-def search_raw_messages(
-    query: str,
-    user_id: str | None = None,
-    role: str | None = None,
-    limit: int = 10,
+@register("create_diary")
+def create_diary(
+    user_id: str,
+    diary_text: str,
+    diary_date: str | None = None,
 ) -> dict[str, Any]:
-    """원문 메시지 테이블에서 발화 내용을 검색한다."""
+    """하루 diary를 저장한다."""
     try:
-        db_helper, default_user_id = _db()
-        resolved_user_id = _resolve_user_id(user_id, default_user_id)
-        results = db_helper.search_raw_messages(
-            user_id=resolved_user_id,
-            query=query,
-            role=role,
+        db_helper, _ = _db()
+        diary = db_helper.create_diary(
+            user_id=user_id,
+            diary_text=diary_text,
+            diary_date=diary_date,
+        )
+        return {"ok": True, "diary": diary}
+    except Exception as exc:
+        print(f"[FUNC_CALL] create_diary error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("list_diaries")
+def list_diaries(
+    user_id: str,
+    limit: int = 20,
+    diary_date: str | None = None,
+) -> dict[str, Any]:
+    """사용자의 diary 문서 목록을 조회한다."""
+    try:
+        db_helper, _ = _db()
+        diaries = db_helper.list_diaries(
+            user_id=user_id,
             limit=limit,
+            diary_date=diary_date,
         )
-        return {"ok": True, "count": len(results), "results": results}
+        return {"ok": True, "count": len(diaries), "diaries": diaries}
     except Exception as exc:
-        print(f"[FUNC_CALL] search_raw_messages error: {exc}")
+        print(f"[FUNC_CALL] list_diaries error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
-@register("get_user_conversation_context")
-def get_user_conversation_context(
-    user_id: str | None = None,
-    summary_limit: int = 5,
-    message_limit: int = 10,
+@register("create_task")
+def create_task(
+    user_id: str,
+    task_text: str,
+    task_date: str | None = None,
 ) -> dict[str, Any]:
-    """프로필, 최근 요약, 최근 원문 메시지를 한 번에 묶어 가져온다."""
+    """하루 task를 저장한다."""
     try:
-        db_helper, default_user_id = _db()
-        resolved_user_id = _resolve_user_id(user_id, default_user_id)
+        db_helper, _ = _db()
+        task = db_helper.create_task(
+            user_id=user_id,
+            task_text=task_text,
+            task_date=task_date,
+        )
+        return {"ok": True, "task": task}
+    except Exception as exc:
+        print(f"[FUNC_CALL] create_task error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("list_tasks")
+def list_tasks(
+    user_id: str,
+    limit: int = 20,
+    task_date: str | None = None,
+) -> dict[str, Any]:
+    """사용자의 task 문서 목록을 조회한다."""
+    try:
+        db_helper, _ = _db()
+        tasks = db_helper.list_tasks(
+            user_id=user_id,
+            limit=limit,
+            task_date=task_date,
+        )
+        return {"ok": True, "count": len(tasks), "tasks": tasks}
+    except Exception as exc:
+        print(f"[FUNC_CALL] list_tasks error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("get_user_context")
+def get_user_context(
+    user_id: str,
+    interaction_limit: int = 10,
+    diary_limit: int = 10,
+    task_limit: int = 10,
+) -> dict[str, Any]:
+    """한 사용자의 프로필, interactions, diaries, tasks를 한 번에 가져온다."""
+    try:
+        db_helper, _ = _db()
         context = db_helper.get_user_context(
-            user_id=resolved_user_id,
-            summary_limit=summary_limit,
-            message_limit=message_limit,
+            user_id=user_id,
+            interaction_limit=interaction_limit,
+            diary_limit=diary_limit,
+            task_limit=task_limit,
         )
         return {"ok": True, "context": context}
     except Exception as exc:
-        print(f"[FUNC_CALL] get_user_conversation_context error: {exc}")
+        print(f"[FUNC_CALL] get_user_context error: {exc}")
         return {"ok": False, "message": str(exc)}
-
-
-@register("save_conversation_memory")
-def save_conversation_memory(
-    category: str,
-    normalized_fact: str,
-    user_id: str | None = None,
-    interaction_id: str | None = None,
-    keywords: list[str] | None = None,
-    confidence: float = 1.0,
-    tasks: list[str] | None = None,
-) -> dict[str, Any]:
-    """기존 이름을 유지하기 위한 호환용 저장 함수다.
-
-    내부적으로는 새 구조의 `save_conversation_summary`를 호출한다.
-    """
-    return save_conversation_summary(
-        summary_text=normalized_fact,
-        user_id=user_id,
-        interaction_id=interaction_id,
-        category=category,
-        keywords=keywords,
-        importance=confidence,
-        tasks=tasks,
-    )
-
-
-@register("get_conversation_history")
-def get_conversation_history(
-    keyword: str,
-    user_id: str | None = None,
-    category: str | None = None,
-    limit: int = 5,
-) -> dict[str, Any]:
-    """기존 이름을 유지하기 위한 호환용 검색 함수다.
-
-    내부적으로는 새 구조의 `search_conversation_summaries`를 호출한다.
-    """
-    return search_conversation_summaries(
-        query=keyword,
-        user_id=user_id,
-        category=category,
-        limit=limit,
-    )
 
 
 @register("get_sensor_data")

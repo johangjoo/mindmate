@@ -5,9 +5,11 @@ from __future__ import annotations
 import base64
 
 if __package__ and "." in __package__:
+    from ..auto_persistence import schedule_user_utterance_save
     from ..event_router import on
     from ..state import session_state
 else:
+    from auto_persistence import schedule_user_utterance_save
     from event_router import on
     from state import session_state
 
@@ -101,3 +103,9 @@ def handle_user_transcription(event: dict) -> None:
     transcript = str(event.get("transcript", "")).strip()
     if transcript:
         print(f"[USER] {transcript}")
+        # 음성 전사 완료 시점이 실제 사용자 발화가 확정된 순간이므로
+        # 이때 메모리 API의 ingest_text를 자동으로 호출해 하루치 원문에 누적한다.
+        schedule_user_utterance_save(
+            transcript,
+            source="input_audio_transcription.completed",
+        )

@@ -64,4 +64,29 @@ STM_MAX_PAIRS: int = 10
 STM_TTL: int = 3600
 
 ROBOT_NAME: str = "MindMate"
-DEFAULT_USER_ID: str = "user_001"
+DEFAULT_USER_ID: str = "저향쯔"
+
+# 메모리 백엔드를 어떤 저장소로 볼지 정한다.
+# - sqlite: 기존 realtime_app/db/db_helper.py
+# - remote_api: 외부 메모리 API 서버를 HTTP로 호출
+REALTIME_MEMORY_BACKEND: str = (
+    os.getenv("REALTIME_MEMORY_BACKEND", "remote_api").strip().lower() or "remote_api"
+)
+
+# 외부 메모리 API 기본 주소다.
+MEMORY_API_BASE_URL: str = (
+    os.getenv("MEMORY_API_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/")
+)
+
+# 툴 호출이 오래 멈추지 않도록 HTTP 타임아웃을 분리한다.
+MEMORY_API_TIMEOUT_SECONDS: int = int(
+    os.getenv("MEMORY_API_TIMEOUT_SECONDS", "10")
+)
+
+# 사용자의 발화가 확정되면 메모리 저장 도구를 자동으로 호출할지 정한다.
+# - true: 텍스트 입력, 음성 전사 완료 시점마다 자동 저장
+# - false: 모델이 tool call을 했을 때만 저장
+AUTO_SAVE_USER_UTTERANCES: bool = (
+    os.getenv("AUTO_SAVE_USER_UTTERANCES", "true").strip().lower()
+    not in {"0", "false", "no", "off"}
+)

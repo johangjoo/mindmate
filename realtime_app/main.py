@@ -7,10 +7,12 @@ import sys
 import time
 
 if __package__:
+    from .auto_persistence import schedule_user_utterance_save
     from .config import API_KEY
     from .realtime_client import RealtimeClient
     from .state import send_event, session_state
 else:
+    from auto_persistence import schedule_user_utterance_save
     from config import API_KEY
     from realtime_client import RealtimeClient
     from state import send_event, session_state
@@ -31,6 +33,30 @@ def _setup_signal_handler(client: RealtimeClient) -> None:
         sys.exit(0)
 
     signal.signal(signal.SIGINT, _shutdown)
+
+
+def _submit_user_input(user_input: str) -> None:
+    """텍스트 입력 1건을 서버로 보내고 자동 저장도 함께 예약한다."""
+
+    send_event(
+        {
+            "type": "conversation.item.create",
+            "item": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": user_input}],
+            },
+        }
+    )
+
+    # DB 저장은 네트워크 지연이 생길 수 있어 백그라운드 스레드로 넘긴다.
+    schedule_user_utterance_save(user_input, source="text_input")
+
+    # 방금 보낸 입력을 바탕으로 응답 생성을 요청한다.
+    # 응답 시작 이벤트가 아주 잠깐 늦게 와도 프롬프트가 먼저 다시 뜨지 않도록
+    # 여기서 먼저 응답 대기 상태를 켜 둔다.
+    session_state.is_responding = True
+    send_event({"type": "response.create"})
 
 
 def main() -> None:
@@ -60,22 +86,7 @@ def main() -> None:
             if not user_input:
                 continue
 
-            # 사용자의 텍스트를 대화 아이템으로 서버에 보낸다.
-            send_event(
-                {
-                    "type": "conversation.item.create",
-                    "item": {
-                        "type": "message",
-                        "role": "user",
-                        "content": [{"type": "input_text", "text": user_input}],
-                    },
-                }
-            )
-            # 방금 보낸 입력을 바탕으로 응답 생성을 요청한다.
-            # 응답 시작 이벤트가 아주 잠깐 늦게 와도 프롬프트가 먼저 다시 뜨지 않도록
-            # 여기서 먼저 응답 대기 상태를 켜 둔다.
-            session_state.is_responding = True
-            send_event({"type": "response.create"})
+            _submit_user_input(user_input)
 
             timeout = 15.0
             elapsed = 0.0
