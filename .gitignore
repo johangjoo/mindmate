@@ -5,8 +5,8 @@ __pycache__/
 node_modules/
 dist/
 models/
-tools/
 outputs/
 _tmp_openWakeWord/
 settings/wakeword_training_generated/
 = in line*
+tts/
