@@ -38,6 +38,10 @@ def get_tasks_collection() -> Collection:
     return db["tasks"]
 
 
+def get_emotion_analyses_collection() -> Collection:
+    return db["emotion_analyses"]
+
+
 def ensure_indexes() -> None:
     get_users_collection().create_index([("user_id", ASCENDING)], unique=True)
     get_users_collection().create_index([("user_name", ASCENDING)])
@@ -52,6 +56,10 @@ def ensure_indexes() -> None:
     )
     get_tasks_collection().create_index(
         [("user_id", ASCENDING), ("task_date", ASCENDING)],
+        unique=True,
+    )
+    get_emotion_analyses_collection().create_index(
+        [("user_id", ASCENDING), ("period_type", ASCENDING), ("period_key", ASCENDING)],
         unique=True,
     )
 

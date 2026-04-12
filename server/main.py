@@ -4,12 +4,14 @@ import json
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
+from typing import Literal
 
 from bson import ObjectId
 from fastapi import FastAPI, HTTPException, Query
 from pydantic import ValidationError
 
 from server.database import (
+    get_emotion_analyses_collection,
     get_diaries_collection,
     ensure_indexes,
     get_interactions_collection,
@@ -19,6 +21,7 @@ from server.database import (
 )
 from server.schemas import (
     DiaryCreate,
+    EmotionAnalysisCreate,
     TaskCreate,
     TextIngestCreate,
     UserProfileCreate,
@@ -296,6 +299,65 @@ def list_tasks(
     return [serialize_document(item) for item in tasks]
 
 
+@app.post(
+    "/users/{user_id}/emotion-analyses",
+    tags=["context"],
+    summary="감정 분석 저장",
+    description=(
+        "사용자별 기간 단위 감정 분석 결과를 저장합니다. "
+        "같은 `period_type`과 `period_key`로 다시 저장하면 기존 문서를 덮어씁니다."
+    ),
+    response_description="저장 또는 갱신된 감정 분석 문서",
+)
+def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate) -> dict[str, Any]:
+    require_user_profile(user_id)
+    return upsert_emotion_analysis(
+        user_id=user_id,
+        period_type=payload.period_type,
+        period_key=payload.period_key,
+        emotion_result=payload.emotion_result,
+        emotion_reason=payload.emotion_reason,
+    )
+
+
+@app.get(
+    "/users/{user_id}/emotion-analyses",
+    tags=["context"],
+    summary="감정 분석 조회",
+    description=(
+        "사용자의 감정 분석 문서를 조회합니다. 기간 타입이나 기간 키를 지정하면 "
+        "원하는 분석 결과만 가져올 수 있습니다."
+    ),
+    response_description="감정 분석 문서 목록",
+)
+def list_emotion_analyses(
+    user_id: str,
+    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    period_type: Literal["day", "week", "month"] | None = Query(
+        default=None,
+        description="day, week, month 중 하나를 지정합니다.",
+    ),
+    period_key: str | None = Query(
+        default=None,
+        description="특정 기간 키만 조회하고 싶을 때 사용합니다.",
+    ),
+) -> list[dict[str, Any]]:
+    require_user_profile(user_id)
+    query: dict[str, Any] = {"user_id": user_id}
+    if period_type:
+        query["period_type"] = period_type
+    if period_key:
+        query["period_key"] = period_key
+
+    emotion_analyses = (
+        get_emotion_analyses_collection()
+        .find(query)
+        .sort([("period_type", 1), ("period_key", -1)])
+        .limit(limit)
+    )
+    return [serialize_document(item) for item in emotion_analyses]
+
+
 @app.get(
     "/users/{user_id}/context",
     tags=["context"],
@@ -326,17 +388,30 @@ def get_user_context(
         le=50,
         description="최근 할 일 문서를 몇 건까지 포함할지 정합니다.",
     ),
+    emotion_limit: int = Query(
+        default=10,
+        ge=1,
+        le=50,
+        description="최근 감정 분석 문서를 몇 건까지 포함할지 정합니다.",
+    ),
 ) -> dict[str, Any]:
     profile = serialize_user(require_user_profile(user_id))
     interactions = list_interactions(user_id=user_id, limit=interaction_limit, interaction_date=None)
     diaries = list_diaries(user_id=user_id, limit=diary_limit, diary_date=None)
     tasks = list_tasks(user_id=user_id, limit=task_limit, task_date=None)
+    emotion_analyses = list_emotion_analyses(
+        user_id=user_id,
+        limit=emotion_limit,
+        period_type=None,
+        period_key=None,
+    )
 
     return {
         "user": profile,
         "recent_interactions": interactions,
         "recent_diaries": diaries,
         "recent_tasks": tasks,
+        "recent_emotion_analyses": emotion_analyses,
     }
 
 
@@ -457,6 +532,51 @@ def append_diary_text(
 
     if created is None:
         raise HTTPException(status_code=500, detail="Diary was stored but could not be read back.")
+    return serialize_document(created)
+
+
+def upsert_emotion_analysis(
+    user_id: str,
+    period_type: Literal["day", "week", "month"],
+    period_key: str,
+    emotion_result: str,
+    emotion_reason: str,
+) -> dict[str, Any]:
+    emotion_analyses = get_emotion_analyses_collection()
+    existing = emotion_analyses.find_one(
+        {
+            "user_id": user_id,
+            "period_type": period_type,
+            "period_key": period_key,
+        }
+    )
+
+    if existing is None:
+        object_id = ObjectId()
+        document = {
+            "_id": object_id,
+            "user_id": user_id,
+            "period_type": period_type,
+            "period_key": period_key,
+            "emotion_result": emotion_result,
+            "emotion_reason": emotion_reason,
+        }
+        emotion_analyses.insert_one(document)
+        created = emotion_analyses.find_one({"_id": object_id})
+    else:
+        emotion_analyses.update_one(
+            {"_id": existing["_id"]},
+            {
+                "$set": {
+                    "emotion_result": emotion_result,
+                    "emotion_reason": emotion_reason,
+                }
+            },
+        )
+        created = emotion_analyses.find_one({"_id": existing["_id"]})
+
+    if created is None:
+        raise HTTPException(status_code=500, detail="Emotion analysis was stored but could not be read back.")
     return serialize_document(created)
 
 
