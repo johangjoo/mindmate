@@ -20,11 +20,17 @@ from server.database import (
     ping_database,
 )
 from server.schemas import (
+    ContextResponse,
     DiaryCreate,
+    DiaryResponse,
     EmotionAnalysisCreate,
+    EmotionAnalysisResponse,
+    InteractionResponse,
     TaskCreate,
+    TaskResponse,
     TextIngestCreate,
     UserProfileCreate,
+    UserProfileResponse,
 )
 
 
@@ -88,9 +94,12 @@ def health_db() -> dict[str, str]:
     tags=["users"],
     summary="사용자 프로필 생성",
     description=(
-        "새 사용자 프로필을 생성합니다. 응답에 포함된 `user_id`는 이후 대화, 일기, 할 일 저장 API에서 공통으로 사용합니다."
+        "새 사용자 프로필을 생성합니다. "
+        "응답에 포함된 **`user_id`** 값을 `.env`의 `MINDMATE_USER_ID`에 설정하면 "
+        "음성 클라이언트가 이 사용자로 동작합니다."
     ),
     response_description="생성된 사용자 프로필 정보",
+    response_model=UserProfileResponse,
 )
 def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
     users = get_users_collection()
@@ -117,6 +126,7 @@ def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
         "Swagger에서 빠르게 데모 데이터를 만들고 싶을 때 사용합니다."
     ),
     response_description="생성된 테스트 사용자 프로필 정보",
+    response_model=UserProfileResponse,
 )
 def import_test_user_file() -> dict[str, Any]:
     if not TEST_USER_FILE.exists():
@@ -139,6 +149,7 @@ def import_test_user_file() -> dict[str, Any]:
     summary="사용자 목록 조회",
     description="저장된 모든 사용자 프로필을 최근 생성 순으로 조회합니다.",
     response_description="사용자 프로필 목록",
+    response_model=list[UserProfileResponse],
 )
 def list_user_profiles() -> list[dict[str, Any]]:
     users = get_users_collection().find().sort("created_at", -1)
@@ -149,8 +160,12 @@ def list_user_profiles() -> list[dict[str, Any]]:
     "/users/{user_id}",
     tags=["users"],
     summary="특정 사용자 조회",
-    description="`user_id`로 특정 사용자 프로필 1건을 조회합니다.",
+    description=(
+        "`user_id`로 특정 사용자 프로필 1건을 조회합니다. "
+        "음성 클라이언트 시작 시 사용자 존재 여부를 확인하는 데도 사용됩니다."
+    ),
     response_description="사용자 프로필",
+    response_model=UserProfileResponse,
 )
 def get_user_profile(user_id: str) -> dict[str, Any]:
     return serialize_user(require_user_profile(user_id))
@@ -162,9 +177,11 @@ def get_user_profile(user_id: str) -> dict[str, Any]:
     summary="사용자 발화 원문 저장",
     description=(
         "음성 인식으로 얻은 사용자 발화 원문을 날짜별 대화 기록에 추가합니다. "
-        "같은 날짜로 여러 번 호출하면 `conversation_text` 뒤에 줄바꿈으로 누적됩니다."
+        "같은 날짜로 여러 번 호출하면 `conversation_text` 뒤에 줄바꿈으로 누적됩니다. "
+        "저장 형식: `[ISO시각] USER: 발화내용`"
     ),
     response_description="저장 또는 갱신된 날짜별 대화 문서",
+    response_model=InteractionResponse,
 )
 def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
     require_user_profile(user_id)
@@ -187,6 +204,7 @@ def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
         "사용자 대화 원문을 조회합니다. `interaction_date`를 넣으면 특정 날짜만, 비우면 최근 기록 여러 건을 조회합니다."
     ),
     response_description="날짜별 대화 문서 목록",
+    response_model=list[InteractionResponse],
 )
 def list_interactions(
     user_id: str,
@@ -211,9 +229,11 @@ def list_interactions(
     summary="일기 저장",
     description=(
         "사용자의 일기 텍스트를 날짜별 문서에 추가합니다. "
-        "같은 날짜로 여러 번 저장하면 `diary_text` 뒤에 이어붙습니다."
+        "같은 날짜로 여러 번 저장하면 `diary_text` 뒤에 이어붙습니다. "
+        "저장 형식: `[ISO시각] DIARY: 내용`"
     ),
     response_description="저장 또는 갱신된 날짜별 일기 문서",
+    response_model=DiaryResponse,
 )
 def create_diary(user_id: str, payload: DiaryCreate) -> dict[str, Any]:
     require_user_profile(user_id)
@@ -234,6 +254,7 @@ def create_diary(user_id: str, payload: DiaryCreate) -> dict[str, Any]:
     summary="일기 조회",
     description="사용자의 일기 문서를 조회합니다. 날짜를 지정하면 그날 일기만 가져옵니다.",
     response_description="날짜별 일기 문서 목록",
+    response_model=list[DiaryResponse],
 )
 def list_diaries(
     user_id: str,
@@ -258,9 +279,11 @@ def list_diaries(
     summary="할 일 저장",
     description=(
         "사용자의 할 일 텍스트를 날짜별 문서에 추가합니다. "
-        "같은 날짜로 여러 번 저장하면 `task_text` 뒤에 이어붙습니다."
+        "같은 날짜로 여러 번 저장하면 `task_text` 뒤에 이어붙습니다. "
+        "저장 형식: `[ISO시각] TASK: 내용`"
     ),
     response_description="저장 또는 갱신된 날짜별 할 일 문서",
+    response_model=TaskResponse,
 )
 def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
     require_user_profile(user_id)
@@ -281,6 +304,7 @@ def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
     summary="할 일 조회",
     description="사용자의 할 일 문서를 조회합니다. 날짜를 지정하면 그날 할 일만 가져옵니다.",
     response_description="날짜별 할 일 문서 목록",
+    response_model=list[TaskResponse],
 )
 def list_tasks(
     user_id: str,
@@ -305,9 +329,11 @@ def list_tasks(
     summary="감정 분석 저장",
     description=(
         "사용자별 기간 단위 감정 분석 결과를 저장합니다. "
-        "같은 `period_type`과 `period_key`로 다시 저장하면 기존 문서를 덮어씁니다."
+        "같은 `period_type` + `period_key` 조합으로 다시 저장하면 기존 문서를 **덮어씁니다** (upsert). "
+        "인덱스: `(user_id, period_type, period_key)` unique."
     ),
     response_description="저장 또는 갱신된 감정 분석 문서",
+    response_model=EmotionAnalysisResponse,
 )
 def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate) -> dict[str, Any]:
     require_user_profile(user_id)
@@ -325,10 +351,12 @@ def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate) -> dic
     tags=["context"],
     summary="감정 분석 조회",
     description=(
-        "사용자의 감정 분석 문서를 조회합니다. 기간 타입이나 기간 키를 지정하면 "
-        "원하는 분석 결과만 가져올 수 있습니다."
+        "사용자의 감정 분석 문서를 조회합니다. `period_type`·`period_key`를 지정하면 "
+        "원하는 기간의 결과만 가져올 수 있습니다. "
+        "최신 결과를 가져오려면 `period_type`을 지정하고 `limit=1`로 조회하세요."
     ),
     response_description="감정 분석 문서 목록",
+    response_model=list[EmotionAnalysisResponse],
 )
 def list_emotion_analyses(
     user_id: str,
@@ -363,10 +391,12 @@ def list_emotion_analyses(
     tags=["context"],
     summary="사용자 통합 컨텍스트 조회",
     description=(
-        "사용자 프로필과 최근 대화, 최근 일기, 최근 할 일을 한 번에 조회합니다. "
-        "클라이언트가 대화 시작 전에 컨텍스트를 모아올 때 쓰기 좋습니다."
+        "사용자 프로필과 최근 대화·일기·할 일·감정 분석을 한 번에 조회합니다. "
+        "음성 클라이언트가 세션 시작 전 컨텍스트를 한 번에 모아올 때 사용합니다. "
+        "각 `*_limit` 파라미터로 포함할 문서 수를 조절할 수 있습니다."
     ),
     response_description="사용자 프로필과 최근 기록 묶음",
+    response_model=ContextResponse,
 )
 def get_user_context(
     user_id: str,

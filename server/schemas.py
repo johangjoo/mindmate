@@ -1,158 +1,287 @@
+"""Pydantic 요청·응답 스키마.
+
+Swagger UI에서 각 필드 설명과 예시를 한국어로 표시하고,
+응답 구조도 명시하여 API 문서를 완성합니다.
+"""
+
 from __future__ import annotations
 
 from datetime import date
-from typing import Literal
+from typing import Any, Literal
 
-from pydantic import BaseModel
-from pydantic import Field
+from pydantic import BaseModel, Field
 
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# 요청 스키마 (Request)
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
 class UserProfileCreate(BaseModel):
+    """사용자 프로필 생성 요청."""
+
     user_name: str = Field(
-        description="Display name for the user profile.",
-        examples=["Kim Minsoo"],
+        description="사용자 실명 또는 닉네임. (`user_name`)",
+        examples=["김민수"],
     )
     age: int | None = Field(
         default=None,
         ge=0,
-        description="Age of the user, if known.",
-        examples=[30],
+        description="사용자 나이. 선택 사항. (`age`)",
+        examples=[23],
     )
     birth_date: date | None = Field(
         default=None,
-        description="Birth date in YYYY-MM-DD format.",
-        examples=["1995-01-01"],
+        description="생년월일. YYYY-MM-DD 형식. 선택 사항. (`birth_date`)",
+        examples=["2002-03-15"],
     )
     persona: str | None = Field(
         default=None,
-        description="Preferred response style or persona instructions for the assistant.",
-        examples=["Speak casually like a close friend."],
+        description=(
+            "AI 어시스턴트의 말투·성격 지시문. 세션 프롬프트에 그대로 삽입됩니다. "
+            "선택 사항. (`persona`)"
+        ),
+        examples=["친한 친구처럼 반말로 편하게 대화해줘."],
     )
     robot_name: str | None = Field(
         default=None,
-        description="Name that the user calls the robot.",
-        examples=["Jinseok"],
+        description="사용자가 로봇을 부르는 이름. 세션 프롬프트에 사용됩니다. 선택 사항. (`robot_name`)",
+        examples=["진석"],
     )
     job: str | None = Field(
         default=None,
-        description="Occupation or role of the user.",
-        examples=["Student"],
+        description="직업 또는 역할. 맥락 파악에 사용됩니다. 선택 사항. (`job`)",
+        examples=["대학생"],
     )
     living_info: str | None = Field(
         default=None,
-        description="Short living situation summary.",
-        examples=["University student living with family."],
+        description="거주 환경 요약. 선택 사항. (`living_info`)",
+        examples=["가족과 함께 거주 중인 4학년 대학생."],
     )
     location: str | None = Field(
         default=None,
-        description="Primary living area or city.",
-        examples=["Ansan, Gyeonggi-do"],
+        description="주요 거주 지역 또는 도시명. 날씨 조회 기본값으로도 사용됩니다. 선택 사항. (`location`)",
+        examples=["경기도 안산시"],
     )
 
     model_config = {
         "json_schema_extra": {
             "example": {
-                "user_name": "Kim Minsoo",
-                "age": 30,
-                "birth_date": "1995-01-01",
-                "persona": "Speak casually like a close friend.",
-                "robot_name": "Jinseok",
-                "job": "Office worker",
-                "living_info": "Lives alone in Seoul.",
-                "location": "Seoul",
+                "user_name": "김민수",
+                "age": 23,
+                "birth_date": "2002-03-15",
+                "persona": "친한 친구처럼 반말로 편하게 대화해줘.",
+                "robot_name": "진석",
+                "job": "대학생",
+                "living_info": "가족과 함께 거주 중인 4학년 대학생.",
+                "location": "경기도 안산시",
             }
         }
     }
 
 
 class TextIngestCreate(BaseModel):
+    """사용자 발화 원문 저장 요청."""
+
     interaction_date: date | None = Field(
         default=None,
-        description="Target date for storing the conversation log. Defaults to today's date.",
-        examples=["2026-04-08"],
+        description=(
+            "대화를 기록할 날짜. YYYY-MM-DD 형식. "
+            "생략하면 요청 시각 기준 오늘 날짜로 저장됩니다. (`interaction_date`)"
+        ),
+        examples=["2026-04-12"],
     )
     raw_text: str = Field(
-        description="Raw transcript text spoken by the user. Text is appended into the same daily document.",
-        examples=["I need to call my mom at 7 PM today."],
+        description=(
+            "음성 인식으로 얻은 사용자 발화 원문. "
+            "같은 날짜로 여러 번 호출하면 기존 텍스트 뒤에 줄바꿈으로 누적됩니다. (`raw_text`)"
+        ),
+        examples=["오늘 저녁 7시에 엄마한테 전화해야 해."],
     )
 
     model_config = {
         "json_schema_extra": {
             "example": {
-                "interaction_date": "2026-04-08",
-                "raw_text": "I need to call my mom at 7 PM today.",
+                "interaction_date": "2026-04-12",
+                "raw_text": "오늘 저녁 7시에 엄마한테 전화해야 해.",
             }
         }
     }
 
 
 class TaskCreate(BaseModel):
+    """할 일 저장 요청."""
+
     task_date: date | None = Field(
         default=None,
-        description="Target date for storing the task. Defaults to today's date.",
-        examples=["2026-04-08"],
+        description=(
+            "할 일을 기록할 날짜. YYYY-MM-DD 형식. "
+            "생략하면 오늘 날짜로 저장됩니다. (`task_date`)"
+        ),
+        examples=["2026-04-12"],
     )
     task_text: str = Field(
-        description="Task text to append into the same daily task document.",
-        examples=["Call mom at 7 PM."],
+        description=(
+            "저장할 할 일 텍스트. "
+            "같은 날짜로 여러 번 호출하면 기존 내용 뒤에 이어붙습니다. (`task_text`)"
+        ),
+        examples=["저녁 7시에 엄마 전화하기."],
     )
 
     model_config = {
         "json_schema_extra": {
             "example": {
-                "task_date": "2026-04-08",
-                "task_text": "Call mom at 7 PM.",
+                "task_date": "2026-04-12",
+                "task_text": "저녁 7시에 엄마 전화하기.",
             }
         }
     }
 
 
 class DiaryCreate(BaseModel):
+    """일기 저장 요청."""
+
     diary_date: date | None = Field(
         default=None,
-        description="Target date for storing the diary entry. Defaults to today's date.",
-        examples=["2026-04-08"],
+        description=(
+            "일기를 기록할 날짜. YYYY-MM-DD 형식. "
+            "생략하면 오늘 날짜로 저장됩니다. (`diary_date`)"
+        ),
+        examples=["2026-04-12"],
     )
     diary_text: str = Field(
-        description="Diary text to append into the same daily diary document.",
-        examples=["Today was tiring, but I felt better after resting at home."],
+        description=(
+            "저장할 일기 텍스트. "
+            "같은 날짜로 여러 번 호출하면 기존 내용 뒤에 이어붙습니다. (`diary_text`)"
+        ),
+        examples=["오늘은 피곤했지만 집에서 쉬고 나니 좀 나아졌다."],
     )
 
     model_config = {
         "json_schema_extra": {
             "example": {
-                "diary_date": "2026-04-08",
-                "diary_text": "Today was tiring, but I felt better after resting at home.",
+                "diary_date": "2026-04-12",
+                "diary_text": "오늘은 피곤했지만 집에서 쉬고 나니 좀 나아졌다.",
             }
         }
     }
 
 
 class EmotionAnalysisCreate(BaseModel):
+    """감정 분석 저장 요청."""
+
     period_type: Literal["day", "week", "month"] = Field(
-        description="Aggregation period for this emotion analysis.",
+        description=(
+            "집계 기간 단위. `day`(일별) / `week`(주별) / `month`(월별) 중 하나. (`period_type`)"
+        ),
         examples=["day"],
     )
     period_key: str = Field(
-        description="Identifier for the period, for example 2026-04-11, 2026-W15, or 2026-04.",
-        examples=["2026-04-11"],
+        description=(
+            "기간을 식별하는 키. "
+            "day → `2026-04-12`, week → `2026-W15`, month → `2026-04` 형식을 권장합니다. (`period_key`)"
+        ),
+        examples=["2026-04-12"],
     )
     emotion_result: str = Field(
-        description="Primary emotion result for the period.",
-        examples=["fatigue"],
+        description="해당 기간의 대표 감정 레이블. 자유 문자열. (`emotion_result`)",
+        examples=["피로"],
     )
     emotion_reason: str = Field(
-        description="Short explanation for the selected emotion result.",
-        examples=["The user repeatedly mentioned feeling tired and overwhelmed."],
+        description="감정 판정 근거 요약. (`emotion_reason`)",
+        examples=["사용자가 피곤하다는 표현을 반복적으로 사용했습니다."],
     )
 
     model_config = {
         "json_schema_extra": {
             "example": {
                 "period_type": "day",
-                "period_key": "2026-04-11",
-                "emotion_result": "fatigue",
-                "emotion_reason": "The user repeatedly mentioned feeling tired and overwhelmed.",
+                "period_key": "2026-04-12",
+                "emotion_result": "피로",
+                "emotion_reason": "사용자가 피곤하다는 표현을 반복적으로 사용했습니다.",
             }
         }
     }
+
+
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+# 응답 스키마 (Response)  ← Swagger에서 응답 구조를 보여주기 위해 추가
+# ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+
+class UserProfileResponse(BaseModel):
+    """사용자 프로필 응답."""
+
+    user_id: str = Field(description="사용자 고유 ID. `.env`의 `MINDMATE_USER_ID`에 설정하는 값. (`user_id`)")
+    user_name: str = Field(description="사용자 실명 또는 닉네임. (`user_name`)")
+    age: int | None = Field(default=None, description="나이. (`age`)")
+    birth_date: str | None = Field(default=None, description="생년월일. YYYY-MM-DD. (`birth_date`)")
+    persona: str | None = Field(default=None, description="AI 말투·성격 지시문. (`persona`)")
+    robot_name: str | None = Field(default=None, description="로봇 호출명. (`robot_name`)")
+    job: str | None = Field(default=None, description="직업. (`job`)")
+    living_info: str | None = Field(default=None, description="거주 환경. (`living_info`)")
+    location: str | None = Field(default=None, description="거주 지역. (`location`)")
+    created_at: str = Field(description="생성 시각. ISO 8601 UTC. (`created_at`)")
+
+
+class InteractionResponse(BaseModel):
+    """날짜별 대화 기록 응답."""
+
+    user_id: str = Field(description="사용자 ID. (`user_id`)")
+    interaction_date: str = Field(description="대화 날짜. YYYY-MM-DD. (`interaction_date`)")
+    conversation_text: str = Field(
+        description=(
+            "누적된 대화 원문. 한 줄 형식: `[ISO시각] USER: 발화내용`. "
+            "같은 날짜에 저장할수록 줄바꿈으로 누적됩니다. (`conversation_text`)"
+        )
+    )
+
+
+class DiaryResponse(BaseModel):
+    """날짜별 일기 응답."""
+
+    user_id: str = Field(description="사용자 ID. (`user_id`)")
+    diary_date: str = Field(description="일기 날짜. YYYY-MM-DD. (`diary_date`)")
+    diary_text: str = Field(
+        description=(
+            "누적된 일기 텍스트. 한 줄 형식: `[ISO시각] DIARY: 내용`. (`diary_text`)"
+        )
+    )
+
+
+class TaskResponse(BaseModel):
+    """날짜별 할 일 응답."""
+
+    user_id: str = Field(description="사용자 ID. (`user_id`)")
+    task_date: str = Field(description="할 일 날짜. YYYY-MM-DD. (`task_date`)")
+    task_text: str = Field(
+        description=(
+            "누적된 할 일 텍스트. 한 줄 형식: `[ISO시각] TASK: 내용`. (`task_text`)"
+        )
+    )
+
+
+class EmotionAnalysisResponse(BaseModel):
+    """감정 분석 응답."""
+
+    user_id: str = Field(description="사용자 ID. (`user_id`)")
+    period_type: str = Field(description="집계 기간 단위. day / week / month. (`period_type`)")
+    period_key: str = Field(description="기간 키. 예: 2026-04-12, 2026-W15, 2026-04. (`period_key`)")
+    emotion_result: str = Field(description="대표 감정 레이블. (`emotion_result`)")
+    emotion_reason: str = Field(description="감정 판정 근거. (`emotion_reason`)")
+
+
+class ContextResponse(BaseModel):
+    """사용자 통합 컨텍스트 응답."""
+
+    user: dict[str, Any] = Field(description="사용자 프로필 전체. (`user`)")
+    recent_interactions: list[dict[str, Any]] = Field(
+        description="최근 대화 기록 목록. `interaction_limit` 개수만큼 반환. (`recent_interactions`)"
+    )
+    recent_diaries: list[dict[str, Any]] = Field(
+        description="최근 일기 목록. `diary_limit` 개수만큼 반환. (`recent_diaries`)"
+    )
+    recent_tasks: list[dict[str, Any]] = Field(
+        description="최근 할 일 목록. `task_limit` 개수만큼 반환. (`recent_tasks`)"
+    )
+    recent_emotion_analyses: list[dict[str, Any]] = Field(
+        description="최근 감정 분석 목록. `emotion_limit` 개수만큼 반환. (`recent_emotion_analyses`)"
+    )
