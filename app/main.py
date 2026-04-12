@@ -8,6 +8,7 @@ import json
 from datetime import datetime
 from google import genai
 from .memory_manager import get_memory_manager
+from .classifier import classifier_router
 from dotenv import load_dotenv
 
 # 로깅 설정
@@ -21,6 +22,7 @@ logger = logging.getLogger(__name__)
 load_dotenv()
 
 app = FastAPI(title="MindMate AI Companion Server")
+app.include_router(classifier_router)
 memory = get_memory_manager()
 
 # Gemini 설정 및 검증
