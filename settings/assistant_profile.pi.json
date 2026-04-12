@@ -8,20 +8,29 @@
   "barge_in_enabled": false,
   "input_device": "default",
   "output_device": "default",
-  "wake_engine": "openwakeword",
+  "wake_engine": "sherpa",
   "wake_phrases": [
-    "jinseok"
+    "진석",
+    "진석아",
+    "진서가",
+    "진스기",
+    "진스가",
+    "진소가",
+    "진석이",
+    "윤진석",
+    "진수기",
+    "진숙이",
+    "진수가",
+    "진숙아"
   ],
   "wake_aliases": [
-    "jinseok"
+    "진석"
   ],
   "wake_builtin_keywords": [],
   "wake_keyword_paths": [],
-  "wake_openwakeword_model_paths": [
-    "models/wakewords/jinseok.onnx"
-  ],
-  "wake_model_path": "",
-  "wake_sensitivity": 0.1,
+  "wake_openwakeword_model_paths": [],
+  "wake_model_path": "models/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
+  "wake_sensitivity": 1.0,
   "wake_debounce_seconds": 0.8,
   "awake_idle_seconds": 20,
   "transcription_prompt": "",
