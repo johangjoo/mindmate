@@ -185,14 +185,11 @@ def get_user_profile(user_id: str) -> dict[str, Any]:
 )
 def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
     require_user_profile(user_id)
-    created_at = datetime.now(timezone.utc)
-    interaction_date = resolve_interaction_date(payload.interaction_date, created_at)
-    text_chunk = format_conversation_line(created_at, "USER", payload.raw_text)
-
+    interaction_date = resolve_interaction_date(payload.interaction_date)
     return append_interaction_text(
         user_id=user_id,
         interaction_date=interaction_date,
-        text_chunk=text_chunk,
+        text_chunk=payload.raw_text,
     )
 
 
@@ -237,14 +234,11 @@ def list_interactions(
 )
 def create_diary(user_id: str, payload: DiaryCreate) -> dict[str, Any]:
     require_user_profile(user_id)
-    created_at = datetime.now(timezone.utc)
-    diary_date = resolve_diary_date(payload.diary_date, created_at)
-    text_chunk = format_diary_line(created_at, payload.diary_text)
-
+    diary_date = resolve_diary_date(payload.diary_date)
     return append_diary_text(
         user_id=user_id,
         diary_date=diary_date,
-        text_chunk=text_chunk,
+        text_chunk=payload.diary_text,
     )
 
 
@@ -287,14 +281,11 @@ def list_diaries(
 )
 def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
     require_user_profile(user_id)
-    created_at = datetime.now(timezone.utc)
-    task_date = resolve_task_date(payload.task_date, created_at)
-    text_chunk = format_task_line(created_at, payload.task_text)
-
+    task_date = resolve_task_date(payload.task_date)
     return append_task_text(
         user_id=user_id,
         task_date=task_date,
-        text_chunk=text_chunk,
+        text_chunk=payload.task_text,
     )
 
 
@@ -649,34 +640,22 @@ def now_iso() -> str:
     return datetime.now(timezone.utc).isoformat()
 
 
-def resolve_interaction_date(interaction_date: date | None, created_at: datetime) -> str:
+def resolve_interaction_date(interaction_date: date | None) -> str:
     if interaction_date is not None:
         return interaction_date.isoformat()
-    return created_at.date().isoformat()
+    return datetime.now(timezone.utc).date().isoformat()
 
 
-def resolve_task_date(task_date: date | None, created_at: datetime) -> str:
+def resolve_task_date(task_date: date | None) -> str:
     if task_date is not None:
         return task_date.isoformat()
-    return created_at.date().isoformat()
+    return datetime.now(timezone.utc).date().isoformat()
 
 
-def resolve_diary_date(diary_date: date | None, created_at: datetime) -> str:
+def resolve_diary_date(diary_date: date | None) -> str:
     if diary_date is not None:
         return diary_date.isoformat()
-    return created_at.date().isoformat()
-
-
-def format_conversation_line(created_at: datetime, speaker: str, content: str) -> str:
-    return f"[{created_at.isoformat()}] {speaker}: {content}"
-
-
-def format_task_line(created_at: datetime, content: str) -> str:
-    return f"[{created_at.isoformat()}] TASK: {content}"
-
-
-def format_diary_line(created_at: datetime, content: str) -> str:
-    return f"[{created_at.isoformat()}] DIARY: {content}"
+    return datetime.now(timezone.utc).date().isoformat()
 
 
 def merge_conversation_text(existing_text: str, new_text: str) -> str:
