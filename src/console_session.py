@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
+import json
 import time
 from collections.abc import Callable
 from typing import Any, Literal
@@ -9,6 +10,7 @@ from typing import Any, Literal
 from audio.sounddevice_io import SoundDeviceAudioIO
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient
+import tools as local_tools
 
 
 SessionExitReason = Literal["sleep", "exit"]
@@ -179,6 +181,28 @@ async def run_console_session(
                     + playback_cooldown_seconds,
                 )
             last_activity_at = time.monotonic()
+
+            # tool call 처리: response 안에 function_call 항목이 있으면 실행하고 결과를 돌려준다.
+            outputs: list[dict[str, Any]] = event.get("response", {}).get("output", [])
+            function_calls = [item for item in outputs if item.get("type") == "function_call"]
+            if function_calls:
+                for fc in function_calls:
+                    tool_name = str(fc.get("name", ""))
+                    call_id = str(fc.get("call_id", ""))
+                    try:
+                        arguments = json.loads(fc.get("arguments", "{}"))
+                    except json.JSONDecodeError:
+                        arguments = {}
+                    result = await asyncio.to_thread(local_tools.execute, tool_name, arguments)
+                    await client.send_event({
+                        "type": "conversation.item.create",
+                        "item": {
+                            "type": "function_call_output",
+                            "call_id": call_id,
+                            "output": json.dumps(result, ensure_ascii=False),
+                        },
+                    })
+                await client.create_response()
             return
 
         if event_type == "error":

@@ -8,6 +8,7 @@ from console_session import run_console_session
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient, RealtimeClientOptions
 from wakeword.factory import create_wakeword_detector
+from tools import TOOL_DEFINITIONS
 
 
 async def _main() -> None:
@@ -42,6 +43,7 @@ async def _main() -> None:
                 language=config.profile.language,
                 transcription_prompt=config.profile.transcription_prompt,
                 barge_in_enabled=barge_in_enabled,
+                tools=tuple(TOOL_DEFINITIONS),
             )
         )
         audio_io = SoundDeviceAudioIO(

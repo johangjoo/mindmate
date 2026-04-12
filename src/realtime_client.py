@@ -3,7 +3,7 @@ from __future__ import annotations
 import base64
 import json
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 import websockets
@@ -23,6 +23,7 @@ class RealtimeClientOptions:
     transcription_prompt: str
     instructions: str
     barge_in_enabled: bool
+    tools: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
 
 class RealtimeClient:
@@ -52,39 +53,40 @@ class RealtimeClient:
         if self._options.transcription_prompt:
             transcription_config["prompt"] = self._options.transcription_prompt
 
-        await self.send_event(
-            {
-                "type": "session.update",
-                "session": {
-                    "type": "realtime",
-                    "instructions": self._options.instructions,
-                    "output_modalities": ["audio"],
-                    "audio": {
-                        "input": {
-                            "format": {
-                                "type": "audio/pcm",
-                                "rate": 24000,
-                            },
-                            "transcription": transcription_config,
-                            "turn_detection": {
-                                "type": "server_vad",
-                                "create_response": False,
-                                "interrupt_response": self._options.barge_in_enabled,
-                                "prefix_padding_ms": 300,
-                                "silence_duration_ms": 350,
-                            },
-                        },
-                        "output": {
-                            "format": {
-                                "type": "audio/pcm",
-                                "rate": 24000,
-                            },
-                            "voice": self._options.voice,
-                        }
+        session: dict[str, Any] = {
+            "type": "realtime",
+            "instructions": self._options.instructions,
+            "output_modalities": ["audio"],
+            "audio": {
+                "input": {
+                    "format": {
+                        "type": "audio/pcm",
+                        "rate": 24000,
+                    },
+                    "transcription": transcription_config,
+                    "turn_detection": {
+                        "type": "server_vad",
+                        "create_response": False,
+                        "interrupt_response": self._options.barge_in_enabled,
+                        "prefix_padding_ms": 300,
+                        "silence_duration_ms": 350,
                     },
                 },
-            }
-        )
+                "output": {
+                    "format": {
+                        "type": "audio/pcm",
+                        "rate": 24000,
+                    },
+                    "voice": self._options.voice,
+                },
+            },
+        }
+
+        if self._options.tools:
+            session["tools"] = list(self._options.tools)
+            session["tool_choice"] = "auto"
+
+        await self.send_event({"type": "session.update", "session": session})
 
     async def close(self) -> None:
         if self._socket is not None:
