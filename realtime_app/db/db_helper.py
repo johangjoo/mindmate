@@ -99,12 +99,7 @@ def _managed_connection(db_path: str | None = None):
 
 
 def _initialize_schema(conn: sqlite3.Connection) -> None:
-    """핵심 테이블과 인덱스를 한 번에 준비한다.
-
-    지금은 세 가지 핵심 테이블만 만든다.
-    이후 메모리 태그, 첨부파일, 감정 분석 결과 같은 새 테이블이 필요하면
-    이 함수에 같은 방식으로 추가하면 된다.
-    """
+    """핵심 테이블과 인덱스를 한 번에 준비한다."""
     conn.executescript(
         """
         CREATE TABLE IF NOT EXISTS users (
@@ -148,6 +143,26 @@ def _initialize_schema(conn: sqlite3.Connection) -> None:
             FOREIGN KEY(user_id) REFERENCES users(user_id)
         );
 
+        CREATE TABLE IF NOT EXISTS diaries (
+            diary_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            original_text TEXT NOT NULL,
+            summary_text TEXT NOT NULL,
+            created_at TEXT NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES users(user_id)
+        );
+
+        CREATE TABLE IF NOT EXISTS tasks (
+            task_id TEXT PRIMARY KEY,
+            user_id TEXT NOT NULL,
+            task_description TEXT NOT NULL,
+            status TEXT NOT NULL DEFAULT 'pending',
+            due_date TEXT,
+            created_at TEXT NOT NULL,
+            updated_at TEXT NOT NULL,
+            FOREIGN KEY(user_id) REFERENCES users(user_id)
+        );
+
         CREATE INDEX IF NOT EXISTS idx_conversation_summaries_user_created
             ON conversation_summaries (user_id, created_at DESC);
         CREATE INDEX IF NOT EXISTS idx_conversation_summaries_user_interaction
@@ -160,6 +175,58 @@ def _initialize_schema(conn: sqlite3.Connection) -> None:
             ON raw_messages (user_id, interaction_id, sequence_no);
         """
     )
+
+
+def save_diary(
+    user_id: str | None,
+    original_text: str,
+    summary_text: str,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """일기(요약문)를 저장한다."""
+    resolved_user_id = _resolve_user_id(user_id)
+    diary_id = _new_id("diary")
+    now = _utc_now_iso()
+
+    with _managed_connection(db_path) as conn:
+        _ensure_user_exists(conn, resolved_user_id)
+        conn.execute(
+            """
+            INSERT INTO diaries (diary_id, user_id, original_text, summary_text, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            """,
+            (diary_id, resolved_user_id, original_text, summary_text, now),
+        )
+        row = conn.execute(
+            "SELECT * FROM diaries WHERE diary_id = ?", (diary_id,)
+        ).fetchone()
+        return dict(row)
+
+
+def save_task(
+    user_id: str | None,
+    task_description: str,
+    due_date: str | None = None,
+    db_path: str | None = None,
+) -> dict[str, Any]:
+    """할 일을 저장한다."""
+    resolved_user_id = _resolve_user_id(user_id)
+    task_id = _new_id("task")
+    now = _utc_now_iso()
+
+    with _managed_connection(db_path) as conn:
+        _ensure_user_exists(conn, resolved_user_id)
+        conn.execute(
+            """
+            INSERT INTO tasks (task_id, user_id, task_description, status, due_date, created_at, updated_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+            """,
+            (task_id, resolved_user_id, task_description, "pending", due_date, now, now),
+        )
+        row = conn.execute(
+            "SELECT * FROM tasks WHERE task_id = ?", (task_id,)
+        ).fetchone()
+        return dict(row)
 
 
 def initialize_database(db_path: str | None = None) -> str:
@@ -203,11 +270,7 @@ def _row_to_message(row: sqlite3.Row | None) -> dict[str, Any]:
 
 
 def _ensure_user_exists(conn: sqlite3.Connection, user_id: str) -> None:
-    """사용자 행이 없을 때 임시 사용자 한 건을 자동으로 만든다.
-
-    실제 서비스에서는 앱 가입 단계에서 먼저 사용자 정보가 들어오는 편이 좋다.
-    그래도 혹시 저장 순서가 뒤집혀도 실패하지 않게 안전장치를 둔다.
-    """
+    """사용자 행이 없을 때 임시 사용자 한 건을 자동으로 만든다."""
     row = conn.execute(
         "SELECT user_id FROM users WHERE user_id = ?",
         (user_id,),
@@ -252,12 +315,7 @@ def upsert_user_profile(
     profile: dict[str, Any] | None = None,
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """사용자 프로필을 새로 만들거나 수정한다.
-
-    앱에서 사용자 기본 정보가 들어오면 가장 먼저 이 함수를 호출하면 된다.
-    `profile_json` 컬럼을 함께 두었기 때문에 스키마를 자주 바꾸지 않아도
-    추가 속성을 유연하게 저장할 수 있다.
-    """
+    """사용자 프로필을 새로 만들거나 수정한다."""
     resolved_user_id = _resolve_user_id(user_id)
     now = _utc_now_iso()
 
@@ -356,11 +414,7 @@ def save_raw_message(
     metadata: dict[str, Any] | None = None,
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """원문 메시지 한 건을 저장한다.
-
-    사용자가 말한 문장과 AI가 답한 문장을 그대로 보관하고 싶을 때 쓰는 함수다.
-    나중에 요약이 잘못되었을 때 원문을 다시 확인할 수 있게 해 준다.
-    """
+    """원문 메시지 한 건을 저장한다."""
     resolved_user_id = _resolve_user_id(user_id)
     resolved_interaction_id = (interaction_id or "").strip() or _new_id("turn")
     normalized_role = role.strip().lower()
@@ -415,11 +469,7 @@ def get_recent_raw_messages(
     interaction_id: str | None = None,
     db_path: str | None = None,
 ) -> list[dict[str, Any]]:
-    """최근 원문 메시지를 조회한다.
-
-    특정 interaction만 보고 싶으면 `interaction_id`를 넣고,
-    전체 최근 기록을 보고 싶으면 비워 두면 된다.
-    """
+    """최근 원문 메시지를 조회한다."""
     resolved_user_id = _resolve_user_id(user_id)
     safe_limit = max(1, limit)
     query = """
@@ -449,10 +499,7 @@ def search_raw_messages(
     role: str | None = None,
     db_path: str | None = None,
 ) -> list[dict[str, Any]]:
-    """원문 메시지에서 키워드를 검색한다.
-
-    요약이 아니라 실제 원문에서 어떤 말을 했는지 다시 찾고 싶을 때 쓴다.
-    """
+    """원문 메시지에서 키워드를 검색한다."""
     resolved_user_id = _resolve_user_id(user_id)
     safe_limit = max(1, limit)
     sql = """
@@ -487,11 +534,7 @@ def save_conversation_summary(
     supersedes_summary_id: str | None = None,
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """장기기억용 대화 요약 한 건을 저장한다.
-
-    요약, 할 일, 원문 연결 정보를 SQL 테이블로 관리하는 핵심 함수다.
-    중요한 사실, 일정, 취향, 프로필 업데이트 같은 내용을 여기에 넣으면 된다.
-    """
+    """장기기억용 대화 요약 한 건을 저장한다."""
     resolved_user_id = _resolve_user_id(user_id)
     resolved_interaction_id = (interaction_id or "").strip() or _new_id("turn")
     summary_id = _new_id("sum")
@@ -565,11 +608,7 @@ def search_conversation_summaries(
     limit: int = 5,
     db_path: str | None = None,
 ) -> list[dict[str, Any]]:
-    """대화 요약을 검색한다.
-
-    검색 대상은 요약 본문, 키워드 JSON, 분류 이름이다.
-    즉, 사용자가 예전에 말한 일정이나 취향을 다시 찾을 때 쓰기 좋다.
-    """
+    """대화 요약을 검색한다."""
     resolved_user_id = _resolve_user_id(user_id)
     safe_limit = max(1, limit)
     like_query = f"%{query.strip()}%"
@@ -602,11 +641,7 @@ def get_user_context(
     message_limit: int = 10,
     db_path: str | None = None,
 ) -> dict[str, Any]:
-    """한 사용자의 대화 맥락을 한 번에 묶어 돌려준다.
-
-    응답 생성 전에 필요한 최소 컨텍스트를 빠르게 모으는 용도다.
-    프로필, 최근 요약, 최근 원문을 한 번에 받아 올 수 있다.
-    """
+    """한 사용자의 대화 맥락을 한 번에 묶어 돌려준다."""
     resolved_user_id = _resolve_user_id(user_id)
     return {
         "user_id": resolved_user_id,
@@ -625,24 +660,21 @@ def get_user_context(
 
 
 def save_short_term_memory(user_id: str, user_msg: str, ai_response: str) -> None:
-    """기존 함수 이름과의 호환을 위해 남겨 둔 단기기억 저장 함수다.
-
-    내부적으로는 한 턴의 사용자 메시지와 AI 응답을 원문 메시지 테이블에 저장한다.
-    """
+    """단기기억 저장 함수."""
     interaction_id = _new_id("turn")
     save_raw_message(user_id, "user", user_msg, interaction_id=interaction_id)
     save_raw_message(user_id, "assistant", ai_response, interaction_id=interaction_id)
 
 
 def get_short_term_memory(user_id: str) -> list[str]:
-    """기존 함수 이름과의 호환을 위해 최근 원문 메시지를 문자열 목록으로 돌려준다."""
+    """최근 원문 메시지를 문자열 목록으로 돌려준다."""
     limit = max(1, STM_MAX_PAIRS * 2)
     messages = get_recent_raw_messages(user_id, limit=limit)
     return [f"{item['role'].title()}: {item['content']}" for item in messages]
 
 
 def clear_short_term_memory(user_id: str) -> None:
-    """기존 함수 이름과의 호환을 위해 특정 사용자의 원문 메시지를 비운다."""
+    """특정 사용자의 원문 메시지를 비운다."""
     resolved_user_id = _resolve_user_id(user_id)
     with _managed_connection() as conn:
         conn.execute(
@@ -660,7 +692,7 @@ def save_long_term_memory(
     source_interaction_id: str | None = None,
     embedding: list[float] | None = None,
 ) -> str:
-    """기존 함수 이름과의 호환을 위해 요약 저장 함수로 연결한다."""
+    """요약 저장 함수로 연결한다."""
     summary = save_conversation_summary(
         user_id=user_id,
         summary_text=normalized_fact,
@@ -679,7 +711,7 @@ def search_long_term_memory(
     category: Optional[str] = None,
     limit: int = 5,
 ) -> list[dict[str, Any]]:
-    """기존 함수 이름과의 호환을 위해 요약 검색 함수로 연결한다."""
+    """요약 검색 함수로 연결한다."""
     return search_conversation_summaries(
         user_id=user_id,
         query=keyword,
@@ -697,11 +729,7 @@ def update_long_term_memory(
     confidence: float = 1.0,
     source_interaction_id: str | None = None,
 ) -> str:
-    """기존 기억을 갱신 상태로 바꾸고 새 요약 행을 추가한다.
-
-    이전 기록을 완전히 덮어쓰지 않고 이력을 남기기 때문에
-    나중에 어떤 내용이 바뀌었는지 추적하기 쉽다.
-    """
+    """기존 기억을 갱신 상태로 바꾸고 새 요약 행을 추가한다."""
     resolved_user_id = _resolve_user_id(user_id)
     now = _utc_now_iso()
 
@@ -731,5 +759,5 @@ def get_recent_long_term_memories(
     user_id: str,
     limit: int = 10,
 ) -> list[dict[str, Any]]:
-    """기존 함수 이름과의 호환을 위해 최근 요약 목록을 돌려준다."""
+    """최근 요약 목록을 돌려준다."""
     return get_recent_conversation_summaries(user_id=user_id, limit=limit)
