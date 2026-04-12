@@ -21,12 +21,11 @@ async def _main() -> None:
     )
     print(f"[profile] {config.profile_name} ({config.profile_path})")
     if memory_server_client.enabled:
-        print(f"[memory] connecting -> {config.memory_server_url} (id={config.memory_user_id})")
-        try:
-            memory_server_client = await memory_server_client.resolve()
-            print(f"[memory] resolved user_id={memory_server_client.user_id}")
-        except Exception as exc:
-            print(f"[memory] user resolve failed, memory disabled: {exc}")
+        print(f"[memory] connecting -> {config.memory_server_url} (user_id={config.memory_user_id})")
+        if await memory_server_client.verify():
+            print("[memory] user verified OK")
+        else:
+            print("[memory] WARNING: user_id not found on server — memory disabled")
             memory_server_client = MemoryServerClient(base_url="", user_id="")
     else:
         print("[memory] sync disabled")
