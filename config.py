@@ -1,4 +1,4 @@
-"""Shared project configuration."""
+"""프로젝트 전역에서 함께 사용하는 설정 모음."""
 
 from __future__ import annotations
 
@@ -13,7 +13,7 @@ except ImportError:
 
 
 def _resolve_env_path() -> Path:
-    """Resolve the closest .env file for the current project layout."""
+    """현재 프로젝트 구조에서 가장 가까운 .env 파일 경로를 찾는다."""
 
     base_dir = Path(__file__).resolve().parent
     candidates = [
@@ -52,7 +52,7 @@ DEFAULT_USER_ID: str = (
     os.getenv("DEFAULT_USER_ID", "user_005").strip() or "user_005"
 )
 
-# MindMate always talks to the JHJ remote memory API.
+# MindMate는 원격 메모리 API와 통신한다.
 MEMORY_API_BASE_URL: str = (
     os.getenv("MEMORY_API_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 )
