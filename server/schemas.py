@@ -211,26 +211,22 @@ class EmotionAnalysisCreate(BaseModel):
 
     model_config = {
         "json_schema_extra": {
-            "examples": {
-                "day 예시": {
-                    "value": {
-                        "period_type": "day",
-                        "period_key": "2026-04-12",
-                        "summary": "오늘은 피로감이 두드러지며 집중력이 낮았던 하루였습니다.",
-                        "emotion_overview": "피로 감정이 오전부터 지속되었으며, 오후에 불안이 일시적으로 나타났습니다.",
-                        "actions": None,
-                    }
+            "examples": [
+                {
+                    "period_type": "day",
+                    "period_key": "2026-04-12",
+                    "summary": "오늘은 피로감이 두드러지며 집중력이 낮았던 하루였습니다.",
+                    "emotion_overview": "피로 감정이 오전부터 지속되었으며, 오후에 불안이 일시적으로 나타났습니다.",
+                    "actions": None,
                 },
-                "week 예시": {
-                    "value": {
-                        "period_type": "week",
-                        "period_key": "2026-W15",
-                        "summary": "이번 주는 슬픔과 놀람 감정이 주로 반복되며 긴장과 불안이 함께 나타난 한 주였습니다.",
-                        "emotion_overview": "감정이 슬픔과 놀람을 중심으로 반복되었으며, 긴장과 불안이 지속되는 패턴이 관찰되었습니다.",
-                        "actions": "산책 30분, 좋아하는 책 읽기, 가벼운 스트레칭",
-                    }
+                {
+                    "period_type": "week",
+                    "period_key": "2026-W15",
+                    "summary": "이번 주는 슬픔과 놀람 감정이 주로 반복되며 긴장과 불안이 함께 나타난 한 주였습니다.",
+                    "emotion_overview": "감정이 슬픔과 놀람을 중심으로 반복되었으며, 긴장과 불안이 지속되는 패턴이 관찰되었습니다.",
+                    "actions": "산책 30분, 좋아하는 책 읽기, 가벼운 스트레칭",
                 },
-            }
+            ]
         }
     }
 
