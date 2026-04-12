@@ -50,6 +50,14 @@ class BaseMemoryManager(ABC):
     async def search_summaries(self, user_name: str, query: str, limit: int = 5) -> List[Dict[str, Any]]:
         pass
 
+    @abstractmethod
+    async def get_all_data(self) -> Dict[str, Any]:
+        pass
+
+    @abstractmethod
+    async def update_all_data(self, data: Dict[str, Any]):
+        pass
+
 class FileMemoryManager(BaseMemoryManager):
     def __init__(self, file_path: str = "data/memory.json"):
         self.file_path = file_path
@@ -153,7 +161,6 @@ class FileMemoryManager(BaseMemoryManager):
         })
         self._save(data)
 
-    # YSI 연동을 위한 상세 구현
     async def save_raw_message(self, user_name: str, role: str, content: str, interaction_id: Optional[str] = None, metadata: Optional[Dict[str, Any]] = None):
         data = self._load()
         if user_name not in data["users"]: await self.initialize_user({"name": user_name}); data = self._load()
@@ -201,8 +208,13 @@ class FileMemoryManager(BaseMemoryManager):
                 if len(results) >= limit: break
         return results
 
+    async def get_all_data(self) -> Dict[str, Any]:
+        return self._load()
+
+    async def update_all_data(self, data: Dict[str, Any]):
+        self._save(data)
+
 class MongoMemoryManager(BaseMemoryManager):
-    # (기존 Mongo 구현 유지... 생략 가능하지만 구조를 위해 남김)
     def __init__(self, mongodb_uri: str, db_name: str = "mindmate"):
         if not MOTOR_AVAILABLE: raise ImportError("motor required")
         self.client = AsyncIOMotorClient(mongodb_uri); self.db = self.client[db_name]
@@ -239,6 +251,20 @@ class MongoMemoryManager(BaseMemoryManager):
     async def search_summaries(self, user_name, query, limit=5):
         c = self.records.find({"user_name": user_name, "summary": {"$regex": query, "$options": "i"}}).limit(limit)
         return [{"summary": r["summary"]} async for r in c]
+
+    async def get_all_data(self) -> Dict[str, Any]:
+        users = await self.users.find().to_list(length=1000)
+        records = await self.records.find().to_list(length=1000)
+        return {"users": users, "records": records}
+
+    async def update_all_data(self, data: Dict[str, Any]):
+        # Mongo의 경우 전체 업데이트는 복잡할 수 있으나, 일단 구현
+        if "users" in data:
+            for user in data["users"]:
+                await self.users.update_one({"name": user["name"]}, {"$set": user}, upsert=True)
+        if "records" in data:
+            for record in data["records"]:
+                await self.records.update_one({"_id": record["_id"]}, {"$set": record}, upsert=True)
 
 def get_memory_manager() -> BaseMemoryManager:
     mongo_uri = os.getenv("MONGODB_URI")

@@ -2,7 +2,7 @@ import logging
 import asyncio
 from fastapi import FastAPI, BackgroundTasks, HTTPException
 from pydantic import BaseModel
-from typing import List, Optional, Dict
+from typing import List, Optional, Dict, Any
 import os
 import json
 from datetime import datetime
@@ -185,3 +185,21 @@ async def chat(request: ChatRequest, background_tasks: BackgroundTasks):
 @app.get("/health")
 async def health():
     return {"status": "ok"}
+
+@app.get("/memory")
+@app.get("/load")
+async def load_memory():
+    """
+    전체 메모리 데이터를 불러옵니다.
+    """
+    data = await memory.get_all_data()
+    return data
+
+@app.post("/memory")
+@app.post("/save")
+async def save_memory_data(data: Dict[str, Any]):
+    """
+    전체 메모리 데이터를 저장(덮어쓰기)합니다.
+    """
+    await memory.update_all_data(data)
+    return {"status": "success", "message": "Memory data updated"}

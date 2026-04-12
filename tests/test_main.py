@@ -18,17 +18,57 @@ def setup_test_memory():
     
     # app.main의 memory 인스턴스가 TEST_MEMORY_FILE을 사용하도록 패치
     with patch("app.main.memory") as mock_memory:
-        from app.memory_manager import MemoryManager
-        real_memory = MemoryManager(TEST_MEMORY_FILE)
+        from app.memory_manager import FileMemoryManager
+        real_memory = FileMemoryManager(TEST_MEMORY_FILE)
         mock_memory.initialize_user = real_memory.initialize_user
         mock_memory.get_user_profile = real_memory.get_user_profile
         mock_memory.get_last_summary = real_memory.get_last_summary
         mock_memory.add_chat_record = real_memory.add_chat_record
+        mock_memory.get_all_data = real_memory.get_all_data
+        mock_memory.update_all_data = real_memory.update_all_data
+        mock_memory.get_recent_summaries = real_memory.get_recent_summaries
+        mock_memory.get_recent_messages = real_memory.get_recent_messages
         yield
     
     # 테스트 종료 후 파일 삭제
     if os.path.exists(TEST_MEMORY_FILE):
         os.remove(TEST_MEMORY_FILE)
+
+# ... (기존 테스트 코드들)
+
+def test_memory_load_save():
+    # 1. 초기 상태 확인 (비어있어야 함)
+    response = client.get("/memory")
+    assert response.status_code == 200
+    assert response.json() == {"users": {}}
+    
+    # 2. 데이터 저장 (POST /memory)
+    test_data = {
+        "users": {
+            "테스트": {
+                "user_profile": {"name": "테스트", "age": 20, "job": "학생", "persona": "봇"},
+                "core_index": [],
+                "data_store": {"tasks": {}, "summaries": {}, "raw_texts": {}, "metadata": {}}
+            }
+        }
+    }
+    response = client.post("/memory", json=test_data)
+    assert response.status_code == 200
+    assert response.json()["status"] == "success"
+    
+    # 3. 데이터 불러오기 (GET /load) - 에일리어스 확인
+    response = client.get("/load")
+    assert response.status_code == 200
+    assert response.json() == test_data
+    
+    # 4. 다른 에일리어스로 저장 (POST /save)
+    updated_data = {"users": {"새로운": {"user_profile": {"name": "새로운"}}}}
+    response = client.post("/save", json=updated_data)
+    assert response.status_code == 200
+    
+    # 5. 최종 확인 (GET /memory)
+    response = client.get("/memory")
+    assert response.json() == updated_data
 
 # app 임포트는 패치 이후에 해야 함
 from app.main import app
