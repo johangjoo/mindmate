@@ -341,8 +341,9 @@ def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate) -> dic
         user_id=user_id,
         period_type=payload.period_type,
         period_key=payload.period_key,
-        emotion_result=payload.emotion_result,
-        emotion_reason=payload.emotion_reason,
+        summary=payload.summary,
+        emotion_overview=payload.emotion_overview,
+        actions=payload.actions,
     )
 
 
@@ -361,9 +362,9 @@ def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate) -> dic
 def list_emotion_analyses(
     user_id: str,
     limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
-    period_type: Literal["day", "week", "month"] | None = Query(
+    period_type: Literal["day", "week"] | None = Query(
         default=None,
-        description="day, week, month 중 하나를 지정합니다.",
+        description="day 또는 week 중 하나를 지정합니다.",
     ),
     period_key: str | None = Query(
         default=None,
@@ -567,10 +568,11 @@ def append_diary_text(
 
 def upsert_emotion_analysis(
     user_id: str,
-    period_type: Literal["day", "week", "month"],
+    period_type: Literal["day", "week"],
     period_key: str,
-    emotion_result: str,
-    emotion_reason: str,
+    summary: str,
+    emotion_overview: str,
+    actions: str | None,
 ) -> dict[str, Any]:
     emotion_analyses = get_emotion_analyses_collection()
     existing = emotion_analyses.find_one(
@@ -588,8 +590,9 @@ def upsert_emotion_analysis(
             "user_id": user_id,
             "period_type": period_type,
             "period_key": period_key,
-            "emotion_result": emotion_result,
-            "emotion_reason": emotion_reason,
+            "summary": summary,
+            "emotion_overview": emotion_overview,
+            "actions": actions,
         }
         emotion_analyses.insert_one(document)
         created = emotion_analyses.find_one({"_id": object_id})
@@ -598,8 +601,9 @@ def upsert_emotion_analysis(
             {"_id": existing["_id"]},
             {
                 "$set": {
-                    "emotion_result": emotion_result,
-                    "emotion_reason": emotion_reason,
+                    "summary": summary,
+                    "emotion_overview": emotion_overview,
+                    "actions": actions,
                 }
             },
         )

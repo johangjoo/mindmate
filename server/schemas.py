@@ -167,37 +167,69 @@ class DiaryCreate(BaseModel):
 
 
 class EmotionAnalysisCreate(BaseModel):
-    """감정 분석 저장 요청."""
+    """감정 분석 저장 요청.
 
-    period_type: Literal["day", "week", "month"] = Field(
-        description=(
-            "집계 기간 단위. `day`(일별) / `week`(주별) / `month`(월별) 중 하나. (`period_type`)"
-        ),
-        examples=["day"],
+    - **day**: `summary` + `emotion_overview` 채움. `actions`는 생략(null).
+    - **week**: 세 필드 모두 채움.
+    - 같은 `(period_type, period_key)` 조합으로 다시 저장하면 **덮어씁니다** (upsert).
+    """
+
+    period_type: Literal["day", "week"] = Field(
+        description="집계 기간 단위. `day`(일별) / `week`(주별). (`period_type`)",
+        examples=["week"],
     )
     period_key: str = Field(
         description=(
-            "기간을 식별하는 키. "
-            "day → `2026-04-12`, week → `2026-W15`, month → `2026-04` 형식을 권장합니다. (`period_key`)"
+            "기간 식별 키. "
+            "day → `2026-04-12` (YYYY-MM-DD), "
+            "week → `2026-W15` (ISO 주차) 형식을 권장합니다. (`period_key`)"
         ),
-        examples=["2026-04-12"],
+        examples=["2026-W15"],
     )
-    emotion_result: str = Field(
-        description="해당 기간의 대표 감정 레이블. 자유 문자열. (`emotion_result`)",
-        examples=["피로"],
+    summary: str = Field(
+        description=(
+            "해당 기간의 행동·감정 한 줄 요약. "
+            "예: \"이번 주는 슬픔과 놀람 감정이 주로 반복되며 긴장과 불안이 함께 나타난 한 주였습니다.\" (`summary`)"
+        ),
+        examples=["이번 주는 슬픔과 놀람 감정이 주로 반복되며 긴장과 불안이 함께 나타난 한 주였습니다."],
     )
-    emotion_reason: str = Field(
-        description="감정 판정 근거 요약. (`emotion_reason`)",
-        examples=["사용자가 피곤하다는 표현을 반복적으로 사용했습니다."],
+    emotion_overview: str = Field(
+        description=(
+            "감정 흐름·반복 체크·패턴 관찰 등 상세 분석 내용. "
+            "예: \"감정이 슬픔과 놀람을 중심으로 반복되었으며, 긴장과 불안이 지속되는 패턴이 관찰되었습니다.\" (`emotion_overview`)"
+        ),
+        examples=["감정이 슬픔과 놀람을 중심으로 반복되었으며, 긴장과 불안이 지속되는 패턴이 관찰되었습니다."],
+    )
+    actions: str | None = Field(
+        default=None,
+        description=(
+            "추천 행동 목록. **week에서만 사용**, day는 생략(null)합니다. "
+            "산책, 독서 등 구체적인 활동을 자유 문자열로 저장합니다. (`actions`)"
+        ),
+        examples=["산책 30분, 좋아하는 책 읽기, 가벼운 스트레칭"],
     )
 
     model_config = {
         "json_schema_extra": {
-            "example": {
-                "period_type": "day",
-                "period_key": "2026-04-12",
-                "emotion_result": "피로",
-                "emotion_reason": "사용자가 피곤하다는 표현을 반복적으로 사용했습니다.",
+            "examples": {
+                "day 예시": {
+                    "value": {
+                        "period_type": "day",
+                        "period_key": "2026-04-12",
+                        "summary": "오늘은 피로감이 두드러지며 집중력이 낮았던 하루였습니다.",
+                        "emotion_overview": "피로 감정이 오전부터 지속되었으며, 오후에 불안이 일시적으로 나타났습니다.",
+                        "actions": None,
+                    }
+                },
+                "week 예시": {
+                    "value": {
+                        "period_type": "week",
+                        "period_key": "2026-W15",
+                        "summary": "이번 주는 슬픔과 놀람 감정이 주로 반복되며 긴장과 불안이 함께 나타난 한 주였습니다.",
+                        "emotion_overview": "감정이 슬픔과 놀람을 중심으로 반복되었으며, 긴장과 불안이 지속되는 패턴이 관찰되었습니다.",
+                        "actions": "산책 30분, 좋아하는 책 읽기, 가벼운 스트레칭",
+                    }
+                },
             }
         }
     }
@@ -263,10 +295,11 @@ class EmotionAnalysisResponse(BaseModel):
     """감정 분석 응답."""
 
     user_id: str = Field(description="사용자 ID. (`user_id`)")
-    period_type: str = Field(description="집계 기간 단위. day / week / month. (`period_type`)")
-    period_key: str = Field(description="기간 키. 예: 2026-04-12, 2026-W15, 2026-04. (`period_key`)")
-    emotion_result: str = Field(description="대표 감정 레이블. (`emotion_result`)")
-    emotion_reason: str = Field(description="감정 판정 근거. (`emotion_reason`)")
+    period_type: str = Field(description="집계 기간 단위. day / week. (`period_type`)")
+    period_key: str = Field(description="기간 키. day: YYYY-MM-DD / week: YYYY-WXX. (`period_key`)")
+    summary: str = Field(description="해당 기간 행동·감정 한 줄 요약. (`summary`)")
+    emotion_overview: str = Field(description="감정 흐름·반복·패턴 상세 분석. (`emotion_overview`)")
+    actions: str | None = Field(default=None, description="추천 행동. week에서만 값이 있고 day는 null. (`actions`)")
 
 
 class ContextResponse(BaseModel):
