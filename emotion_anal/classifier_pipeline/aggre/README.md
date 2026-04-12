@@ -2,17 +2,20 @@
 
 ## 📌 목적
 
-`emotion_anal/aggre/` 폴더는 감정 분류 모델이 추출한 결과를 일간·주간·월간 단위로 집계하는 로직을 관리하는 공간이다.
+`emotion_anal/classifier_pipeline/aggre/` 폴더는 감정 분류 모델이 추출한 결과를 일간·주간·월간 단위로 집계하는 로직을 관리하는 공간이다.
 
 이 폴더는 **감정 추출 이후의 누계 처리**만 담당한다.
 
 ## 🗂 현재 구조
 
 ```text
-emotion_anal/aggre/
+emotion_anal/classifier_pipeline/aggre/
 ├── README.md
 ├── __init__.py
-└── emotion_aggregation.py
+├── emotion_aggregation.py
+└── test/
+    ├── test_cases.json
+    └── test_emotion_aggregation.py
 ```
 
 ## 🧩 파일 역할
@@ -25,6 +28,12 @@ emotion_anal/aggre/
 - 월간 감정 집계
 - 상위 감정 2개 추출
 - 감정 count 병합
+
+### `test/`
+
+- 집계 로직 검증용 테스트 데이터
+- `unittest` 기반 테스트 스크립트
+- 일간/주간/월간 집계와 동률 정렬, 예외 케이스 검증
 
 ## 🔄 집계 흐름
 
@@ -57,4 +66,4 @@ emotion_anal/aggre/
 
 ## 한 줄 정리
 
-`emotion_anal/aggre/`는 문장별 감정 결과를 일간→주간→월간으로 누계하고, 리포트 생성에 필요한 상위 감정 2개를 계산하는 집계 전용 폴더다.
+`emotion_anal/classifier_pipeline/aggre/`는 문장별 감정 결과를 일간→주간→월간으로 누계하고, 리포트 생성에 필요한 상위 감정 2개를 계산하는 집계 전용 폴더다.

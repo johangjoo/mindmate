@@ -7,6 +7,7 @@ from .emotion_aggregation import (
     build_sentence_emotion_records,
     empty_emotion_counts,
     extract_top_emotions,
+    is_mixed_emotion_state,
     merge_emotion_counts,
 )
 
@@ -17,5 +18,6 @@ __all__ = [
     "build_sentence_emotion_records",
     "empty_emotion_counts",
     "extract_top_emotions",
+    "is_mixed_emotion_state",
     "merge_emotion_counts",
 ]

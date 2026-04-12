@@ -75,5 +75,5 @@ docs/
 ## ✅ 운영 원칙
 
 - 상세 문서는 `docs/`에서 관리한다.
-- 실행 가이드와 코드 구조 요약은 `emotion_anal/model/README.md`에서 관리한다.
+- 실행 가이드와 코드 구조 요약은 `emotion_anal/classifier_pipeline/model/README.md`에서 관리한다.
 - `LTM/` 폴더 문서는 보관용이므로 `docs/` 재구성 대상이 아니다.

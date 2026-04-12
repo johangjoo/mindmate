@@ -12,31 +12,41 @@ import torch.nn as nn
 from torch.optim import AdamW
 
 try:
-    from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS, ID_TO_LABEL, MODEL_NAME
-    from emotion_anal.model.architectures.emotion_classifier import (
+    from emotion_anal.classifier_pipeline.model.architectures.emotion_labels import EMOTION_LABELS, ID_TO_LABEL, MODEL_NAME
+    from emotion_anal.classifier_pipeline.model.architectures.emotion_classifier import (
         EmotionClassifier,
         load_model_and_tokenizer,
         load_tokenizer,
     )
-    from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
+    from emotion_anal.classifier_pipeline.model.data.emotion_dataset import (
+        build_dataloader,
+        load_records,
+        split_records,
+        validate_dataset_labels,
+    )
 except ModuleNotFoundError:
     import sys
 
-    sys.path.append(str(Path(__file__).resolve().parents[3]))
-    from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS, ID_TO_LABEL, MODEL_NAME
-    from emotion_anal.model.architectures.emotion_classifier import (
+    sys.path.append(str(Path(__file__).resolve().parents[4]))
+    from emotion_anal.classifier_pipeline.model.architectures.emotion_labels import EMOTION_LABELS, ID_TO_LABEL, MODEL_NAME
+    from emotion_anal.classifier_pipeline.model.architectures.emotion_classifier import (
         EmotionClassifier,
         load_model_and_tokenizer,
         load_tokenizer,
     )
-    from emotion_anal.model.data.emotion_dataset import build_dataloader, load_records, split_records, validate_dataset_labels
+    from emotion_anal.classifier_pipeline.model.data.emotion_dataset import (
+        build_dataloader,
+        load_records,
+        split_records,
+        validate_dataset_labels,
+    )
 
 # 학습 실행에 필요한 설정값을 한 객체로 묶는다.
 @dataclass
 class TrainConfig:
     dataset_path: str
     valid_path: Optional[str] = None
-    output_dir: str = "emotion_anal/model/checkpoints/emotion"
+    output_dir: str = "emotion_anal/classifier_pipeline/model/checkpoints/emotion"
     model_name: str = MODEL_NAME
     max_length: int = 128
     batch_size: int = 8
@@ -227,7 +237,11 @@ def parse_args() -> TrainConfig:
     parser = argparse.ArgumentParser(description="단일 감정 분류 태스크 파인튜닝 스크립트")
     parser.add_argument("--dataset-path", required=True, help="전체 데이터 파일 경로 (.json 또는 .jsonl)")
     parser.add_argument("--valid-path", default=None, help="별도 검증 데이터 파일 경로")
-    parser.add_argument("--output-dir", default="emotion_anal/model/checkpoints/emotion", help="모델 저장 경로")
+    parser.add_argument(
+        "--output-dir",
+        default="emotion_anal/classifier_pipeline/model/checkpoints/emotion",
+        help="모델 저장 경로",
+    )
     parser.add_argument("--model-name", default=MODEL_NAME, help="backbone 모델 이름")
     parser.add_argument("--max-length", type=int, default=128, help="최대 토큰 길이")
     parser.add_argument("--batch-size", type=int, default=8, help="배치 크기")

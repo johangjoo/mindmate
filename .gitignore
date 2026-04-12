@@ -6,6 +6,9 @@ docs/WORKLOG.md
 공부/
 emotion_anal/model/architectures/test.ipynb
 emotion_anal/model/checkpoints/
+emotion_anal/model/baseline_model/
+emotion_anal/gemma/checkpoints/
+emotion_anal/gemma/outputs/
 emotion_anal/**/__pycache__/
 *.pt
 *.pth

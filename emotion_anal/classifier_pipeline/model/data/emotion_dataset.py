@@ -10,7 +10,7 @@ import torch
 from torch.utils.data import DataLoader, Dataset
 from transformers import AutoTokenizer
 
-from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS, LABEL_TO_ID
+from emotion_anal.classifier_pipeline.model.architectures.emotion_labels import EMOTION_LABELS, LABEL_TO_ID
 
 # JSON 또는 JSONL 파일에서 학습/평가 레코드를 읽어온다.
 def load_records(path: str) -> List[Dict[str, str]]:

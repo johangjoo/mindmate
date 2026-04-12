@@ -2,7 +2,7 @@
 
 ## 📌 목적
 
-`emotion_anal/model/` 폴더는 텍스트 기반 감정 분석 모델의 정의, 데이터 로딩, 학습, 테스트 코드를 역할별로 분리해 관리하기 위한 공간임.
+`emotion_anal/classifier_pipeline/model/` 폴더는 텍스트 기반 감정 분석 모델의 정의, 데이터 로딩, 학습, 테스트 코드를 역할별로 분리해 관리하기 위한 공간임.
 
 현재 범위는 Paul Ekman의 기본 감정 6가지를 분류하는 단일 감정 분류 태스크임.
 
@@ -20,30 +20,31 @@
 ```text
 emotion_anal/
 ├── __init__.py
-├── aggre/
-│   ├── __init__.py
-│   └── emotion_aggregation.py
-└── model/
-    ├── README.md
-    ├── __init__.py
-    ├── architectures/
+└── classifier_pipeline/
+    ├── aggre/
     │   ├── __init__.py
-    │   ├── emotion_classifier.py
-    │   ├── emotion_labels.py
-    │   └── test.ipynb
-    ├── data/
-    │   ├── __init__.py
-    │   ├── emotion_dataset.py
-    │   ├── emotion_dataset_500.json
-    │   └── emotion_test_dataset_100.json
-    ├── train/
-    │   ├── __init__.py
-    │   ├── emotion_finetune.py
-    │   └── emotion_finetune_colab.ipynb
-    └── test/
+    │   └── emotion_aggregation.py
+    └── model/
+        ├── README.md
         ├── __init__.py
-        ├── emotion_test.py
-        └── emotion_test_colab.ipynb
+        ├── architectures/
+        │   ├── __init__.py
+        │   ├── emotion_classifier.py
+        │   ├── emotion_labels.py
+        │   └── test.ipynb
+        ├── data/
+        │   ├── __init__.py
+        │   ├── emotion_dataset.py
+        │   ├── emotion_dataset_500.json
+        │   └── emotion_test_dataset_100.json
+        ├── train/
+        │   ├── __init__.py
+        │   ├── emotion_finetune.py
+        │   └── emotion_finetune_colab.ipynb
+        └── test/
+            ├── __init__.py
+            ├── emotion_test.py
+            └── emotion_test_colab.ipynb
 ```
 
 ## 🧩 폴더별 역할
@@ -123,29 +124,29 @@ emotion_anal/
 
 전체 흐름은 아래 순서로 진행함.
 
-1. `emotion_anal/model/architectures/`에서 모델 구조를 정의함.
-2. `emotion_anal/model/data/`에서 학습 데이터를 로딩하고 train/valid를 분할함.
-3. `emotion_anal/model/train/`에서 모델을 학습하고 checkpoint를 저장함.
-4. `emotion_anal/model/test/`에서 저장된 모델을 다시 불러와 테스트 데이터를 평가함.
-5. `aggre/`에서 문장별 감정 결과를 일간/주간/월간 리포트 입력으로 집계함.
+1. `emotion_anal/classifier_pipeline/model/architectures/`에서 모델 구조를 정의함.
+2. `emotion_anal/classifier_pipeline/model/data/`에서 학습 데이터를 로딩하고 train/valid를 분할함.
+3. `emotion_anal/classifier_pipeline/model/train/`에서 모델을 학습하고 checkpoint를 저장함.
+4. `emotion_anal/classifier_pipeline/model/test/`에서 저장된 모델을 다시 불러와 테스트 데이터를 평가함.
+5. `emotion_anal/classifier_pipeline/aggre/`에서 문장별 감정 결과를 일간/주간/월간 리포트 입력으로 집계함.
 
 ## 🚀 학습 실행 방법
 
 ### 기본 실행
 
 ```bash
-python3 emotion_anal/model/train/emotion_finetune.py \
-  --dataset-path emotion_anal/model/data/emotion_dataset_500.json \
-  --output-dir emotion_anal/model/checkpoints/emotion
+python3 emotion_anal/classifier_pipeline/model/train/emotion_finetune.py \
+  --dataset-path emotion_anal/classifier_pipeline/model/data/emotion_dataset_500.json \
+  --output-dir emotion_anal/classifier_pipeline/model/checkpoints/emotion
 ```
 
 ### 별도 검증 데이터 지정
 
 ```bash
-python3 emotion_anal/model/train/emotion_finetune.py \
-  --dataset-path emotion_anal/model/data/emotion_dataset_500.json \
-  --valid-path emotion_anal/model/data/emotion_test_dataset_100.json \
-  --output-dir emotion_anal/model/checkpoints/emotion
+python3 emotion_anal/classifier_pipeline/model/train/emotion_finetune.py \
+  --dataset-path emotion_anal/classifier_pipeline/model/data/emotion_dataset_500.json \
+  --valid-path emotion_anal/classifier_pipeline/model/data/emotion_test_dataset_100.json \
+  --output-dir emotion_anal/classifier_pipeline/model/checkpoints/emotion
 ```
 
 ### 기본 동작
@@ -158,10 +159,10 @@ python3 emotion_anal/model/train/emotion_finetune.py \
 ## 🧪 테스트 실행 방법
 
 ```bash
-python3 emotion_anal/model/test/emotion_test.py \
-  --model-dir emotion_anal/model/checkpoints/emotion \
-  --test-path emotion_anal/model/data/emotion_test_dataset_100.json \
-  --output-path emotion_anal/model/checkpoints/emotion/test_results.json
+python3 emotion_anal/classifier_pipeline/model/test/emotion_test.py \
+  --model-dir emotion_anal/classifier_pipeline/model/checkpoints/emotion \
+  --test-path emotion_anal/classifier_pipeline/model/data/emotion_test_dataset_100.json \
+  --output-path emotion_anal/classifier_pipeline/model/checkpoints/emotion/test_results.json
 ```
 
 ### 테스트 결과 항목
@@ -182,13 +183,13 @@ python3 emotion_anal/model/test/emotion_test.py \
 
 ### 학습 완료 후
 
-- `emotion_anal/model/checkpoints/emotion/best_model.pt`
-- `emotion_anal/model/checkpoints/emotion/metadata.json`
+- `emotion_anal/classifier_pipeline/model/checkpoints/emotion/best_model.pt`
+- `emotion_anal/classifier_pipeline/model/checkpoints/emotion/metadata.json`
 - tokenizer 관련 파일들
 
 ### 테스트 완료 후
 
-- `emotion_anal/model/checkpoints/emotion/test_results.json`
+- `emotion_anal/classifier_pipeline/model/checkpoints/emotion/test_results.json`
 
 ## 📓 노트북 사용 기준
 
@@ -207,7 +208,7 @@ python3 emotion_anal/model/test/emotion_test.py \
 |---|---|
 | 감정 분류 기준 | Ekman 기본 감정 6가지 |
 | backbone 기본값 | `klue/roberta-base` |
-| 데이터 위치 | `emotion_anal/model/data/` |
-| 학습 엔트리포인트 | `emotion_anal/model/train/` |
-| 테스트 엔트리포인트 | `emotion_anal/model/test/` |
-| 모델 정의 위치 | `emotion_anal/model/architectures/` |
+| 데이터 위치 | `emotion_anal/classifier_pipeline/model/data/` |
+| 학습 엔트리포인트 | `emotion_anal/classifier_pipeline/model/train/` |
+| 테스트 엔트리포인트 | `emotion_anal/classifier_pipeline/model/test/` |
+| 모델 정의 위치 | `emotion_anal/classifier_pipeline/model/architectures/` |

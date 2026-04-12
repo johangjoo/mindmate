@@ -4,7 +4,7 @@ from collections import Counter
 from datetime import date
 from typing import Dict, Iterable, List, Sequence
 
-from emotion_anal.model.architectures.emotion_labels import EMOTION_LABELS
+from emotion_anal.classifier_pipeline.model.architectures.emotion_labels import EMOTION_LABELS
 
 
 EmotionCounts = Dict[str, int]
@@ -37,7 +37,7 @@ def merge_emotion_counts(count_sources: Iterable[EmotionCounts]) -> EmotionCount
             merged[emotion] += count
     return {label: int(merged[label]) for label in EMOTION_LABELS}
 
-# 집계 결과에서 상위 감정 2개를 추출한다.
+# 집계 결과에서 공동 1등과 공동 2등 규칙을 반영해 상위 감정을 추출한다.
 def extract_top_emotions(counts: EmotionCounts, top_k: int = 2) -> List[Dict[str, int | str]]:
     if top_k < 1:
         raise ValueError("top_k는 1 이상이어야 함.")
@@ -50,8 +50,20 @@ def extract_top_emotions(counts: EmotionCounts, top_k: int = 2) -> List[Dict[str
         counts.items(),
         key=lambda item: (-item[1], EMOTION_LABELS.index(item[0])),
     )
-    top_items = [item for item in sorted_items if item[1] > 0][:top_k]
+    positive_items = [item for item in sorted_items if item[1] > 0]
+    if not positive_items:
+        return []
+
+    # top_k번째 감정의 count를 컷오프로 삼아 공동 1등/2등을 모두 포함한다.
+    cutoff_index = min(top_k, len(positive_items)) - 1
+    cutoff_count = positive_items[cutoff_index][1]
+    top_items = [item for item in positive_items if item[1] >= cutoff_count]
     return [{"label": label, "count": count} for label, count in top_items]
+
+
+# 상위 감정 후보가 4개 이상이면 감정이 한쪽으로 모이지 않은 혼합 상태로 본다.
+def is_mixed_emotion_state(top_emotions: Sequence[Dict[str, int | str]]) -> bool:
+    return len(top_emotions) >= 4
 
 # 문장별 감정 예측 결과를 저장용 레코드 형태로 변환한다.
 def build_sentence_emotion_records(
@@ -94,10 +106,13 @@ def aggregate_daily_emotions(
         _validate_emotion_label(emotion)
         counts[emotion] += 1
 
+    top_emotions = extract_top_emotions(counts)
+
     return {
         "date": normalized_date,
         "counts": counts,
-        "top_emotions": extract_top_emotions(counts),
+        "top_emotions": top_emotions,
+        "is_mixed": is_mixed_emotion_state(top_emotions),
         "total_entries": len(filtered_records),
     }
 
@@ -111,11 +126,13 @@ def aggregate_weekly_emotions(
     merged_counts = merge_emotion_counts(
         aggregate["counts"] for aggregate in daily_aggregates if isinstance(aggregate.get("counts"), dict)
     )
+    top_emotions = extract_top_emotions(merged_counts)
     return {
         "week_start": _normalize_date(week_start),
         "week_end": _normalize_date(week_end),
         "counts": merged_counts,
-        "top_emotions": extract_top_emotions(merged_counts),
+        "top_emotions": top_emotions,
+        "is_mixed": is_mixed_emotion_state(top_emotions),
         "total_entries": sum(int(aggregate.get("total_entries", 0)) for aggregate in daily_aggregates),
         "source_days": len(daily_aggregates),
     }
@@ -132,10 +149,12 @@ def aggregate_monthly_emotions(
     merged_counts = merge_emotion_counts(
         aggregate["counts"] for aggregate in weekly_aggregates if isinstance(aggregate.get("counts"), dict)
     )
+    top_emotions = extract_top_emotions(merged_counts)
     return {
         "month": month,
         "counts": merged_counts,
-        "top_emotions": extract_top_emotions(merged_counts),
+        "top_emotions": top_emotions,
+        "is_mixed": is_mixed_emotion_state(top_emotions),
         "total_entries": sum(int(aggregate.get("total_entries", 0)) for aggregate in weekly_aggregates),
         "source_weeks": len(weekly_aggregates),
     }

@@ -23,7 +23,7 @@
 - 반드시 JSON 객체만 출력한다.
 - 마크다운, 설명 문장, 코드블록을 추가하지 않는다.
 - 최상위 키는 summary, actions만 사용한다.
-- report_title, period, emotion_breakdown, dominant_emotions, analysis 같은 추가 키를 절대 출력하지 않는다.
+- 다른 추가 키를 절대 추가하지 않는다.
 - summary는 문자열 하나여야 한다.
 - actions는 배열이다.
 - actions 배열 길이는 반드시 2여야 한다.

@@ -1,0 +1,220 @@
+{
+  "build_sentence_records": {
+    "description": "문장별 감정 예측 결과를 저장용 레코드 구조로 바꾸는 기본 케이스",
+    "date": "2026-04-08",
+    "texts": [
+      "오늘은 그냥 마음이 좀 무거웠어",
+      "갑자기 뒤에서 소리가 나서 놀랐어"
+    ],
+    "emotions": ["슬픔", "놀람"],
+    "expected_records": [
+      {
+        "date": "2026-04-08",
+        "text": "오늘은 그냥 마음이 좀 무거웠어",
+        "emotion": "슬픔"
+      },
+      {
+        "date": "2026-04-08",
+        "text": "갑자기 뒤에서 소리가 나서 놀랐어",
+        "emotion": "놀람"
+      }
+    ]
+  },
+  "daily_basic": {
+    "description": "같은 날짜의 문장별 감정 결과를 일간 집계로 합치는 기본 케이스",
+    "records": [
+      {"date": "2026-04-08", "text": "괜히 마음이 좀 무거웠어", "emotion": "슬픔"},
+      {"date": "2026-04-08", "text": "계속 짜증이 나더라", "emotion": "분노"},
+      {"date": "2026-04-08", "text": "갑자기 불안해질 만큼 무서웠어", "emotion": "공포"},
+      {"date": "2026-04-08", "text": "오늘은 계속 축 처져 있었어", "emotion": "슬픔"}
+    ],
+    "expected_counts": {
+      "기쁨": 0,
+      "슬픔": 2,
+      "분노": 1,
+      "공포": 1,
+      "혐오": 0,
+      "놀람": 0
+    },
+    "expected_top_emotions": [
+      {"label": "슬픔", "count": 2},
+      {"label": "분노", "count": 1},
+      {"label": "공포", "count": 1}
+    ],
+    "expected_is_mixed": false,
+    "expected_total_entries": 4
+  },
+  "daily_filter": {
+    "description": "target_date를 줬을 때 해당 날짜 레코드만 반영하는 일간 집계 필터 케이스",
+    "target_date": "2026-04-08",
+    "records": [
+      {"date": "2026-04-08", "text": "오늘은 웃을 일이 좀 있었어", "emotion": "기쁨"},
+      {"date": "2026-04-08", "text": "그래도 계속 심장이 쫄렸어", "emotion": "공포"},
+      {"date": "2026-04-09", "text": "다음 날은 계속 짜증이 났어", "emotion": "분노"}
+    ],
+    "expected_counts": {
+      "기쁨": 1,
+      "슬픔": 0,
+      "분노": 0,
+      "공포": 1,
+      "혐오": 0,
+      "놀람": 0
+    },
+    "expected_top_emotions": [
+      {"label": "기쁨", "count": 1},
+      {"label": "공포", "count": 1}
+    ],
+    "expected_is_mixed": false,
+    "expected_total_entries": 2
+  },
+  "weekly_basic": {
+    "description": "여러 일간 집계를 합쳐 주간 집계를 만드는 기본 케이스",
+    "week_start": "2026-04-07",
+    "week_end": "2026-04-13",
+    "daily_aggregates": [
+      {
+        "date": "2026-04-08",
+        "counts": {
+          "기쁨": 1,
+          "슬픔": 2,
+          "분노": 1,
+          "공포": 0,
+          "혐오": 0,
+          "놀람": 0
+        },
+        "top_emotions": [
+          {"label": "슬픔", "count": 2},
+          {"label": "기쁨", "count": 1}
+        ],
+        "total_entries": 4
+      },
+      {
+        "date": "2026-04-09",
+        "counts": {
+          "기쁨": 0,
+          "슬픔": 1,
+          "분노": 0,
+          "공포": 2,
+          "혐오": 0,
+          "놀람": 1
+        },
+        "top_emotions": [
+          {"label": "공포", "count": 2},
+          {"label": "슬픔", "count": 1}
+        ],
+        "total_entries": 4
+      }
+    ],
+    "expected_counts": {
+      "기쁨": 1,
+      "슬픔": 3,
+      "분노": 1,
+      "공포": 2,
+      "혐오": 0,
+      "놀람": 1
+    },
+    "expected_top_emotions": [
+      {"label": "슬픔", "count": 3},
+      {"label": "공포", "count": 2}
+    ],
+    "expected_is_mixed": false,
+    "expected_total_entries": 8,
+    "expected_source_days": 2
+  },
+  "monthly_basic": {
+    "description": "여러 주간 집계를 합쳐 월간 집계를 만드는 기본 케이스",
+    "month": "2026-04",
+    "weekly_aggregates": [
+      {
+        "week_start": "2026-04-07",
+        "week_end": "2026-04-13",
+        "counts": {
+          "기쁨": 1,
+          "슬픔": 3,
+          "분노": 1,
+          "공포": 2,
+          "혐오": 0,
+          "놀람": 1
+        },
+        "top_emotions": [
+          {"label": "슬픔", "count": 3},
+          {"label": "공포", "count": 2}
+        ],
+        "total_entries": 8,
+        "source_days": 2
+      },
+      {
+        "week_start": "2026-04-14",
+        "week_end": "2026-04-20",
+        "counts": {
+          "기쁨": 2,
+          "슬픔": 1,
+          "분노": 0,
+          "공포": 1,
+          "혐오": 2,
+          "놀람": 0
+        },
+        "top_emotions": [
+          {"label": "기쁨", "count": 2},
+          {"label": "혐오", "count": 2}
+        ],
+        "total_entries": 6,
+        "source_days": 2
+      }
+    ],
+    "expected_counts": {
+      "기쁨": 3,
+      "슬픔": 4,
+      "분노": 1,
+      "공포": 3,
+      "혐오": 2,
+      "놀람": 1
+    },
+    "expected_top_emotions": [
+      {"label": "슬픔", "count": 4},
+      {"label": "기쁨", "count": 3},
+      {"label": "공포", "count": 3}
+    ],
+    "expected_is_mixed": false,
+    "expected_total_entries": 14,
+    "expected_source_weeks": 2
+  },
+  "top_tie_break": {
+    "description": "공동 1등과 공동 2등이 있으면 모두 포함하는 상위 감정 추출 케이스",
+    "counts": {
+      "기쁨": 2,
+      "슬픔": 2,
+      "분노": 2,
+      "공포": 1,
+      "혐오": 0,
+      "놀람": 0
+    },
+    "expected_top_emotions": [
+      {"label": "기쁨", "count": 2},
+      {"label": "슬픔", "count": 2},
+      {"label": "분노", "count": 2}
+    ]
+  },
+  "daily_mixed": {
+    "description": "공동 1등과 공동 2등을 모두 포함했을 때 감정이 4개 이상이면 혼합 상태로 보는 케이스",
+    "records": [
+      {"date": "2026-04-08", "text": "오늘은 좀 마음이 가벼웠어", "emotion": "기쁨"},
+      {"date": "2026-04-08", "text": "그래도 중간에 괜히 서운했어", "emotion": "슬픔"},
+      {"date": "2026-04-08", "text": "한순간 욱하는 감정도 있었어", "emotion": "분노"},
+      {"date": "2026-04-08", "text": "갑자기 소리에 놀라기도 했어", "emotion": "놀람"}
+    ],
+    "expected_top_emotions": [
+      {"label": "기쁨", "count": 1},
+      {"label": "슬픔", "count": 1},
+      {"label": "분노", "count": 1},
+      {"label": "놀람", "count": 1}
+    ],
+    "expected_is_mixed": true
+  },
+  "invalid_emotion": {
+    "description": "정의되지 않은 감정 라벨이 들어오면 예외를 내는 검증 케이스",
+    "date": "2026-04-08",
+    "texts": ["갑자기 너무 불안했어"],
+    "emotions": ["불안"]
+  }
+}
