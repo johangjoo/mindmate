@@ -2,10 +2,13 @@ from __future__ import annotations
 
 import asyncio
 import json
+import re
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+_OBJECT_ID_RE = re.compile(r"^[0-9a-fA-F]{24}$")
 
 
 @dataclass(slots=True, frozen=True)
@@ -17,6 +20,57 @@ class MemoryServerClient:
     @property
     def enabled(self) -> bool:
         return bool(self.base_url and self.user_id)
+
+    async def resolve(self) -> "MemoryServerClient":
+        """.env의 MINDMATE_USER_ID가 username이면 실제 ObjectId로 변환한 새 클라이언트를 반환한다.
+
+        - 이미 24자리 hex ObjectId면 그대로 사용
+        - 아니면 GET /users 에서 user_name 으로 검색해 user_id 획득
+        - 서버에 해당 유저가 없으면 RuntimeError
+        """
+        if not self.enabled:
+            return self
+
+        raw = self.user_id.strip()
+
+        # 이미 ObjectId 형식이면 서버에서 직접 확인
+        if _OBJECT_ID_RE.match(raw):
+            return self
+
+        # username으로 검색
+        resolved_id = await asyncio.to_thread(self._find_user_id_by_name, raw)
+        return MemoryServerClient(
+            base_url=self.base_url,
+            user_id=resolved_id,
+            timeout_seconds=self.timeout_seconds,
+        )
+
+    def _find_user_id_by_name(self, user_name: str) -> str:
+        """GET /users 로 전체 목록을 가져와 user_name이 일치하는 user_id를 반환한다."""
+        request = Request(
+            url=f"{self.base_url}/users",
+            headers={"Accept": "application/json", "User-Agent": "MindmateRaspberryPi/1.0"},
+            method="GET",
+        )
+        try:
+            with urlopen(request, timeout=self.timeout_seconds) as response:
+                users = json.loads(response.read().decode("utf-8"))
+        except (HTTPError, URLError) as exc:
+            raise RuntimeError(f"사용자 목록 조회 실패: {exc}") from exc
+
+        if not isinstance(users, list):
+            raise RuntimeError("GET /users 응답 형식이 올바르지 않습니다.")
+
+        for user in users:
+            if user.get("user_name") == user_name:
+                uid = str(user.get("user_id", "")).strip()
+                if uid:
+                    return uid
+
+        raise RuntimeError(
+            f"user_name='{user_name}' 인 사용자를 서버에서 찾을 수 없습니다. "
+            f"먼저 POST /users 로 프로필을 생성해 주세요."
+        )
 
     async def get_context(
         self,

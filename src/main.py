@@ -21,7 +21,13 @@ async def _main() -> None:
     )
     print(f"[profile] {config.profile_name} ({config.profile_path})")
     if memory_server_client.enabled:
-        print(f"[memory] sync enabled -> {config.memory_server_url} (user_id={config.memory_user_id})")
+        print(f"[memory] connecting -> {config.memory_server_url} (id={config.memory_user_id})")
+        try:
+            memory_server_client = await memory_server_client.resolve()
+            print(f"[memory] resolved user_id={memory_server_client.user_id}")
+        except Exception as exc:
+            print(f"[memory] user resolve failed, memory disabled: {exc}")
+            memory_server_client = MemoryServerClient(base_url="", user_id="")
     else:
         print("[memory] sync disabled")
     wake_detector = create_wakeword_detector(config)
