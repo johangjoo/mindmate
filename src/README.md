@@ -1,0 +1,84 @@
+# Src
+
+음성 클라이언트 런타임의 중심입니다.
+wakeword 감지 → Realtime 세션 시작 → 대화 → 원문 저장 흐름을 담당합니다.
+
+---
+
+## 실행 흐름
+
+```
+main.py 시작
+  ├── config 로드 (.env + settings/assistant_profile.*.json)
+  ├── memory_server_client.verify()  →  사용자 존재 확인
+  └── wakeword 대기 루프
+        ↓ 호출어 감지
+        memory_server_client.get_context()  →  DB에서 사용자 컨텍스트 조회
+        build_instructions()  →  동적 세션 프롬프트 생성
+        set_default_location()  →  날씨 도구 기본 위치 설정
+        RealtimeClient.connect()  →  OpenAI Realtime WebSocket 연결
+        ConsoleSession.run()  →  마이크 입력 전송 / 응답 오디오 재생
+        대화 종료 후 wakeword 대기로 복귀
+```
+
+---
+
+## 주요 파일
+
+| 파일 | 역할 |
+|------|------|
+| `main.py` | 진입점. wakeword 감지 루프, 세션 초기화, 메모리 서버 연동 |
+| `config.py` | `.env` + 프로필 JSON 로드. `AppConfig`, `AssistantProfile` 데이터클래스 |
+| `console_session.py` | Realtime 이벤트 처리. 오디오 출력, 함수 호출(tool use), idle 타이머 |
+| `realtime_client.py` | OpenAI Realtime WebSocket 통신. PCM16 오디오 스트리밍 |
+| `session_prompt.py` | DB 컨텍스트 → 동적 세션 지시문 생성 (`build_instructions`) |
+| `memory_server_client.py` | FastAPI 메모리 서버 HTTP 클라이언트 |
+| `tools.py` | Realtime 함수 도구 정의 (시간, 날씨, 센서) |
+
+---
+
+## 하위 폴더
+
+| 폴더 | 역할 |
+|------|------|
+| `audio/` | 마이크·스피커 입출력, 장치 해석 |
+| `wakeword/` | wakeword 감지 엔진 추상화 (sherpa / openwakeword / porcupine) |
+
+---
+
+## 도구 (tools.py)
+
+Realtime API 세션에 등록되는 함수 도구입니다.
+
+| 도구 | 설명 |
+|------|------|
+| `get_current_time` | 현재 날짜·시각 반환 |
+| `get_weather` | 현재 날씨 조회 (open-meteo, API 키 불필요) |
+| `get_daily_weather` | 일별 날씨 예보 조회 |
+| `get_sensor_data` | 온도·습도·조도 센서 값 (라즈베리파이 미연결 시 mock 값) |
+
+---
+
+## 세션 프롬프트 동적 생성 (`session_prompt.py`)
+
+DB `users` 컬렉션의 값을 읽어 아래 항목을 프롬프트에 삽입합니다.
+
+- `robot_name`: 로봇 호출명
+- `user_name`: 사용자 이름
+- `persona`: 말투·성격 지시문
+- `age`, `job`, `living_info`: 사용자 배경 정보
+- `location`: 날씨 도구 기본 위치
+- 최근 interactions·diaries·tasks 요약 (각 1건)
+
+---
+
+## 환경 변수 (`.env`)
+
+| 변수 | 설명 |
+|------|------|
+| `OPENAI_API_KEY` | OpenAI API 키 (필수) |
+| `OPENAI_REALTIME_MODEL` | 사용할 Realtime 모델 ID |
+| `MINDMATE_PROFILE` | 프로필 이름 (`pc` 또는 `pi`) |
+| `MINDMATE_USER_ID` | MongoDB `users.user_id` 값 (예: `johangjoo`) |
+| `MINDMATE_SERVER_URL` | FastAPI 서버 URL (예: `http://localhost:8000`) |
+| `PICOVOICE_ACCESS_KEY` | Porcupine 엔진 사용 시에만 필요 |
