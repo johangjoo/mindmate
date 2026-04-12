@@ -18,6 +18,23 @@ class MemoryServerClient:
     def enabled(self) -> bool:
         return bool(self.base_url and self.user_id)
 
+    async def get_context(
+        self,
+        interaction_limit: int = 5,
+        diary_limit: int = 3,
+        task_limit: int = 5,
+    ) -> dict[str, object] | None:
+        """사용자 프로필과 최근 기록을 한 번에 가져온다."""
+        if not self.enabled:
+            return None
+        return await asyncio.to_thread(
+            self._get_json,
+            f"{self.base_url}/users/{self.user_id}/context"
+            f"?interaction_limit={interaction_limit}"
+            f"&diary_limit={diary_limit}"
+            f"&task_limit={task_limit}",
+        )
+
     async def ingest_text(self, raw_text: str) -> dict[str, object] | None:
         if not self.enabled:
             return None
@@ -31,6 +48,29 @@ class MemoryServerClient:
             f"{self.base_url}/users/{self.user_id}/ingest-text",
             payload,
         )
+
+    def _get_json(self, url: str) -> dict[str, object]:
+        request = Request(
+            url=url,
+            headers={
+                "Accept": "application/json",
+                "User-Agent": "MindmateRaspberryPi/1.0",
+            },
+            method="GET",
+        )
+        try:
+            with urlopen(request, timeout=self.timeout_seconds) as response:
+                body = response.read().decode("utf-8")
+        except HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="replace")
+            raise RuntimeError(f"Memory server request failed: {exc.code} {detail}") from exc
+        except URLError as exc:
+            raise RuntimeError(f"Memory server request failed: {exc}") from exc
+
+        result = json.loads(body)
+        if not isinstance(result, dict):
+            raise RuntimeError("Memory server returned a non-object JSON response.")
+        return result
 
     def _post_json(self, url: str, payload: dict[str, object]) -> dict[str, object]:
         data = json.dumps(payload).encode("utf-8")

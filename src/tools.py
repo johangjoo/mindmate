@@ -120,6 +120,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 # 날씨 공통 유틸
 # ---------------------------------------------------------------------------
 
+_DEFAULT_LOCATION = "Seoul"
+
+
+def set_default_location(location: str) -> None:
+    """날씨 도구의 기본 지역을 사용자 DB 설정으로 덮어쓴다."""
+    global _DEFAULT_LOCATION
+    _DEFAULT_LOCATION = location.strip() or "Seoul"
+
 _WEATHER_CODE_LABELS: dict[int, str] = {
     0: "맑음", 1: "대체로 맑음", 2: "부분적으로 흐림", 3: "흐림",
     45: "안개", 48: "서리 안개",
@@ -145,8 +153,6 @@ _LOCATION_ALIASES: dict[str, str] = {
 _CURRENT_LOCATION_ALIASES: set[str] = {
     "현재 위치", "현재위치", "지금 위치", "지금위치", "여기", "우리 동네", "우리동네",
 }
-
-_DEFAULT_LOCATION = "Seoul"
 
 
 def _fetch_json(url: str) -> dict[str, Any]:

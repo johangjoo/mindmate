@@ -7,8 +7,9 @@ from config import load_config
 from console_session import run_console_session
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient, RealtimeClientOptions
+from session_prompt import build_instructions
+from tools import TOOL_DEFINITIONS, set_default_location
 from wakeword.factory import create_wakeword_detector
-from tools import TOOL_DEFINITIONS
 
 
 async def _main() -> None:
@@ -34,12 +35,28 @@ async def _main() -> None:
         detected_phrase = await wake_detector.wait_for_wake_phrase()
         print(f"[wakeword] {detected_phrase}")
 
+        # 세션 시작 전에 사용자 컨텍스트를 가져와 instructions를 동적으로 생성한다.
+        context = None
+        if memory_server_client.enabled:
+            try:
+                context = await memory_server_client.get_context()
+            except Exception as exc:
+                print(f"[memory] context fetch failed, using fallback instructions: {exc}")
+
+        instructions, user_location = build_instructions(
+            context,
+            fallback_instructions=config.profile.instructions,
+        )
+
+        if user_location:
+            set_default_location(user_location)
+
         client = RealtimeClient(
             RealtimeClientOptions(
                 api_key=config.api_key,
                 model=config.model,
                 voice=config.profile.voice,
-                instructions=config.profile.instructions,
+                instructions=instructions,
                 language=config.profile.language,
                 transcription_prompt=config.profile.transcription_prompt,
                 barge_in_enabled=barge_in_enabled,
