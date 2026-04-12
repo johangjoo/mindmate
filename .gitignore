@@ -3,9 +3,12 @@
 __pycache__/
 *.pyc
 node_modules/
-dist/
-models/
-outputs/
+/dist/*
+!/dist/README.md
+/models/*
+!/models/README.md
+/outputs/*
+!/outputs/README.md
 _tmp_openWakeWord/
 settings/wakeword_training_generated/
 = in line*
