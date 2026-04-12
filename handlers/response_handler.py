@@ -88,8 +88,8 @@ def handle_response_done(event: dict) -> None:
 
     if display:
         print()
-        preview = display[:80]
-        suffix = "..." if len(display) > 80 else ""
+        preview = display[:200]
+        suffix = "..." if len(display) > 200 else ""
         print(f"[RESPONSE] Done ({status}): {preview}{suffix}")
     else:
         print(f"\n[RESPONSE] Done ({status}) - no text output")

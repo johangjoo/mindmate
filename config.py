@@ -1,4 +1,4 @@
-"""realtime_app 전체에서 공통으로 사용하는 설정값 모음."""
+"""Shared project configuration."""
 
 from __future__ import annotations
 
@@ -13,11 +13,8 @@ except ImportError:
 
 
 def _resolve_env_path() -> Path:
-    """사용할 .env 파일 경로를 고른다.
+    """Resolve the closest .env file for the current project layout."""
 
-    우선 realtime_app 폴더 안의 .env를 찾고,
-    없으면 프로젝트 루트의 .env를 사용한다.
-    """
     base_dir = Path(__file__).resolve().parent
     candidates = [
         base_dir / ".env",
@@ -50,42 +47,20 @@ DEFAULT_WEATHER_LOCATION: str = (
 RECONNECT_MAX_RETRIES: int = 3
 RECONNECT_DELAY_SEC: float = 2.0
 
-DATABASE_PATH: str = os.getenv(
-    "MINDMATE_DB_PATH",
-    str((Path(__file__).resolve().parent / "data" / "mindmate.db").resolve()),
+ROBOT_NAME: str = os.getenv("ROBOT_NAME", "MindMate").strip() or "MindMate"
+DEFAULT_USER_ID: str = (
+    os.getenv("DEFAULT_USER_ID", "user_005").strip() or "user_005"
 )
 
-REDIS_HOST: str = os.getenv("REDIS_HOST", "localhost")
-REDIS_PORT: int = int(os.getenv("REDIS_PORT", "6379"))
-MONGO_URI: str = os.getenv("MONGO_URI", "mongodb://localhost:27017")
-MONGO_DB_NAME: str = "mindmate"
-
-STM_MAX_PAIRS: int = 10
-STM_TTL: int = 3600
-
-ROBOT_NAME: str = "MindMate"
-DEFAULT_USER_ID: str = "저향쯔"
-
-# 메모리 백엔드를 어떤 저장소로 볼지 정한다.
-# - sqlite: 기존 realtime_app/db/db_helper.py
-# - remote_api: 외부 메모리 API 서버를 HTTP로 호출
-REALTIME_MEMORY_BACKEND: str = (
-    os.getenv("REALTIME_MEMORY_BACKEND", "remote_api").strip().lower() or "remote_api"
-)
-
-# 외부 메모리 API 기본 주소다.
+# MindMate always talks to the JHJ remote memory API.
 MEMORY_API_BASE_URL: str = (
     os.getenv("MEMORY_API_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/")
 )
 
-# 툴 호출이 오래 멈추지 않도록 HTTP 타임아웃을 분리한다.
 MEMORY_API_TIMEOUT_SECONDS: int = int(
     os.getenv("MEMORY_API_TIMEOUT_SECONDS", "10")
 )
 
-# 사용자의 발화가 확정되면 메모리 저장 도구를 자동으로 호출할지 정한다.
-# - true: 텍스트 입력, 음성 전사 완료 시점마다 자동 저장
-# - false: 모델이 tool call을 했을 때만 저장
 AUTO_SAVE_USER_UTTERANCES: bool = (
     os.getenv("AUTO_SAVE_USER_UTTERANCES", "true").strip().lower()
     not in {"0", "false", "no", "off"}

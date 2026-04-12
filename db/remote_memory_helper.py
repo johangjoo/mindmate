@@ -1,10 +1,9 @@
-"""원격 메모리 API를 JHJ 서버 확정 스키마 그대로 호출하는 헬퍼.
+"""원격 메모리 API 엔드포인트를 직접 호출하는 헬퍼.
 
-이 모듈은 `mindmate/realtime_app`가 로컬 DB 파일 대신
-외부 FastAPI 서버의 엔드포인트를 직접 사용하도록 만든다.
+이 모듈은 로컬 DB 파일 대신 외부 FastAPI 서버의 엔드포인트를 사용한다.
 
 중요한 원칙
-1. 함수 이름과 주요 인자는 JHJ 서버 엔드포인트 의미와 맞춘다.
+1. 함수 이름과 주요 인자는 원격 메모리 API의 의미와 맞춘다.
 2. 응답 형태도 가능한 한 서버 응답을 그대로 돌려준다.
 3. 클라이언트 편의를 위해 `user_id` 자리에 `user_name`을 넣어도
    내부에서 사용자 목록을 조회해 실제 `user_id`로 해석해 준다.
@@ -153,7 +152,7 @@ def create_user_profile(
     living_info: str | None = None,
     location: str | None = None,
 ) -> dict[str, Any]:
-    """`POST /users` 스키마 그대로 새 사용자 프로필을 생성한다."""
+    """원격 메모리 API의 `POST /users` 형식으로 새 사용자 프로필을 생성한다."""
 
     payload = {
         "user_name": user_name,

@@ -1,7 +1,7 @@
-"""프로필, 대화 요약, 원문 메시지 저장을 위한 로컬 도구 모음.
+"""프로필, 대화 원문, diary, task 처리를 위한 로컬 도구 모음.
 
 이 파일은 Realtime 모델이 직접 호출할 수 있는 함수 목록을 정의한다.
-실제 데이터 저장과 조회는 `db_helper.py`에 맡기고,
+실제 데이터 저장과 조회는 DB helper 계층에 맡기고,
 여기서는 모델이 이해하기 쉬운 이름과 입력 형식으로 감싸는 역할을 한다.
 """
 
@@ -390,17 +390,11 @@ def _db() -> tuple[Any, str]:
     - remote_api: 외부 메모리 API용 helper 사용
     """
     try:
-        from .config import DEFAULT_USER_ID, REALTIME_MEMORY_BACKEND
-        if REALTIME_MEMORY_BACKEND == "remote_api":
-            from .db import remote_memory_helper as db_helper
-        else:
-            from .db import db_helper
+        from .config import DEFAULT_USER_ID
+        from .db import remote_memory_helper as db_helper
     except ImportError:
-        from config import DEFAULT_USER_ID, REALTIME_MEMORY_BACKEND
-        if REALTIME_MEMORY_BACKEND == "remote_api":
-            from db import remote_memory_helper as db_helper
-        else:
-            from db import db_helper
+        from config import DEFAULT_USER_ID
+        from db import remote_memory_helper as db_helper
     return db_helper, DEFAULT_USER_ID
 
 
@@ -657,7 +651,7 @@ def create_user_profile(
     living_info: str | None = None,
     location: str | None = None,
 ) -> dict[str, Any]:
-    """JHJ 서버의 `POST /users` 스키마 그대로 새 사용자를 만든다."""
+    """원격 메모리 API의 `POST /users` 스키마에 맞춰 새 사용자를 만든다."""
     try:
         db_helper, _ = _db()
         user = db_helper.create_user_profile(
