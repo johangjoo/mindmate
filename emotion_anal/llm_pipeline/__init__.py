@@ -9,6 +9,7 @@ from emotion_anal.llm_pipeline.service import (
     analyze_daily_transcript_from_server,
     analyze_transcript,
     generate_weekly_report,
+    save_emotion_analysis_to_server,
 )
 
 __all__ = [
@@ -18,4 +19,5 @@ __all__ = [
     "analyze_daily_transcript_from_server",
     "analyze_transcript",
     "generate_weekly_report",
+    "save_emotion_analysis_to_server",
 ]

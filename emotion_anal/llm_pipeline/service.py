@@ -75,6 +75,31 @@ def analyze_daily_transcript_from_server(
     return analyze_daily_transcript(raw_text, record_date=interaction_date)
 
 
+def save_emotion_analysis_to_server(
+    result: DailyEmotionAnalysisResult | WeeklyReportResult,
+    *,
+    server_base_url: str | None = None,
+    user_id: str | None = None,
+) -> dict[str, object]:
+    # day/week 결과를 서버 emotion-analyses 저장 API 형식으로 전송한다.
+    if server_base_url and user_id:
+        config = MemoryServerConfig(
+            base_url=server_base_url.rstrip("/"),
+            user_id=user_id,
+        )
+    else:
+        config = MemoryServerConfig.from_env()
+
+    server_client = MemoryServerClient(config)
+    return server_client.create_emotion_analysis(
+        period_type=result.period_type,
+        period_key=result.period_key,
+        summary=result.summary,
+        emotion_overview=result.emotion_overview,
+        actions=result.actions,
+    )
+
+
 def generate_weekly_report(
     daily_results: list[DailyEmotionAnalysisResult],
     *,

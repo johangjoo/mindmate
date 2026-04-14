@@ -16,6 +16,7 @@ from emotion_anal.llm_pipeline.service import (
     analyze_daily_transcript,
     analyze_daily_transcript_from_server,
     generate_weekly_report,
+    save_emotion_analysis_to_server,
 )
 
 
@@ -35,6 +36,7 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--output-path", help="분석 결과 JSON 저장 경로")
     parser.add_argument("--date", help="daily 모드에서 사용할 날짜")
     parser.add_argument("--from-server", action="store_true", help="daily 입력을 메모리 서버에서 조회")
+    parser.add_argument("--post-to-server", action="store_true", help="생성 결과를 메모리 서버에 저장")
     parser.add_argument("--server-base-url", help="메모리 서버 base URL. 생략 시 MINDMATE_SERVER_URL 사용")
     parser.add_argument("--user-id", help="메모리 서버 user_id. 생략 시 MINDMATE_USER_ID 사용")
     parser.add_argument("--week-start", help="weekly 모드 시작일")
@@ -100,6 +102,17 @@ def main() -> None:
         result_payload = run_daily_mode(args)
     else:
         result_payload = run_weekly_mode(args)
+
+    if args.post_to_server:
+        if args.mode == "daily":
+            result_obj = DailyEmotionAnalysisResult.from_dict(result_payload)
+        else:
+            result_obj = WeeklyReportResult.from_dict(result_payload)
+        save_emotion_analysis_to_server(
+            result_obj,
+            server_base_url=args.server_base_url,
+            user_id=args.user_id,
+        )
 
     output = json.dumps(result_payload, ensure_ascii=False, indent=2)
     if args.output_path:

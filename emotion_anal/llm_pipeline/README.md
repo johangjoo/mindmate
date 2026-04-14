@@ -83,12 +83,14 @@ emotion_anal/llm_pipeline/
 - 서버 전사문 조회 후 daily 분석
 - weekly 행동 추천 생성
 - weekly의 `period_key`를 `YYYY-Www` 형식으로 생성
+- 생성된 day/week 결과를 서버 저장 API로 전송
 
 ### `run_analysis.py`
 
 - CLI 진입점
 - `--mode daily|weekly` 지원
 - `--from-server`로 서버 저장 전사문을 직접 읽어 daily 분석 가능
+- `--post-to-server`로 생성 결과를 바로 서버에 저장 가능
 
 ### `run_sample_flow.py`
 
@@ -117,7 +119,7 @@ emotion_anal/llm_pipeline/
   "period_key": "2026-W15",
   "summary": "이번 주는 불안과 마음의 무거움이 반복되며 회복이 필요한 흐름으로 보인다.",
   "emotion_overview": "긴장과 걱정이 주간 전반에 이어졌고, 중간중간 감정 에너지가 내려가는 날도 함께 나타났다.",
-  "actions": "1. 잠들기 전에 다음 날 해야 할 일 3가지만 짧게 적어보기\\n2. 주말 오전에 10분 정도 가볍게 바깥을 걸어보기"
+  "actions": "잠들기 전에 다음 날 해야 할 일 3가지만 짧게 적어보기, 주말 오전에 10분 정도 가볍게 바깥을 걸어보기"
 }
 ```
 

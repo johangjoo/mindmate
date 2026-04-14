@@ -61,6 +61,27 @@ class MemoryServerClient:
             raise RuntimeError(f"{interaction_date} 날짜의 conversation_text가 비어 있음.")
         return conversation_text
 
+    def create_emotion_analysis(
+        self,
+        *,
+        period_type: str,
+        period_key: str,
+        summary: str,
+        emotion_overview: str,
+        actions: str | None,
+    ) -> dict[str, Any]:
+        payload = {
+            "period_type": period_type,
+            "period_key": period_key,
+            "summary": summary,
+            "emotion_overview": emotion_overview,
+            "actions": actions,
+        }
+        return self._post_json(
+            f"{self.config.base_url}/users/{self.config.user_id}/emotion-analyses",
+            payload,
+        )
+
     def _get_json(self, url: str) -> Any:
         req = request.Request(
             url=url,
@@ -81,3 +102,30 @@ class MemoryServerClient:
             raise RuntimeError(f"메모리 서버 연결 실패: {exc.reason}") from exc
 
         return json.loads(body)
+
+    def _post_json(self, url: str, payload: dict[str, object]) -> dict[str, Any]:
+        data = json.dumps(payload).encode("utf-8")
+        req = request.Request(
+            url=url,
+            data=data,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "User-Agent": "MindmateLLMPipeline/1.0",
+            },
+            method="POST",
+        )
+
+        try:
+            with request.urlopen(req, timeout=self.config.timeout_seconds) as response:
+                body = response.read().decode("utf-8")
+        except error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", errors="ignore")
+            raise RuntimeError(f"메모리 서버 저장 실패: HTTP {exc.code} - {detail}") from exc
+        except error.URLError as exc:
+            raise RuntimeError(f"메모리 서버 연결 실패: {exc.reason}") from exc
+
+        result = json.loads(body)
+        if not isinstance(result, dict):
+            raise RuntimeError("메모리 서버가 객체 형식이 아닌 JSON 응답을 반환함.")
+        return result
