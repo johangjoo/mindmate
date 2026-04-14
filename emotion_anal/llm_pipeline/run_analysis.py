@@ -14,19 +14,19 @@ if __package__ in {None, ""}:
 from emotion_anal.llm_pipeline.schemas import DailyEmotionAnalysisResult, WeeklyReportResult
 from emotion_anal.llm_pipeline.service import (
     analyze_daily_transcript,
-    generate_monthly_reflection,
+    analyze_daily_transcript_from_server,
     generate_weekly_report,
 )
 
 
 def parse_args() -> argparse.Namespace:
-    # 하나의 CLI에서 daily/weekly/monthly 세 모드를 모두 다룬다.
+    # 하나의 CLI에서 daily/weekly 두 모드를 모두 다룬다.
     parser = argparse.ArgumentParser(
-        description="LLM API를 사용해 daily/weekly/monthly 감정 리포트를 생성한다."
+        description="LLM API를 사용해 daily/weekly 감정 리포트를 생성한다."
     )
     parser.add_argument(
         "--mode",
-        choices=["daily", "weekly", "monthly"],
+        choices=["daily", "weekly"],
         default="daily",
         help="실행 모드",
     )
@@ -34,9 +34,11 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--input-path", help="입력 텍스트 또는 JSON 파일 경로")
     parser.add_argument("--output-path", help="분석 결과 JSON 저장 경로")
     parser.add_argument("--date", help="daily 모드에서 사용할 날짜")
+    parser.add_argument("--from-server", action="store_true", help="daily 입력을 메모리 서버에서 조회")
+    parser.add_argument("--server-base-url", help="메모리 서버 base URL. 생략 시 MINDMATE_SERVER_URL 사용")
+    parser.add_argument("--user-id", help="메모리 서버 user_id. 생략 시 MINDMATE_USER_ID 사용")
     parser.add_argument("--week-start", help="weekly 모드 시작일")
     parser.add_argument("--week-end", help="weekly 모드 종료일")
-    parser.add_argument("--month", help="monthly 모드에서 사용할 YYYY-MM")
     return parser.parse_args()
 
 
@@ -50,7 +52,7 @@ def load_text_input(args: argparse.Namespace) -> str:
 
 
 def load_json_input(path: str) -> object:
-    # weekly/monthly는 하위 단계 결과 JSON 파일을 다시 읽어 상위 단계 리포트를 만든다.
+    # weekly는 하위 단계 결과 JSON 파일을 다시 읽어 상위 단계 리포트를 만든다.
     return json.loads(Path(path).read_text(encoding="utf-8"))
 
 
@@ -63,6 +65,16 @@ def ensure_list_payload(payload: object, *, mode: str) -> list[dict]:
 
 
 def run_daily_mode(args: argparse.Namespace) -> dict:
+    if args.from_server:
+        if not args.date:
+            raise ValueError("--from-server를 사용할 때는 --date가 필요함.")
+        result = analyze_daily_transcript_from_server(
+            interaction_date=args.date,
+            server_base_url=args.server_base_url,
+            user_id=args.user_id,
+        )
+        return result.to_dict()
+
     raw_text = load_text_input(args)
     result = analyze_daily_transcript(raw_text, record_date=args.date)
     return result.to_dict()
@@ -81,24 +93,13 @@ def run_weekly_mode(args: argparse.Namespace) -> dict:
     return result.to_dict()
 
 
-def run_monthly_mode(args: argparse.Namespace) -> dict:
-    if not args.input_path:
-        raise ValueError("monthly 모드에는 weekly 결과 JSON 배열이 담긴 --input-path가 필요함.")
-    payload = ensure_list_payload(load_json_input(args.input_path), mode="monthly")
-    weekly_results = [WeeklyReportResult.from_dict(item) for item in payload]
-    result = generate_monthly_reflection(weekly_results, month=args.month)
-    return result.to_dict()
-
-
 def main() -> None:
     # 모드별 실행 결과를 공통 JSON 출력 형식으로 마무리한다.
     args = parse_args()
     if args.mode == "daily":
         result_payload = run_daily_mode(args)
-    elif args.mode == "weekly":
-        result_payload = run_weekly_mode(args)
     else:
-        result_payload = run_monthly_mode(args)
+        result_payload = run_weekly_mode(args)
 
     output = json.dumps(result_payload, ensure_ascii=False, indent=2)
     if args.output_path:

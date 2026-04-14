@@ -14,7 +14,6 @@ if __package__ in {None, ""}:
 from emotion_anal.llm_pipeline.schemas import DailyEmotionAnalysisResult, WeeklyReportResult
 from emotion_anal.llm_pipeline.service import (
     analyze_daily_transcript,
-    generate_monthly_reflection,
     generate_weekly_report,
 )
 
@@ -22,7 +21,7 @@ from emotion_anal.llm_pipeline.service import (
 def parse_args() -> argparse.Namespace:
     # 샘플 입력 위치와 결과 저장 위치를 바꿔가며 재실행할 수 있게 인자를 분리한다.
     parser = argparse.ArgumentParser(
-        description="샘플 daily 입력으로 weekly/monthly 리포트까지 한 번에 생성한다."
+        description="샘플 daily 입력으로 weekly 리포트까지 한 번에 생성한다."
     )
     parser.add_argument(
         "--samples-dir",
@@ -81,12 +80,8 @@ def main() -> None:
         weekly_results.append(weekly_result)
         write_json(week_dir / "weekly_result.json", weekly_result.to_dict())
 
-    # 여러 주차 weekly 결과를 모아 월간 보고/회고를 생성한다.
+    # 여러 주차 weekly 결과를 한 파일로 모아 확인할 수 있게 저장한다.
     write_json(output_dir / "weekly_results.json", [result.to_dict() for result in weekly_results])
-
-    monthly_month = weekly_results[-1].week_end[:7]
-    monthly_result = generate_monthly_reflection(weekly_results, month=monthly_month)
-    write_json(output_dir / "monthly_result.json", monthly_result.to_dict())
 
 
 if __name__ == "__main__":

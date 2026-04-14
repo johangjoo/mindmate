@@ -2,21 +2,20 @@ from __future__ import annotations
 
 import json
 from datetime import date
+from datetime import datetime
 
-from emotion_anal.llm_pipeline.aggregation import build_monthly_aggregate, build_weekly_aggregate
+from emotion_anal.llm_pipeline.aggregation import build_weekly_aggregate
 from emotion_anal.llm_pipeline.client import LLMConfig, OpenAICompatibleClient
+from emotion_anal.llm_pipeline.memory_client import MemoryServerClient, MemoryServerConfig
 from emotion_anal.llm_pipeline.preprocess import normalize_transcript
 from emotion_anal.llm_pipeline.prompts import (
     DAILY_SYSTEM_PROMPT,
-    MONTHLY_SYSTEM_PROMPT,
     WEEKLY_SYSTEM_PROMPT,
     build_daily_user_prompt,
-    build_monthly_user_prompt,
     build_weekly_user_prompt,
 )
 from emotion_anal.llm_pipeline.schemas import (
     DailyEmotionAnalysisResult,
-    MonthlyReflectionResult,
     WeeklyReportResult,
 )
 
@@ -33,8 +32,15 @@ def _call_llm_and_parse(messages: list[dict[str, str]]) -> dict:
         raise RuntimeError(f"LLM 응답이 JSON 형식이 아님: {content}") from exc
 
 
+def build_week_period_key(date_string: str) -> str:
+    # day 키는 YYYY-MM-DD를 그대로 쓰고, week 키는 ISO week 형식으로 만든다.
+    parsed_date = datetime.strptime(date_string, "%Y-%m-%d").date()
+    iso_year, iso_week, _ = parsed_date.isocalendar()
+    return f"{iso_year}-W{iso_week:02d}"
+
+
 def analyze_daily_transcript(raw_text: str, *, record_date: str | None = None) -> DailyEmotionAnalysisResult:
-    # daily 모드는 전사문 하나에서 서술형 감정 분석과 감정 점수 분포를 만든다.
+    # daily 모드는 전사문 하나에서 저장용 요약과 감정 개요를 만든다.
     normalized_text = normalize_transcript(raw_text)
     if not normalized_text:
         raise ValueError("분석할 전사문이 비어 있음.")
@@ -46,7 +52,27 @@ def analyze_daily_transcript(raw_text: str, *, record_date: str | None = None) -
             {"role": "user", "content": build_daily_user_prompt(normalized_text)},
         ]
     )
-    return DailyEmotionAnalysisResult.from_llm_dict(payload, record_date=resolved_date)
+    return DailyEmotionAnalysisResult.from_llm_dict(payload, period_key=resolved_date)
+
+
+def analyze_daily_transcript_from_server(
+    *,
+    interaction_date: str,
+    server_base_url: str | None = None,
+    user_id: str | None = None,
+) -> DailyEmotionAnalysisResult:
+    # 서버에 저장된 하루 전사문을 읽어와 daily 분석으로 바로 넘긴다.
+    if server_base_url and user_id:
+        config = MemoryServerConfig(
+            base_url=server_base_url.rstrip("/"),
+            user_id=user_id,
+        )
+    else:
+        config = MemoryServerConfig.from_env()
+
+    server_client = MemoryServerClient(config)
+    raw_text = server_client.fetch_interaction_text(interaction_date=interaction_date)
+    return analyze_daily_transcript(raw_text, record_date=interaction_date)
 
 
 def generate_weekly_report(
@@ -55,17 +81,16 @@ def generate_weekly_report(
     week_start: str | None = None,
     week_end: str | None = None,
 ) -> WeeklyReportResult:
-    # weekly 모드는 daily 결과를 합산한 뒤, 그 집계 결과를 바탕으로 행동 추천을 생성한다.
+    # weekly 모드는 daily 결과 목록을 바탕으로 행동 추천을 생성한다.
     if not daily_results:
         raise ValueError("weekly 리포트에는 최소 1개 이상의 daily 결과가 필요함.")
 
-    sorted_results = sorted(daily_results, key=lambda item: item.date)
-    resolved_week_start = week_start or sorted_results[0].date
-    resolved_week_end = week_end or sorted_results[-1].date
+    sorted_results = sorted(daily_results, key=lambda item: item.period_key)
+    resolved_week_start = week_start or sorted_results[0].period_key
+    weekly_period_key = build_week_period_key(resolved_week_start)
     weekly_payload = build_weekly_aggregate(
         sorted_results,
-        week_start=resolved_week_start,
-        week_end=resolved_week_end,
+        period_key=weekly_period_key,
     )
 
     llm_output = _call_llm_and_parse(
@@ -77,44 +102,7 @@ def generate_weekly_report(
 
     return WeeklyReportResult.from_llm_dict(
         llm_output,
-        week_start=resolved_week_start,
-        week_end=resolved_week_end,
-        emotion_totals=weekly_payload["emotion_totals"],
-        top_emotions=weekly_payload["top_emotions"],
-        is_mixed=weekly_payload["is_mixed"],
-        total_days=weekly_payload["total_days"],
-        daily_summaries=weekly_payload["daily_summaries"],
-    )
-
-
-def generate_monthly_reflection(
-    weekly_results: list[WeeklyReportResult],
-    *,
-    month: str | None = None,
-) -> MonthlyReflectionResult:
-    # monthly 모드는 weekly 결과를 합산해 감정 보고와 회고 문장을 생성한다.
-    if not weekly_results:
-        raise ValueError("monthly 리포트에는 최소 1개 이상의 weekly 결과가 필요함.")
-
-    sorted_results = sorted(weekly_results, key=lambda item: item.week_start)
-    resolved_month = month or sorted_results[-1].week_end[:7]
-    monthly_payload = build_monthly_aggregate(sorted_results, month=resolved_month)
-
-    llm_output = _call_llm_and_parse(
-        [
-            {"role": "system", "content": MONTHLY_SYSTEM_PROMPT},
-            {"role": "user", "content": build_monthly_user_prompt(monthly_payload)},
-        ]
-    )
-
-    return MonthlyReflectionResult.from_llm_dict(
-        llm_output,
-        month=resolved_month,
-        emotion_totals=monthly_payload["emotion_totals"],
-        top_emotions=monthly_payload["top_emotions"],
-        is_mixed=monthly_payload["is_mixed"],
-        total_weeks=monthly_payload["total_weeks"],
-        weekly_summaries=monthly_payload["weekly_summaries"],
+        period_key=weekly_period_key,
     )
 
 
