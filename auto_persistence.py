@@ -1,4 +1,4 @@
-"""사용자 발화를 메모리 저장소에 자동으로 남기는 도우미."""
+"""사용자 발화를 메모리 저장소에 자동 저장하는 보조 모듈."""
 
 from __future__ import annotations
 
@@ -15,26 +15,23 @@ else:
 
 
 def _resolve_user_id(user_id: str | None) -> str:
-    """빈 사용자 식별자는 기본 사용자 ID로 바꾼다."""
-
+    """비어 있는 사용자 ID는 기본 사용자 ID로 채운다."""
     value = (user_id or "").strip()
     return value or DEFAULT_USER_ID
 
 
 def _resolve_interaction_date(interaction_date: str | None) -> str:
-    """interaction_date가 없으면 오늘 날짜를 사용한다."""
-
+    """날짜가 비어 있으면 오늘 날짜를 사용한다."""
     value = (interaction_date or "").strip()
     return value or date.today().isoformat()
 
 
 def _ensure_user_profile(user_id: str) -> None:
-    """자동 저장 전에 기본 사용자 프로필이 반드시 있도록 맞춘다.
+    """자동 저장 전에 최소한의 사용자 프로필이 존재하도록 맞춘다.
 
-    원격 메모리 API는 기존 사용자가 있어야 `ingest_text`를 받을 수 있으므로,
-    아직 사용자가 없다면 같은 문자열을 user_name으로 사용해 최소 프로필을 만든다.
+    메모리 API는 대화 저장 시 사용자 프로필이 이미 있어야 하므로,
+    아직 없는 경우에는 user_id를 이름으로 삼아 기본 프로필을 먼저 만든다.
     """
-
     profile_result = local_tools.get_user_profile(user_id=user_id)
     if profile_result.get("ok") and profile_result.get("user"):
         return
@@ -43,8 +40,7 @@ def _ensure_user_profile(user_id: str) -> None:
     if create_result.get("ok"):
         return
 
-    # 동시에 여러 저장 스레드가 처음 실행되면 한쪽은 생성 실패처럼 보일 수 있어서,
-    # 마지막으로 한 번 더 조회해 실제로 생성되었는지 확인한다.
+    # 동시 저장이 겹치면 이미 다른 스레드가 프로필을 만들었을 수도 있으니 한 번 더 확인한다.
     retry_result = local_tools.get_user_profile(user_id=user_id)
     if retry_result.get("ok") and retry_result.get("user"):
         return
@@ -60,13 +56,12 @@ def persist_user_utterance_now(
     interaction_date: str | None = None,
     source: str = "unknown",
 ) -> dict[str, Any]:
-    """사용자 발화 1건을 즉시 저장한다.
+    """사용자 발화 한 건을 즉시 저장한다.
 
-    이 함수는 실제 저장 작업을 담당하는 동기 함수다.
-    네트워크 호출이 포함될 수 있으므로, 이벤트 핸들러에서는
-    `schedule_user_utterance_save()`를 통해 백그라운드에서 실행하는 쪽을 권장한다.
+    이 함수는 실제 저장 작업을 수행하는 동기 함수다.
+    이벤트 핸들러처럼 응답 속도가 중요한 곳에서는
+    `schedule_user_utterance_save()`를 통해 백그라운드 스레드로 실행하는 편이 안전하다.
     """
-
     normalized_text = str(text or "").strip()
     if not normalized_text:
         return {"ok": False, "skipped": True, "reason": "empty_text"}
@@ -114,8 +109,7 @@ def schedule_user_utterance_save(
     interaction_date: str | None = None,
     source: str = "unknown",
 ) -> threading.Thread | None:
-    """사용자 발화 저장을 백그라운드 스레드로 예약한다."""
-
+    """사용자 발화 저장 작업을 백그라운드 스레드로 예약한다."""
     if not AUTO_SAVE_USER_UTTERANCES:
         return None
 

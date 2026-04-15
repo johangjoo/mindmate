@@ -1,8 +1,9 @@
-"""모델이 요청한 로컬 function call을 실제 파이썬 함수로 실행한다."""
+"""모델이 요청한 function call을 로컬 Python 함수로 실행하는 핸들러."""
 
 from __future__ import annotations
 
 import json
+import threading
 from typing import Any
 
 if __package__ and "." in __package__:
@@ -17,7 +18,7 @@ else:
 
 @on("response.done")
 def handle_function_calls(event: dict) -> None:
-    """응답 안에 function_call 항목이 있으면 차례대로 실행한다."""
+    """응답이 끝났을 때 function_call 항목이 있으면 백그라운드에서 처리한다."""
     response = event.get("response", {})
     outputs: list[dict[str, Any]] = response.get("output", [])
     function_calls = [item for item in outputs if item.get("type") == "function_call"]
@@ -25,17 +26,29 @@ def handle_function_calls(event: dict) -> None:
         return
 
     print(f"[FUNC_CALL] Processing {len(function_calls)} function call(s)")
+
+    # 로컬 도구 실행은 네트워크 응답보다 느릴 수 있으므로 WebSocket 콜백 스레드를 막지 않게 분리한다.
+    threading.Thread(
+        target=_process_function_calls,
+        args=(function_calls,),
+        daemon=True,
+        name="FunctionCallWorker",
+    ).start()
+
+
+def _process_function_calls(function_calls: list[dict[str, Any]]) -> None:
+    """여러 function call을 순서대로 실행한 뒤 후속 응답 생성을 요청한다."""
     for fc in function_calls:
         _process_single_function_call(fc)
 
-    # 함수 실행 결과를 모델이 다시 읽고 최종 답변을 만들도록 한 번 더 응답 생성을 요청한다.
+    # function_call_output들을 모두 보낸 뒤 모델이 최종 자연어 응답을 만들 수 있게 response.create를 보낸다.
     send_event({"type": "response.create"})
     session_state.reset_response()
     session_state.is_responding = True
 
 
 def _process_single_function_call(fc: dict[str, Any]) -> None:
-    """function_call 하나를 파싱해서 실행하고 결과를 서버로 돌려준다."""
+    """function_call 하나를 파싱하고 실행한 뒤 결과를 다시 서버로 보낸다."""
     tool_name = str(fc.get("name", ""))
     call_id = str(fc.get("call_id", ""))
     raw_arguments = fc.get("arguments", "{}")

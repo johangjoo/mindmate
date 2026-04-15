@@ -281,6 +281,134 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "type": "function",
+        "name": "create_calendar_event",
+        "description": (
+            "?쇱젙 ?쒕ぉ怨?ISO 8601 ?쒓컙 ?뺣낫瑜??뚮젮?쒕㈃ "
+            "援ъ??붿쓣 ?띿씠?먯? 異붽??쒕떎."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "summary": {
+                    "type": "string",
+                    "description": "?쇱젙 ?쒕ぉ?대떎.",
+                },
+                "start_time": {
+                    "type": "string",
+                    "description": "?쇱젙 ?쒖옉 ?쒓컙??ISO 8601 ?뺤떇?대떎. ?덉떆: 2026-04-13T15:00:00",
+                },
+                "end_time": {
+                    "type": "string",
+                    "description": "?쇱젙 醫낅즺 ?쒓컙??ISO 8601 ?뺤떇?대떎. 鍮꾩슦硫?湲곕낯 湲몄씠瑜??ъ슜?쒕떎.",
+                },
+                "description": {
+                    "type": "string",
+                    "description": "?쇱젙 ?곸꽭 ?ㅻ챸?대떎.",
+                },
+                "location": {
+                    "type": "string",
+                    "description": "?쇱젙 ?옣?뚯? ?대떎.",
+                },
+                "calendar_id": {
+                    "type": "string",
+                    "description": "鍮꾩슦硫?湲곕낯 ?ㅻ뜑由ы꽌(primary)瑜??ъ슜?쒕떎.",
+                },
+            },
+            "required": ["summary", "start_time"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "list_calendar_events",
+        "description": "구글 캘린더 일정을 조회한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "calendar_id": {
+                    "type": "string",
+                    "description": "조회할 캘린더 ID다. 비우면 primary를 사용한다.",
+                },
+                "start_time": {
+                    "type": "string",
+                    "description": "조회 시작 시각이다. ISO 8601 형식 예: 2026-04-17T00:00:00",
+                },
+                "end_time": {
+                    "type": "string",
+                    "description": "조회 종료 시각이다. ISO 8601 형식 예: 2026-04-18T00:00:00",
+                },
+                "query": {
+                    "type": "string",
+                    "description": "제목이나 설명에 대한 검색어다.",
+                },
+                "max_results": {
+                    "type": "integer",
+                    "description": "최대 조회 개수다.",
+                    "default": 10,
+                },
+            },
+            "required": [],
+        },
+    },
+    {
+        "type": "function",
+        "name": "update_calendar_event",
+        "description": "구글 캘린더의 기존 일정을 수정한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "event_id": {
+                    "type": "string",
+                    "description": "수정할 일정의 event id다.",
+                },
+                "calendar_id": {
+                    "type": "string",
+                    "description": "캘린더 ID다. 비우면 primary를 사용한다.",
+                },
+                "summary": {
+                    "type": "string",
+                    "description": "새 일정 제목이다.",
+                },
+                "start_time": {
+                    "type": "string",
+                    "description": "새 시작 시각이다. ISO 8601 형식 예: 2026-04-17T09:00:00",
+                },
+                "end_time": {
+                    "type": "string",
+                    "description": "새 종료 시각이다. ISO 8601 형식 예: 2026-04-17T12:00:00",
+                },
+                "description": {
+                    "type": "string",
+                    "description": "새 설명이다. 빈 문자열이면 제거한다.",
+                },
+                "location": {
+                    "type": "string",
+                    "description": "새 장소다. 빈 문자열이면 제거한다.",
+                },
+            },
+            "required": ["event_id"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "delete_calendar_event",
+        "description": "구글 캘린더의 기존 일정을 삭제한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "event_id": {
+                    "type": "string",
+                    "description": "삭제할 일정의 event id다.",
+                },
+                "calendar_id": {
+                    "type": "string",
+                    "description": "캘린더 ID다. 비우면 primary를 사용한다.",
+                },
+            },
+            "required": ["event_id"],
+        },
+    },
+    {
+        "type": "function",
         "name": "get_sensor_data",
         "description": "온도, 습도, 조도 같은 센서 값을 읽어 온다.",
         "parameters": {
@@ -833,6 +961,118 @@ def get_user_context(
         return {"ok": True, "context": context}
     except Exception as exc:
         print(f"[FUNC_CALL] get_user_context error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("create_calendar_event")
+def create_calendar_event(
+    summary: str,
+    start_time: str,
+    end_time: str | None = None,
+    description: str | None = None,
+    location: str | None = None,
+    calendar_id: str | None = None,
+) -> dict[str, Any]:
+    """援ъ??붿쓣 ?띿씠?먯? 異붽??쒕떎."""
+    try:
+        if __package__:
+            from . import google_calendar_helper
+        else:
+            import google_calendar_helper
+
+        event = google_calendar_helper.create_calendar_event(
+            summary=summary,
+            start_time=start_time,
+            end_time=end_time,
+            description=description,
+            location=location,
+            calendar_id=calendar_id,
+        )
+        return {"ok": True, "event": event}
+    except Exception as exc:
+        print(f"[FUNC_CALL] create_calendar_event error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("list_calendar_events")
+def list_calendar_events(
+    calendar_id: str | None = None,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    query: str | None = None,
+    max_results: int = 10,
+) -> dict[str, Any]:
+    """구글 캘린더 일정을 조회한다."""
+    try:
+        if __package__:
+            from . import google_calendar_helper
+        else:
+            import google_calendar_helper
+
+        result = google_calendar_helper.list_calendar_events(
+            calendar_id=calendar_id,
+            start_time=start_time,
+            end_time=end_time,
+            query=query,
+            max_results=max_results,
+        )
+        return {"ok": True, **result}
+    except Exception as exc:
+        print(f"[FUNC_CALL] list_calendar_events error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("update_calendar_event")
+def update_calendar_event(
+    event_id: str,
+    calendar_id: str | None = None,
+    summary: str | None = None,
+    start_time: str | None = None,
+    end_time: str | None = None,
+    description: str | None = None,
+    location: str | None = None,
+) -> dict[str, Any]:
+    """구글 캘린더 기존 일정을 수정한다."""
+    try:
+        if __package__:
+            from . import google_calendar_helper
+        else:
+            import google_calendar_helper
+
+        event = google_calendar_helper.update_calendar_event(
+            event_id=event_id,
+            calendar_id=calendar_id,
+            summary=summary,
+            start_time=start_time,
+            end_time=end_time,
+            description=description,
+            location=location,
+        )
+        return {"ok": True, "event": event}
+    except Exception as exc:
+        print(f"[FUNC_CALL] update_calendar_event error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("delete_calendar_event")
+def delete_calendar_event(
+    event_id: str,
+    calendar_id: str | None = None,
+) -> dict[str, Any]:
+    """구글 캘린더 기존 일정을 삭제한다."""
+    try:
+        if __package__:
+            from . import google_calendar_helper
+        else:
+            import google_calendar_helper
+
+        result = google_calendar_helper.delete_calendar_event(
+            event_id=event_id,
+            calendar_id=calendar_id,
+        )
+        return {"ok": True, **result}
+    except Exception as exc:
+        print(f"[FUNC_CALL] delete_calendar_event error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 

@@ -1,5 +1,16 @@
-﻿venv/
+venv/
 __pycache__/
 *.pyc
 .vscode/
+
+# 로컬 환경 변수 파일
 .env
+.env.*
+
+# 구글 캘린더 OAuth 비밀 정보와 사용자 토큰
+credentials.json
+google_calendar_token.json
+token.json
+client_secret*.json
+*_credentials.json
+*_token.json

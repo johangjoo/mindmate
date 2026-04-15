@@ -1,4 +1,4 @@
-"""세션 생성과 세션 업데이트 관련 이벤트를 처리한다."""
+"""session.created / session.updated 이벤트를 처리하는 핸들러."""
 
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ else:
 
 @on("session.created")
 def handle_session_created(event: dict) -> None:
-    """세션이 처음 만들어졌을 때 기본 상태를 저장한다."""
+    """세션이 처음 생성되면 기본 연결 상태를 초기화한다."""
     session = event.get("session", {})
     session_state.session_id = session.get("id", "unknown")
     session_state.is_connected = True
@@ -24,7 +24,7 @@ def handle_session_created(event: dict) -> None:
 
 @on("session.updated")
 def handle_session_updated(event: dict) -> None:
-    """세션 설정이 반영되면 준비 완료 상태로 바꾼다."""
+    """세션 설정이 서버에 반영되면 준비 완료 상태로 바꾼다."""
     session = event.get("session", {})
     tools = session.get("tools", [])
     modalities = session.get("modalities", session.get("output_modalities", []))

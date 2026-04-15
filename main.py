@@ -1,4 +1,4 @@
-"""텍스트 기반 realtime 앱을 실행하는 진입점."""
+"""텍스트 기반 MindMate 클라이언트를 실행하는 진입점."""
 
 from __future__ import annotations
 
@@ -19,14 +19,15 @@ else:
 
 
 def _check_api_key() -> None:
-    """API 키가 없으면 프로그램을 시작하지 않는다."""
+    """필수 환경 변수인 OPENAI_API_KEY가 있는지 확인한다."""
     if not API_KEY:
         print("[MAIN] OPENAI_API_KEY is not set.")
         sys.exit(1)
 
 
 def _setup_signal_handler(client: RealtimeClient) -> None:
-    """Ctrl+C를 눌렀을 때 연결을 정리하고 종료하도록 만든다."""
+    """Ctrl+C가 들어오면 WebSocket을 정리하고 프로그램을 종료한다."""
+
     def _shutdown(sig, frame) -> None:
         print("\n[MAIN] Shutting down...")
         client.close()
@@ -36,8 +37,13 @@ def _setup_signal_handler(client: RealtimeClient) -> None:
 
 
 def _submit_user_input(user_input: str) -> None:
-    """텍스트 입력 1건을 서버로 보내고 자동 저장도 함께 예약한다."""
+    """사용자 텍스트 입력 한 건을 Realtime API로 보낸다.
 
+    여기서 하는 일은 세 가지다.
+    1. 사용자 메시지를 Realtime API에 전송한다.
+    2. 같은 내용을 메모리 저장용 background thread에 넘긴다.
+    3. 모델 응답 생성을 요청한다.
+    """
     send_event(
         {
             "type": "conversation.item.create",
@@ -49,18 +55,16 @@ def _submit_user_input(user_input: str) -> None:
         }
     )
 
-    # DB 저장은 네트워크 지연이 생길 수 있어 백그라운드 스레드로 넘긴다.
+    # 메모리 저장은 응답 속도를 막지 않도록 백그라운드에서 처리한다.
     schedule_user_utterance_save(user_input, source="text_input")
 
-    # 방금 보낸 입력을 바탕으로 응답 생성을 요청한다.
-    # 응답 시작 이벤트가 아주 잠깐 늦게 와도 프롬프트가 먼저 다시 뜨지 않도록
-    # 여기서 먼저 응답 대기 상태를 켜 둔다.
+    # 곧 응답이 시작될 예정이므로 상태를 먼저 응답 대기 상태로 바꾼다.
     session_state.is_responding = True
     send_event({"type": "response.create"})
 
 
 def main() -> None:
-    """프로그램 시작부터 사용자 입력 루프까지 전체 흐름을 실행한다."""
+    """콘솔 입력 루프를 돌면서 Realtime 세션과 대화한다."""
     _check_api_key()
 
     print("[MAIN] Starting MindMate realtime client")
@@ -73,6 +77,7 @@ def main() -> None:
         client.connect()
         if not session_state.session_ready_event.wait(timeout=10):
             raise TimeoutError("[MAIN] Timed out waiting for session.updated")
+
         print("[MAIN] Connected. Type a message, or enter 'q' to quit.")
 
         while True:
@@ -90,7 +95,8 @@ def main() -> None:
 
             timeout = 15.0
             elapsed = 0.0
-            # 응답이 끝날 때까지 잠깐 기다린 뒤 다음 입력을 받는다.
+
+            # 현재 응답이 끝날 때까지 잠깐 기다린 뒤 다음 입력을 받는다.
             while session_state.is_responding and elapsed < timeout:
                 time.sleep(0.1)
                 elapsed += 0.1

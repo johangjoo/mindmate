@@ -1,4 +1,4 @@
-"""텍스트, 오디오, 전사 결과 등 응답 이벤트를 누적하고 출력한다."""
+"""텍스트, 오디오, 전사 관련 응답 이벤트를 누적하고 출력하는 핸들러."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ else:
 
 @on("response.created")
 def handle_response_created(event: dict) -> None:
-    """새 응답이 시작되면 누적 버퍼를 비우고 상태를 초기화한다."""
+    """새 응답이 시작되면 이전 응답 버퍼를 비우고 상태를 초기화한다."""
     response = event.get("response", {})
     session_state.is_responding = True
     session_state.current_response_id = response.get("id")
@@ -28,7 +28,7 @@ def handle_response_created(event: dict) -> None:
 
 @on("response.output_text.delta")
 def handle_text_delta(event: dict) -> None:
-    """조금씩 도착하는 텍스트 응답 조각을 저장하고 바로 출력한다."""
+    """스트리밍 텍스트 조각을 누적하고 콘솔에 바로 출력한다."""
     delta = str(event.get("delta", ""))
     if delta:
         session_state.accumulated_text.append(delta)
@@ -38,7 +38,7 @@ def handle_text_delta(event: dict) -> None:
 @on("response.audio_transcript.delta")
 @on("response.output_audio_transcript.delta")
 def handle_transcript_delta(event: dict) -> None:
-    """오디오 응답의 자막 조각을 저장하고 바로 출력한다."""
+    """스트리밍 음성 전사 조각을 누적하고 콘솔에 바로 출력한다."""
     delta = str(event.get("delta", ""))
     if delta:
         session_state.accumulated_transcript.append(delta)
@@ -48,7 +48,7 @@ def handle_transcript_delta(event: dict) -> None:
 @on("response.audio_transcript.done")
 @on("response.output_audio_transcript.done")
 def handle_transcript_done(event: dict) -> None:
-    """전사 완료 이벤트에서 최종 문장을 보정 저장한다."""
+    """전사가 한 번에 완성되어 들어온 경우를 대비해 최종 전사본을 보정한다."""
     transcript = str(event.get("transcript", "")).strip()
     if transcript and not session_state.accumulated_transcript:
         session_state.accumulated_transcript.append(transcript)
@@ -73,13 +73,13 @@ def handle_audio_delta(event: dict) -> None:
 
 @on("response.done")
 def handle_response_done(event: dict) -> None:
-    """응답이 끝나면 누적된 결과를 요약 출력하고 상태를 정리한다."""
+    """응답이 끝나면 누적 결과를 요약 출력하고 상태를 정리한다."""
     response = event.get("response", {})
     status = response.get("status", "unknown")
     outputs = response.get("output", [])
     has_function_call = any(item.get("type") == "function_call" for item in outputs)
     if has_function_call:
-        # function_call이 있으면 실제 종료 처리는 function_call_handler가 이어서 맡는다.
+        # function call이 있으면 실제 마무리 처리는 function_call_handler가 이어서 담당한다.
         return
 
     full_text = session_state.get_full_text()
@@ -99,12 +99,12 @@ def handle_response_done(event: dict) -> None:
 
 @on("conversation.item.input_audio_transcription.completed")
 def handle_user_transcription(event: dict) -> None:
-    """사용자가 말한 내용이 문자로 변환되면 로그로 보여준다."""
+    """사용자 음성 전사가 끝나면 콘솔에 보여주고 자동 저장도 예약한다."""
     transcript = str(event.get("transcript", "")).strip()
     if transcript:
         print(f"[USER] {transcript}")
-        # 음성 전사 완료 시점이 실제 사용자 발화가 확정된 순간이므로
-        # 이때 메모리 API의 ingest_text를 자동으로 호출해 하루치 원문에 누적한다.
+
+        # 사용자가 실제로 말한 내용이 확정된 시점이므로 메모리 저장 대상으로 삼는다.
         schedule_user_utterance_save(
             transcript,
             source="input_audio_transcription.completed",

@@ -1,4 +1,4 @@
-"""핸들러 모듈을 import해서 이벤트 등록이 일어나도록 만든다."""
+"""핸들러 모듈을 import 해서 이벤트 데코레이터 등록이 실행되게 만든다."""
 
 from __future__ import annotations
 
