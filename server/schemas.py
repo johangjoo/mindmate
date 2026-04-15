@@ -62,6 +62,14 @@ class UserProfileCreate(BaseModel):
         description="주요 거주 지역 또는 도시명. 날씨 조회 기본값으로도 사용됩니다. 선택 사항. (`location`)",
         examples=["경기도 안산시"],
     )
+    habit: str | None = Field(
+        default=None,
+        description=(
+            "평소 취미·생활 습관 요약. 감정 분석 결과의 action 추천 시 개인화에 사용됩니다. "
+            "선택 사항. (`habit`)"
+        ),
+        examples=["주말에 등산하거나 유튜브로 요리 영상 보는 걸 좋아함."],
+    )
 
     model_config = {
         "json_schema_extra": {
@@ -74,6 +82,7 @@ class UserProfileCreate(BaseModel):
                 "job": "대학생",
                 "living_info": "가족과 함께 거주 중인 4학년 대학생.",
                 "location": "경기도 안산시",
+                "habit": "주말에 등산하거나 유튜브로 요리 영상 보는 걸 좋아함.",
             }
         }
     }
@@ -247,7 +256,19 @@ class UserProfileResponse(BaseModel):
     job: str | None = Field(default=None, description="직업. (`job`)")
     living_info: str | None = Field(default=None, description="거주 환경. (`living_info`)")
     location: str | None = Field(default=None, description="거주 지역. (`location`)")
+    habit: str | None = Field(default=None, description="취미·생활 습관. (`habit`)")
     created_at: str = Field(description="생성 시각. ISO 8601 UTC. (`created_at`)")
+
+
+class UserCreatedResponse(UserProfileResponse):
+    """사용자 생성 직후 응답. API 키를 한 번만 포함합니다."""
+
+    api_key: str = Field(
+        description=(
+            "발급된 API 키. 생성 시 **한 번만** 반환됩니다. "
+            "`.env`의 `MINDMATE_API_KEY`에 저장하세요. (`api_key`)"
+        )
+    )
 
 
 class InteractionResponse(BaseModel):

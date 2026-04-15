@@ -13,8 +13,9 @@ from __future__ import annotations
 import json
 from datetime import datetime
 from typing import Any, Callable
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
-from urllib.request import urlopen
+from urllib.request import Request, urlopen
 
 
 # ---------------------------------------------------------------------------
@@ -95,6 +96,31 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "type": "function",
+        "name": "get_emotion_analysis",
+        "description": (
+            "사용자의 감정 분석 결과를 조회한다. "
+            "주간 분석은 period_type='week', period_key='2026-W14' 형식으로 요청한다. "
+            "일간 분석은 period_type='day', period_key='2026-04-12' 형식으로 요청한다. "
+            "period_key를 모르면 생략하면 가장 최근 결과를 반환한다."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "period_type": {
+                    "type": "string",
+                    "enum": ["day", "week"],
+                    "description": "day는 일간, week는 주간 분석이다.",
+                },
+                "period_key": {
+                    "type": "string",
+                    "description": "조회할 기간 키다. 주간은 'YYYY-WNN', 일간은 'YYYY-MM-DD' 형식이다. 생략하면 가장 최근 결과를 반환한다.",
+                },
+            },
+            "required": ["period_type"],
+        },
+    },
+    {
+        "type": "function",
         "name": "get_daily_weather",
         "description": "지정한 지역의 내일 예보나 이번 주 예보를 반환한다.",
         "parameters": {
@@ -122,11 +148,23 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 
 _DEFAULT_LOCATION = "Seoul"
 
+_MEMORY_SERVER_URL = ""
+_MEMORY_USER_ID = ""
+_MEMORY_API_KEY = ""
+
 
 def set_default_location(location: str) -> None:
     """날씨 도구의 기본 지역을 사용자 DB 설정으로 덮어쓴다."""
     global _DEFAULT_LOCATION
     _DEFAULT_LOCATION = location.strip() or "Seoul"
+
+
+def set_memory_server_config(base_url: str, user_id: str, api_key: str) -> None:
+    """메모리 서버 접근 정보를 주입한다. 세션 시작 전에 호출해야 한다."""
+    global _MEMORY_SERVER_URL, _MEMORY_USER_ID, _MEMORY_API_KEY
+    _MEMORY_SERVER_URL = base_url.rstrip("/")
+    _MEMORY_USER_ID = user_id
+    _MEMORY_API_KEY = api_key
 
 _WEATHER_CODE_LABELS: dict[int, str] = {
     0: "맑음", 1: "대체로 맑음", 2: "부분적으로 흐림", 3: "흐림",
@@ -209,6 +247,35 @@ def get_sensor_data(sensor_type: str = "all") -> dict[str, Any]:
     if sensor_type in mock:
         return {"ok": True, "data": {sensor_type: mock[sensor_type]}}
     return {"ok": False, "message": f"Unknown sensor type: {sensor_type}"}
+
+
+@_register("get_emotion_analysis")
+def get_emotion_analysis(period_type: str, period_key: str | None = None) -> dict[str, Any]:
+    if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
+        return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
+    params: dict[str, Any] = {"period_type": period_type, "limit": 1}
+    if period_key:
+        params["period_key"] = period_key
+    url = f"{_MEMORY_SERVER_URL}/users/{_MEMORY_USER_ID}/emotion-analyses?{urlencode(params)}"
+    try:
+        req = Request(url, headers={"Accept": "application/json", "X-API-Key": _MEMORY_API_KEY})
+        with urlopen(req, timeout=10) as resp:
+            results: list[dict[str, Any]] = json.loads(resp.read().decode("utf-8"))
+        if not results:
+            return {"ok": False, "message": f"{period_type} / {period_key or '최근'} 감정 분석 결과가 없습니다."}
+        ea = results[0]
+        return {
+            "ok": True,
+            "period_type": ea.get("period_type"),
+            "period_key": ea.get("period_key"),
+            "summary": ea.get("summary"),
+            "emotion_overview": ea.get("emotion_overview"),
+            "actions": ea.get("actions"),
+        }
+    except HTTPError as exc:
+        return {"ok": False, "message": f"서버 오류: {exc.code}"}
+    except URLError as exc:
+        return {"ok": False, "message": f"서버 연결 실패: {exc}"}
 
 
 @_register("get_weather")

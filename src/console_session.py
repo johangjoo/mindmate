@@ -44,16 +44,7 @@ async def run_console_session(
     current_assistant_content_index = 0
     response_requested_for_transcript = ""
     last_activity_at = time.monotonic()
-    pending_memory_tasks: set[asyncio.Task[None]] = set()
-
-    async def save_transcript_in_background(transcript: str) -> None:
-        if memory_server_client is None or not memory_server_client.enabled:
-            return
-        try:
-            await memory_server_client.ingest_text(transcript)
-            print("[memory] transcript saved")
-        except Exception as exc:
-            print(f"[memory] transcript save failed: {exc}")
+    session_transcripts: list[str] = []
 
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
@@ -98,10 +89,7 @@ async def run_console_session(
                 last_user_text = transcript
                 last_activity_at = time.monotonic()
                 print(f"\nuser> {transcript}")
-                if memory_server_client is not None and memory_server_client.enabled:
-                    task = asyncio.create_task(save_transcript_in_background(transcript))
-                    pending_memory_tasks.add(task)
-                    task.add_done_callback(pending_memory_tasks.discard)
+                session_transcripts.append(transcript)
             if transcript and transcript != response_requested_for_transcript:
                 await client.create_response()
                 response_requested_for_transcript = transcript
@@ -249,11 +237,16 @@ async def run_console_session(
     finally:
         receiver_task.cancel()
         uplink_task.cancel()
-        for task in pending_memory_tasks:
-            task.cancel()
-        await asyncio.gather(receiver_task, uplink_task, *pending_memory_tasks, return_exceptions=True)
+        await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
         await audio_io.stop()
         await client.close()
+        if session_transcripts and memory_server_client is not None and memory_server_client.enabled:
+            combined = "\n".join(session_transcripts)
+            try:
+                await memory_server_client.ingest_text(combined)
+                print(f"[memory] {len(session_transcripts)}개 발화 저장 완료")
+            except Exception as exc:
+                print(f"[memory] 세션 저장 실패: {exc}")
 
 
 async def stream_microphone_audio(
