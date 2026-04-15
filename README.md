@@ -1,23 +1,27 @@
 # MindMate
 
-이 문서는 현재 `mindmate` 프로젝트의 실제 코드 구조를 기준으로 정리한 설명 문서입니다.  
-지금 프로젝트는 루트에 실행 파일과 설정 파일이 놓여 있고, `handlers/`, `db/`만 하위 폴더로 분리된 평탄한 구조를 사용합니다.
+MindMate는 OpenAI Realtime API와 로컬 도구를 연결해 대화, 메모리 저장, 날씨 조회, 구글 캘린더 일정 관리를 처리하는 콘솔 기반 어시스턴트입니다.
 
-## 한 줄 요약
+## 핵심 기능
 
-이 프로젝트는 OpenAI Realtime API와 대화하는 실시간 클라이언트이며, 사용자의 발화를 자동으로 원격 메모리 API 서버에 보내 저장합니다.
+- OpenAI Realtime API를 통한 실시간 텍스트/오디오 응답
+- 사용자 발화 자동 저장
+- 메모리 API를 통한 프로필, 대화, 일기, 할 일 관리
+- 구글 캘린더 일정 생성, 조회, 수정, 삭제
+- 현재 날씨와 예보 조회
 
-## 현재 디렉터리 구조
+## 디렉터리 구조
 
 ```text
 mindmate/
   .env
   .gitignore
-  __init__.py
   README.md
+  __init__.py
   auto_persistence.py
   config.py
   event_router.py
+  google_calendar_helper.py
   local_tools.py
   main.py
   realtime_client.py
@@ -31,256 +35,198 @@ mindmate/
     function_call_handler.py
     response_handler.py
     session_handler.py
+  venv/
 ```
 
-## 핵심 구조
+## 실행 흐름
 
-프로젝트는 크게 4개 층으로 나뉩니다.
+### 1. 앱 시작
 
-1. 대화 실행 층
-- [main.py](/d:/Mind/mindmate/main.py)
-- [realtime_client.py](/d:/Mind/mindmate/realtime_client.py)
+- `main.py`가 콘솔 입력 루프를 시작합니다.
+- `RealtimeClient`가 OpenAI Realtime API와 WebSocket 연결을 맺습니다.
+- 연결 직후 `session.update`를 보내 모델 지침과 tool 목록을 등록합니다.
 
-2. 이벤트 처리 층
-- [event_router.py](/d:/Mind/mindmate/event_router.py)
-- [state.py](/d:/Mind/mindmate/state.py)
-- [handlers/session_handler.py](/d:/Mind/mindmate/handlers/session_handler.py)
-- [handlers/response_handler.py](/d:/Mind/mindmate/handlers/response_handler.py)
-- [handlers/function_call_handler.py](/d:/Mind/mindmate/handlers/function_call_handler.py)
+### 2. 사용자 입력 처리
 
-3. 자동 저장 / tool 층
-- [auto_persistence.py](/d:/Mind/mindmate/auto_persistence.py)
-- [local_tools.py](/d:/Mind/mindmate/local_tools.py)
-- [session_config.py](/d:/Mind/mindmate/session_config.py)
+- 사용자가 텍스트를 입력하면 `conversation.item.create` 이벤트로 서버에 전송합니다.
+- 같은 입력은 `auto_persistence.py`를 통해 백그라운드에서 메모리 API에 저장합니다.
+- 이어서 `response.create`를 보내 모델 응답 생성을 요청합니다.
 
-4. 저장소 연결 층
-- [db/remote_memory_helper.py](/d:/Mind/mindmate/db/remote_memory_helper.py)
+### 3. 모델 응답 처리
 
-## 전체 동작 흐름
+- 텍스트 응답은 `handlers/response_handler.py`가 스트리밍 출력합니다.
+- 오디오 전사 이벤트도 같은 핸들러에서 누적하고 출력합니다.
+- 응답 안에 function call이 있으면 `handlers/function_call_handler.py`가 로컬 tool을 실행합니다.
 
-### 텍스트 입력 흐름
+### 4. 로컬 tool 실행
 
-1. [main.py](/d:/Mind/mindmate/main.py)가 콘솔 입력을 받습니다.
-2. 입력을 `conversation.item.create`로 Realtime API에 전송합니다.
-3. 동시에 [auto_persistence.py](/d:/Mind/mindmate/auto_persistence.py)가 자동 저장을 예약합니다.
-4. 자동 저장은 [local_tools.py](/d:/Mind/mindmate/local_tools.py)의 `ingest_text`를 호출합니다.
-5. `ingest_text`는 [db/remote_memory_helper.py](/d:/Mind/mindmate/db/remote_memory_helper.py)를 통해 원격 메모리 API에 `POST /users/{user_id}/ingest-text` 요청을 보냅니다.
-6. 원격 서버가 MongoDB의 `interactions` 컬렉션에 하루치 원문을 누적 저장합니다.
-7. Realtime 응답은 [handlers/response_handler.py](/d:/Mind/mindmate/handlers/response_handler.py)가 콘솔에 출력합니다.
-
-### 음성 입력 흐름
-
-1. 사용자의 음성이 전사되면 `conversation.item.input_audio_transcription.completed` 이벤트가 들어옵니다.
-2. [handlers/response_handler.py](/d:/Mind/mindmate/handlers/response_handler.py)가 전사문을 출력합니다.
-3. 같은 시점에 [auto_persistence.py](/d:/Mind/mindmate/auto_persistence.py)가 자동 저장을 실행합니다.
-
-### 모델의 tool 호출 흐름
-
-1. 모델이 function call을 만들면 [handlers/function_call_handler.py](/d:/Mind/mindmate/handlers/function_call_handler.py)가 이를 감지합니다.
-2. [local_tools.py](/d:/Mind/mindmate/local_tools.py)의 `execute(name, arguments)`가 해당 tool을 실행합니다.
-3. 실행 결과는 `function_call_output`으로 다시 Realtime API에 전달됩니다.
-
-## DB 연결 방식
-
-현재 기본 모드는 `remote_api`입니다.
-
-- 앱은 DB에 직접 붙지 않습니다.
-- 앱은 메모리 API 서버에 JSON 요청을 보냅니다.
-- 원격 서버가 MongoDB에 저장하거나 조회합니다.
-
-즉 흐름은 아래와 같습니다.
-
-```text
-MindMate 클라이언트
--> HTTP JSON 요청
--> MEMORY_API_BASE_URL
--> FastAPI 메모리 서버
--> MongoDB
-```
-
-## 현재 등록된 tool 목록
-
-현재 모델이 사용할 수 있는 tool은 아래 14개입니다.
-
-### 사용자 / 메모리 관련
-
-- `create_user_profile`
-  사용자 프로필 생성
-
-- `list_user_profiles`
-  사용자 목록 조회
-
-- `get_user_profile`
-  특정 사용자 프로필 조회
-
-- `ingest_text`
-  하루치 대화 원문을 `interactions`에 누적 저장
-
-- `list_interactions`
-  대화 원문 목록 조회
-
-- `create_diary`
-  하루 diary 저장
-
-- `list_diaries`
-  diary 목록 조회
-
-- `create_task`
-  하루 task 저장
-
-- `list_tasks`
-  task 목록 조회
-
-- `get_user_context`
-  사용자 프로필과 최근 interactions, diaries, tasks를 한 번에 조회
-
-### 일반 유틸
-
-- `get_sensor_data`
-  예시 센서 데이터 반환
-
-- `get_current_time`
-  현재 날짜와 시간 반환
-
-- `get_weather`
-  지정 지역 현재 날씨 조회
-
-- `get_daily_weather`
-  내일 또는 주간 예보 조회
+- `local_tools.py`가 모델이 호출할 수 있는 모든 tool 정의와 실제 Python 함수 매핑을 가지고 있습니다.
+- 캘린더 관련 작업은 `google_calendar_helper.py`를 통해 Google Calendar API로 전달됩니다.
+- 메모리 관련 작업은 `db/remote_memory_helper.py`를 통해 외부 메모리 API 서버로 전달됩니다.
 
 ## 주요 파일 설명
 
-### [main.py](/d:/Mind/mindmate/main.py)
+### `main.py`
 
-- 콘솔 텍스트 입력을 받습니다.
-- 입력을 Realtime API로 전송합니다.
-- 응답 생성 요청을 보냅니다.
-- 텍스트 입력 시 자동 저장 예약도 함께 수행합니다.
+- 콘솔 입력을 받습니다.
+- 사용자 입력을 Realtime API로 보냅니다.
+- 자동 저장을 예약합니다.
+- 응답 완료 전까지 간단한 대기 루프를 관리합니다.
 
-### [realtime_client.py](/d:/Mind/mindmate/realtime_client.py)
+### `realtime_client.py`
 
-- WebSocket 연결 생성
-- 세션 초기화
-- 수신 이벤트를 라우터에 전달
-- 재연결 처리
+- WebSocket 연결 생성과 종료를 담당합니다.
+- `session.update`를 전송합니다.
+- 서버 이벤트를 라우터에 전달합니다.
+- 연결이 끊기면 재연결을 시도합니다.
 
-### [auto_persistence.py](/d:/Mind/mindmate/auto_persistence.py)
+### `session_config.py`
 
-- 사용자 발화를 저장하는 자동화 로직
-- 필요하면 기본 사용자 프로필을 먼저 확보
-- `ingest_text`를 호출해 하루치 원문에 누적 저장
+- Realtime 세션에 보낼 모델 지침을 정의합니다.
+- 현재 등록된 tool 목록을 세션에 포함합니다.
 
-### [local_tools.py](/d:/Mind/mindmate/local_tools.py)
+### `event_router.py`
 
-- 모델이 사용할 수 있는 tool 정의
-- tool 설명문
-- 실제 Python 함수와 tool 이름 매핑
-- DB 관련 함수와 일반 유틸 함수 집합
+- 이벤트 타입별 핸들러를 등록하고 호출합니다.
 
-### [db/remote_memory_helper.py](/d:/Mind/mindmate/db/remote_memory_helper.py)
+### `state.py`
 
-- 원격 메모리 API로 HTTP 요청 전송
-- 사용자 이름을 실제 `user_id`로 해석
-- `users`, `interactions`, `diaries`, `tasks`, `context` 엔드포인트 호출
+- 연결 상태, 응답 상태, 누적 텍스트, 오디오 버퍼 등을 저장합니다.
+- 공용 `send_event()` 함수를 제공합니다.
 
-### [handlers/response_handler.py](/d:/Mind/mindmate/handlers/response_handler.py)
+### `auto_persistence.py`
 
-- 텍스트 응답 스트리밍 출력
-- 오디오 전사 출력
-- 음성 전사 완료 시 자동 저장 호출
+- 사용자 발화를 자동 저장합니다.
+- 필요한 경우 기본 사용자 프로필을 먼저 생성합니다.
 
-### [handlers/function_call_handler.py](/d:/Mind/mindmate/handlers/function_call_handler.py)
+### `local_tools.py`
 
-- 모델이 요청한 function call 실행
-- 결과를 다시 모델에게 전달
+- 모델이 사용할 수 있는 tool 정의를 담고 있습니다.
+- tool 이름과 실제 Python 함수를 연결합니다.
+- 메모리, 캘린더, 날씨, 센서, 시간 관련 기능을 제공합니다.
 
-## 자동 저장 규칙
+### `google_calendar_helper.py`
 
-현재 자동 저장은 사용자 발화만 대상으로 합니다.
+- 구글 OAuth 인증을 처리합니다.
+- 액세스 토큰과 리프레시 토큰을 로컬 파일에 저장합니다.
+- 일정 생성, 조회, 수정, 삭제를 담당합니다.
+- 타임존이 없는 입력도 `Asia/Seoul` 기준 ISO 8601 형태로 정규화합니다.
 
-- 텍스트 입력 시 자동 저장
-- 음성 전사 완료 시 자동 저장
-- assistant 응답은 자동 저장하지 않음
+### `db/remote_memory_helper.py`
 
-자동 저장은 [config.py](/d:/Mind/mindmate/config.py)의 `AUTO_SAVE_USER_UTTERANCES` 설정으로 켜고 끌 수 있습니다.
+- 외부 메모리 API 서버와 HTTP로 통신합니다.
+- 사용자 프로필, 대화, 일기, 할 일, 컨텍스트 조회/저장을 담당합니다.
 
-## 사용자 식별 방식
+## 현재 등록된 tool 목록
 
-사용자 식별자는 두 단계로 보일 수 있습니다.
+현재 모델이 사용할 수 있는 tool은 총 `18개`입니다.
 
-- 앱 내부 기본 사용자 키
-  - 예: `user_005`
-- 서버가 실제로 저장하는 사용자 ID
-  - 예: Mongo ObjectId 문자열
+### 메모리/사용자 관련
 
-앱은 기본 사용자 키를 사용해 저장을 시도할 수 있고, [db/remote_memory_helper.py](/d:/Mind/mindmate/db/remote_memory_helper.py)가 사용자 목록을 조회해 실제 `user_id`로 바꾼 뒤 원격 서버에 요청을 보냅니다.
+- `create_user_profile`
+- `list_user_profiles`
+- `get_user_profile`
+- `ingest_text`
+- `list_interactions`
+- `create_diary`
+- `list_diaries`
+- `create_task`
+- `list_tasks`
+- `get_user_context`
+
+### 구글 캘린더 관련
+
+- `create_calendar_event`
+- `list_calendar_events`
+- `update_calendar_event`
+- `delete_calendar_event`
+
+### 일반 도구
+
+- `get_sensor_data`
+- `get_current_time`
+- `get_weather`
+- `get_daily_weather`
+
+## 구글 캘린더 연동
+
+구글 캘린더 기능은 다음 파일과 환경 변수에 의존합니다.
+
+### 필요한 파일
+
+- `credentials.json`
+  - 구글 클라우드에서 발급한 OAuth 클라이언트 정보
+- `google_calendar_token.json`
+  - 첫 로그인 후 생성되는 사용자 토큰 파일
+
+이 파일들은 민감 정보이므로 `.gitignore`에 포함되어 있으며 저장소에 올리면 안 됩니다.
+
+### 관련 환경 변수
+
+- `GOOGLE_CALENDAR_CREDENTIALS_PATH`
+- `GOOGLE_CALENDAR_TOKEN_PATH`
+- `GOOGLE_CALENDAR_ID`
+- `GOOGLE_CALENDAR_TIMEZONE`
+- `GOOGLE_CALENDAR_DEFAULT_DURATION_MINUTES`
+
+기본값은 `config.py`에 정의되어 있고, 별도 지정이 없으면 프로젝트 내부 파일 경로와 `Asia/Seoul` 타임존을 사용합니다.
 
 ## 환경 변수
-
-[config.py](/d:/Mind/mindmate/config.py)가 `.env`를 읽습니다.
 
 ### 필수
 
 - `OPENAI_API_KEY`
 
-### 자주 쓰는 설정
+### 자주 사용하는 값
 
 - `OPENAI_REALTIME_MODEL`
-  기본값: `gpt-realtime-mini`
-
 - `OPENAI_VOICE`
-  기본값: `alloy`
-
 - `ROBOT_NAME`
-  기본값: `MindMate`
-
 - `DEFAULT_USER_ID`
-  자동 저장 시 기본으로 쓸 사용자 키
-
 - `MEMORY_API_BASE_URL`
-  원격 메모리 API 주소
-
 - `MEMORY_API_TIMEOUT_SECONDS`
-  원격 요청 타임아웃
-
 - `AUTO_SAVE_USER_UTTERANCES`
-  사용자 발화 자동 저장 여부
-
 - `DEFAULT_WEATHER_LOCATION`
-  위치 없는 날씨 질문의 기본 지역
 
 ## 실행 방법
 
-프로젝트 루트에서 직접 실행:
+### 가상환경 활성화
 
-```bash
+PowerShell 기준:
+
+```powershell
+cd d:\Mind\mindmate
+.\venv\Scripts\Activate.ps1
+```
+
+### 직접 실행
+
+```powershell
 python main.py
 ```
 
-패키지 실행:
+### 모듈 실행
 
-```bash
+```powershell
 python -m mindmate.main
 ```
 
-## 저장 확인 방법
+## 동작 확인 팁
 
-원격 API 모드에서는 Swagger로 확인하는 것이 가장 쉽습니다.
+### 메모리 API 확인
 
-1. `GET /users`
-   저장된 사용자와 실제 `user_id` 확인
+- `GET /users`
+- `GET /users/{user_id}/interactions`
+- `GET /users/{user_id}/context`
 
-2. `GET /users/{user_id}/interactions`
-   저장된 대화 원문 확인
+### 구글 캘린더 확인
 
-3. `GET /users/{user_id}/context`
-   사용자 정보와 최근 interactions, diaries, tasks를 한 번에 확인
+- 일정 생성 후 `html_link`가 반환되는지 확인
+- 일정 조회 시 날짜 범위를 ISO 8601 형식으로 넘기는지 확인
+- 일정 수정/삭제 전에는 먼저 `list_calendar_events`로 대상 이벤트를 찾는 흐름을 권장
 
-## 발표용 요약
+## 주의 사항
 
-이 프로젝트는 실시간 대화를 처리하는 클라이언트와 메모리 저장 서버가 분리된 구조입니다.
-
-- 클라이언트는 OpenAI Realtime API와 대화합니다.
-- 사용자가 말하면 발화를 자동으로 저장합니다.
-- 저장은 앱이 DB에 직접 쓰는 게 아니라, 원격 메모리 API에 JSON 요청을 보내는 방식입니다.
-- 원격 서버가 MongoDB에 실제 저장을 담당합니다.
+- `.env`, `credentials.json`, `google_calendar_token.json`은 저장소에 올리지 않도록 유지해야 합니다.
+- 구글 캘린더 시간 입력은 가능한 한 ISO 8601 형식으로 전달하는 것이 안전합니다.
+- Realtime 세션 지침이 바뀌었으면 앱을 재시작해야 새 설정이 반영됩니다.
