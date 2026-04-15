@@ -28,7 +28,6 @@
   ],
   "wake_builtin_keywords": [],
   "wake_keyword_paths": [],
-  "wake_openwakeword_model_paths": [],
   "wake_model_path": "models/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
   "wake_sensitivity": 1.0,
   "wake_debounce_seconds": 0.8,
