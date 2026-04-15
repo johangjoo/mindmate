@@ -8,7 +8,7 @@ from console_session import run_console_session
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient, RealtimeClientOptions
 from session_prompt import build_instructions
-from tools import TOOL_DEFINITIONS, set_default_location
+from tools import TOOL_DEFINITIONS, set_default_location, set_memory_server_config
 from wakeword.factory import create_wakeword_detector
 
 
@@ -18,6 +18,12 @@ async def _main() -> None:
     memory_server_client = MemoryServerClient(
         base_url=config.memory_server_url,
         user_id=config.memory_user_id,
+        api_key=config.memory_api_key,
+    )
+    set_memory_server_config(
+        base_url=config.memory_server_url,
+        user_id=config.memory_user_id,
+        api_key=config.memory_api_key,
     )
     print(f"[profile] {config.profile_name} ({config.profile_path})")
     if memory_server_client.enabled:

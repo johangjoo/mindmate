@@ -48,6 +48,7 @@ class AppConfig:
     picovoice_access_key: str
     memory_server_url: str
     memory_user_id: str
+    memory_api_key: str
     profile_name: str
     profile_path: Path
     profile: AssistantProfile
@@ -73,6 +74,7 @@ def load_config() -> AppConfig:
         picovoice_access_key=picovoice_access_key,
         memory_server_url=os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/"),
         memory_user_id=os.getenv("MINDMATE_USER_ID", "").strip(),
+        memory_api_key=os.getenv("MINDMATE_API_KEY", "").strip(),
         profile_name=profile_name,
         profile_path=profile_path,
         profile=profile,

@@ -1,13 +1,14 @@
 from __future__ import annotations
 
 import json
+import secrets
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
 from typing import Literal
 
 from bson import ObjectId
-from fastapi import FastAPI, HTTPException, Query
+from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from pydantic import ValidationError
 
 from server.database import (
@@ -29,6 +30,7 @@ from server.schemas import (
     TaskCreate,
     TaskResponse,
     TextIngestCreate,
+    UserCreatedResponse,
     UserProfileCreate,
     UserProfileResponse,
 )
@@ -62,6 +64,23 @@ TEST_USER_FILE = BASE_DIR / "fixtures" / "test_user.json"
 @app.on_event("startup")
 def startup() -> None:
     ensure_indexes()
+
+
+def generate_api_key() -> str:
+    return "mk_" + secrets.token_hex(32)
+
+
+def require_api_key(
+    user_id: str,
+    x_api_key: str | None = Header(default=None, alias="X-API-Key"),
+) -> None:
+    if x_api_key is None:
+        raise HTTPException(status_code=401, detail="API key required. Pass X-API-Key header.")
+    user = get_users_collection().find_one({"user_id": user_id})
+    if user is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    if user.get("api_key") != x_api_key:
+        raise HTTPException(status_code=401, detail="Invalid API key.")
 
 
 @app.get(
@@ -98,8 +117,8 @@ def health_db() -> dict[str, str]:
         "응답에 포함된 **`user_id`** 값을 `.env`의 `MINDMATE_USER_ID`에 설정하면 "
         "음성 클라이언트가 이 사용자로 동작합니다."
     ),
-    response_description="생성된 사용자 프로필 정보",
-    response_model=UserProfileResponse,
+    response_description="생성된 사용자 프로필 정보 및 API 키 (이후 재조회 불가)",
+    response_model=UserCreatedResponse,
 )
 def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
     users = get_users_collection()
@@ -107,6 +126,7 @@ def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
     document = profile.model_dump(mode="json")
     document["_id"] = object_id
     document["user_id"] = str(object_id)
+    document["api_key"] = generate_api_key()
     document["created_at"] = now_iso()
 
     inserted = users.insert_one(document)
@@ -114,7 +134,9 @@ def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
     if created is None:
         raise HTTPException(status_code=500, detail="User was inserted but could not be read back.")
 
-    return serialize_user(created)
+    result = serialize_user(created)
+    result["api_key"] = created["api_key"]
+    return result
 
 
 @app.post(
@@ -167,7 +189,7 @@ def list_user_profiles() -> list[dict[str, Any]]:
     response_description="사용자 프로필",
     response_model=UserProfileResponse,
 )
-def get_user_profile(user_id: str) -> dict[str, Any]:
+def get_user_profile(user_id: str, _: None = Depends(require_api_key)) -> dict[str, Any]:
     return serialize_user(require_user_profile(user_id))
 
 
@@ -183,7 +205,7 @@ def get_user_profile(user_id: str) -> dict[str, Any]:
     response_description="저장 또는 갱신된 날짜별 대화 문서",
     response_model=InteractionResponse,
 )
-def ingest_text(user_id: str, payload: TextIngestCreate) -> dict[str, Any]:
+def ingest_text(user_id: str, payload: TextIngestCreate, _: None = Depends(require_api_key)) -> dict[str, Any]:
     require_user_profile(user_id)
     interaction_date = resolve_interaction_date(payload.interaction_date)
     return append_interaction_text(
@@ -210,6 +232,7 @@ def list_interactions(
         default=None,
         description="특정 날짜만 조회하고 싶을 때 사용합니다. YYYY-MM-DD 형식입니다.",
     ),
+    _: None = Depends(require_api_key),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
@@ -232,7 +255,7 @@ def list_interactions(
     response_description="저장 또는 갱신된 날짜별 일기 문서",
     response_model=DiaryResponse,
 )
-def create_diary(user_id: str, payload: DiaryCreate) -> dict[str, Any]:
+def create_diary(user_id: str, payload: DiaryCreate, _: None = Depends(require_api_key)) -> dict[str, Any]:
     require_user_profile(user_id)
     diary_date = resolve_diary_date(payload.diary_date)
     return append_diary_text(
@@ -257,6 +280,7 @@ def list_diaries(
         default=None,
         description="특정 날짜의 일기만 조회할 때 사용합니다. YYYY-MM-DD 형식입니다.",
     ),
+    _: None = Depends(require_api_key),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
@@ -279,7 +303,7 @@ def list_diaries(
     response_description="저장 또는 갱신된 날짜별 할 일 문서",
     response_model=TaskResponse,
 )
-def create_task(user_id: str, payload: TaskCreate) -> dict[str, Any]:
+def create_task(user_id: str, payload: TaskCreate, _: None = Depends(require_api_key)) -> dict[str, Any]:
     require_user_profile(user_id)
     task_date = resolve_task_date(payload.task_date)
     return append_task_text(
@@ -304,6 +328,7 @@ def list_tasks(
         default=None,
         description="특정 날짜의 할 일만 조회할 때 사용합니다. YYYY-MM-DD 형식입니다.",
     ),
+    _: None = Depends(require_api_key),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
@@ -326,7 +351,7 @@ def list_tasks(
     response_description="저장 또는 갱신된 감정 분석 문서",
     response_model=EmotionAnalysisResponse,
 )
-def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate) -> dict[str, Any]:
+def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate, _: None = Depends(require_api_key)) -> dict[str, Any]:
     require_user_profile(user_id)
     return upsert_emotion_analysis(
         user_id=user_id,
@@ -361,6 +386,7 @@ def list_emotion_analyses(
         default=None,
         description="특정 기간 키만 조회하고 싶을 때 사용합니다.",
     ),
+    _: None = Depends(require_api_key),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     query: dict[str, Any] = {"user_id": user_id}
@@ -392,6 +418,7 @@ def list_emotion_analyses(
 )
 def get_user_context(
     user_id: str,
+    _: None = Depends(require_api_key),
     interaction_limit: int = Query(
         default=10,
         ge=1,
@@ -418,14 +445,15 @@ def get_user_context(
     ),
 ) -> dict[str, Any]:
     profile = serialize_user(require_user_profile(user_id))
-    interactions = list_interactions(user_id=user_id, limit=interaction_limit, interaction_date=None)
-    diaries = list_diaries(user_id=user_id, limit=diary_limit, diary_date=None)
-    tasks = list_tasks(user_id=user_id, limit=task_limit, task_date=None)
+    interactions = list_interactions(user_id=user_id, limit=interaction_limit, interaction_date=None, _=None)
+    diaries = list_diaries(user_id=user_id, limit=diary_limit, diary_date=None, _=None)
+    tasks = list_tasks(user_id=user_id, limit=task_limit, task_date=None, _=None)
     emotion_analyses = list_emotion_analyses(
         user_id=user_id,
         limit=emotion_limit,
         period_type=None,
         period_key=None,
+        _=None,
     )
 
     return {
@@ -608,6 +636,7 @@ def upsert_emotion_analysis(
 def serialize_user(document: dict[str, Any]) -> dict[str, Any]:
     serialized = serialize_document(document)
     serialized.pop("id", None)
+    serialized.pop("api_key", None)
     return serialized
 
 

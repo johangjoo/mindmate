@@ -18,11 +18,12 @@ from urllib.request import Request, urlopen
 class MemoryServerClient:
     base_url: str
     user_id: str
+    api_key: str = ""
     timeout_seconds: int = 10
 
     @property
     def enabled(self) -> bool:
-        return bool(self.base_url and self.user_id)
+        return bool(self.base_url and self.user_id and self.api_key)
 
     async def verify(self) -> bool:
         """서버에 user_id가 실제로 존재하는지 확인한다."""
@@ -42,6 +43,7 @@ class MemoryServerClient:
         interaction_limit: int = 5,
         diary_limit: int = 3,
         task_limit: int = 5,
+        emotion_limit: int = 10,
     ) -> dict[str, object] | None:
         """사용자 프로필과 최근 기록을 한 번에 가져온다."""
         if not self.enabled:
@@ -51,7 +53,8 @@ class MemoryServerClient:
             f"{self.base_url}/users/{self.user_id}/context"
             f"?interaction_limit={interaction_limit}"
             f"&diary_limit={diary_limit}"
-            f"&task_limit={task_limit}",
+            f"&task_limit={task_limit}"
+            f"&emotion_limit={emotion_limit}",
         )
 
     async def ingest_text(self, raw_text: str) -> dict[str, object] | None:
@@ -74,6 +77,7 @@ class MemoryServerClient:
             headers={
                 "Accept": "application/json",
                 "User-Agent": "MindmateRaspberryPi/1.0",
+                "X-API-Key": self.api_key,
             },
             method="GET",
         )
@@ -100,6 +104,7 @@ class MemoryServerClient:
                 "Content-Type": "application/json",
                 "Accept": "application/json",
                 "User-Agent": "MindmateRaspberryPi/1.0",
+                "X-API-Key": self.api_key,
             },
             method="POST",
         )
