@@ -96,6 +96,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "type": "function",
+        "name": "get_user_profile",
+        "description": "사용자의 프로필 정보를 조회한다. 이름, 나이, 생년월일, 직업, 거주지, 생활환경, 취미 등을 반환한다.",
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "type": "function",
         "name": "get_emotion_analysis",
         "description": (
             "사용자의 감정 분석 결과를 조회한다. "
@@ -202,7 +212,13 @@ def _normalize_location(location: str) -> str:
     normalized = location.strip()
     if not normalized or normalized in _CURRENT_LOCATION_ALIASES:
         return _DEFAULT_LOCATION
-    return _LOCATION_ALIASES.get(normalized, normalized)
+    if normalized in _LOCATION_ALIASES:
+        return _LOCATION_ALIASES[normalized]
+    # "경기도 안산시"처럼 행정구역 포함된 경우 부분 일치로 탐색
+    for korean, english in _LOCATION_ALIASES.items():
+        if korean in normalized:
+            return english
+    return normalized
 
 
 def _resolve_location(location: str) -> dict[str, Any]:
@@ -249,6 +265,31 @@ def get_sensor_data(sensor_type: str = "all") -> dict[str, Any]:
     return {"ok": False, "message": f"Unknown sensor type: {sensor_type}"}
 
 
+@_register("get_user_profile")
+def get_user_profile() -> dict[str, Any]:
+    if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
+        return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
+    url = f"{_MEMORY_SERVER_URL}/users/{_MEMORY_USER_ID}"
+    try:
+        req = Request(url, headers={"Accept": "application/json", "X-API-Key": _MEMORY_API_KEY, "User-Agent": "MindmateRaspberryPi/1.0"})
+        with urlopen(req, timeout=10) as resp:
+            data: dict[str, Any] = json.loads(resp.read().decode("utf-8"))
+        return {
+            "ok": True,
+            "user_name": data.get("user_name"),
+            "age": data.get("age"),
+            "birth_date": data.get("birth_date"),
+            "job": data.get("job"),
+            "location": data.get("location"),
+            "living_info": data.get("living_info"),
+            "habit": data.get("habit"),
+        }
+    except HTTPError as exc:
+        return {"ok": False, "message": f"서버 오류: {exc.code}"}
+    except URLError as exc:
+        return {"ok": False, "message": f"서버 연결 실패: {exc}"}
+
+
 @_register("get_emotion_analysis")
 def get_emotion_analysis(period_type: str, period_key: str | None = None) -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
@@ -258,7 +299,7 @@ def get_emotion_analysis(period_type: str, period_key: str | None = None) -> dic
         params["period_key"] = period_key
     url = f"{_MEMORY_SERVER_URL}/users/{_MEMORY_USER_ID}/emotion-analyses?{urlencode(params)}"
     try:
-        req = Request(url, headers={"Accept": "application/json", "X-API-Key": _MEMORY_API_KEY})
+        req = Request(url, headers={"Accept": "application/json", "X-API-Key": _MEMORY_API_KEY, "User-Agent": "MindmateRaspberryPi/1.0"})
         with urlopen(req, timeout=10) as resp:
             results: list[dict[str, Any]] = json.loads(resp.read().decode("utf-8"))
         if not results:

@@ -34,7 +34,8 @@ async def _main() -> None:
             print("[memory] WARNING: user_id not found on server — memory disabled")
             memory_server_client = MemoryServerClient(base_url="", user_id="")
     else:
-        print("[memory] sync disabled")
+        missing = [k for k, v in [("MINDMATE_SERVER_URL", config.memory_server_url), ("MINDMATE_USER_ID", config.memory_user_id), ("MINDMATE_API_KEY", config.memory_api_key)] if not v]
+        print(f"[memory] sync disabled — 설정 누락: {', '.join(missing)}")
     wake_detector = create_wakeword_detector(config)
 
     print(

@@ -190,6 +190,7 @@ async def run_console_session(
                             "output": json.dumps(result, ensure_ascii=False),
                         },
                     })
+                last_activity_at = time.monotonic()
                 await client.create_response()
             return
 
