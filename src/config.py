@@ -32,7 +32,6 @@ class AssistantProfile:
     wake_aliases: tuple[str, ...]
     wake_builtin_keywords: tuple[str, ...]
     wake_keyword_paths: tuple[Path, ...]
-    wake_openwakeword_model_paths: tuple[Path, ...]
     wake_model_path: Path | None
     wake_sensitivity: float
     wake_debounce_seconds: float
@@ -99,14 +98,9 @@ def load_assistant_profile(profile_path: Path) -> AssistantProfile:
     raw = profile_path.read_text(encoding="utf-8")
     data = json.loads(raw)
 
-    wake_engine = read_optional_string(data, "wake_engine", default="openwakeword").lower()
+    wake_engine = read_optional_string(data, "wake_engine", default="sherpa").lower()
     wake_keyword_paths = tuple(
         PROJECT_ROOT / item for item in read_optional_string_list(data, "wake_keyword_paths")
-    )
-    wake_openwakeword_model_paths = tuple(
-        PROJECT_ROOT
-        / item
-        for item in read_optional_string_list(data, "wake_openwakeword_model_paths")
     )
     wake_model_path = read_optional_string(data, "wake_model_path", default="")
 
@@ -125,7 +119,6 @@ def load_assistant_profile(profile_path: Path) -> AssistantProfile:
         wake_aliases=tuple(read_required_string_list(data, "wake_aliases")),
         wake_builtin_keywords=tuple(read_optional_string_list(data, "wake_builtin_keywords")),
         wake_keyword_paths=wake_keyword_paths,
-        wake_openwakeword_model_paths=wake_openwakeword_model_paths,
         wake_model_path=(PROJECT_ROOT / wake_model_path) if wake_model_path else None,
         wake_sensitivity=read_required_float(data, "wake_sensitivity"),
         wake_debounce_seconds=read_required_float(data, "wake_debounce_seconds"),
