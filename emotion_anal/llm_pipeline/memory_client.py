@@ -6,6 +6,8 @@ from dataclasses import dataclass
 from typing import Any
 from urllib import error, parse, request
 
+from emotion_anal.llm_pipeline.client import load_simple_dotenv
+
 
 @dataclass(slots=True)
 class MemoryServerConfig:
@@ -16,9 +18,14 @@ class MemoryServerConfig:
 
     @classmethod
     def from_env(cls) -> "MemoryServerConfig":
+        load_simple_dotenv()
+
         base_url = os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/")
         user_id = os.getenv("MINDMATE_USER_ID", "").strip()
-        timeout_seconds = int(os.getenv("MINDMATE_SERVER_TIMEOUT", "10"))
+        try:
+            timeout_seconds = int(os.getenv("MINDMATE_SERVER_TIMEOUT", "10"))
+        except ValueError as exc:
+            raise ValueError("MINDMATE_SERVER_TIMEOUT은 정수여야 함.") from exc
 
         if not base_url:
             raise ValueError("MINDMATE_SERVER_URL 환경 변수가 필요함.")
@@ -30,6 +37,27 @@ class MemoryServerConfig:
             user_id=user_id,
             timeout_seconds=timeout_seconds,
         )
+
+
+def resolve_memory_server_config(
+    *,
+    server_base_url: str | None = None,
+    user_id: str | None = None,
+) -> MemoryServerConfig:
+    env_config = MemoryServerConfig.from_env()
+    resolved_base_url = (server_base_url or env_config.base_url).rstrip("/")
+    resolved_user_id = user_id or env_config.user_id
+
+    if not resolved_base_url:
+        raise ValueError("메모리 서버 base_url을 확인할 수 없음.")
+    if not resolved_user_id:
+        raise ValueError("메모리 서버 user_id를 확인할 수 없음.")
+
+    return MemoryServerConfig(
+        base_url=resolved_base_url,
+        user_id=resolved_user_id,
+        timeout_seconds=env_config.timeout_seconds,
+    )
 
 
 class MemoryServerClient:
@@ -101,7 +129,10 @@ class MemoryServerClient:
         except error.URLError as exc:
             raise RuntimeError(f"메모리 서버 연결 실패: {exc.reason}") from exc
 
-        return json.loads(body)
+        try:
+            return json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("메모리 서버 조회 응답이 JSON 형식이 아님.") from exc
 
     def _post_json(self, url: str, payload: dict[str, object]) -> dict[str, Any]:
         data = json.dumps(payload).encode("utf-8")
@@ -125,7 +156,10 @@ class MemoryServerClient:
         except error.URLError as exc:
             raise RuntimeError(f"메모리 서버 연결 실패: {exc.reason}") from exc
 
-        result = json.loads(body)
+        try:
+            result = json.loads(body)
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("메모리 서버 저장 응답이 JSON 형식이 아님.") from exc
         if not isinstance(result, dict):
             raise RuntimeError("메모리 서버가 객체 형식이 아닌 JSON 응답을 반환함.")
         return result

@@ -29,7 +29,7 @@ def parse_args() -> argparse.Namespace:
         "--mode",
         choices=["daily", "weekly"],
         default="daily",
-        help="실행 모드",
+        help="실행 모드. 저장 필드의 period_type은 각각 day, week로 변환됨",
     )
     parser.add_argument("--text", help="daily 모드에서 직접 입력할 전사문 텍스트")
     parser.add_argument("--input-path", help="입력 텍스트 또는 JSON 파일 경로")

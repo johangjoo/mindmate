@@ -10,6 +10,8 @@
 2. `weekly`
    - 여러 `daily` 결과를 합쳐 주간 행동 추천 리포트 생성
 
+CLI 모드는 `daily`, `weekly`를 사용하고, 실제 저장 payload의 `period_type`은 각각 `day`, `week`로 저장한다.
+
 ## 목표
 
 - 대화 전체 맥락을 함께 해석
@@ -26,6 +28,7 @@
 3. `daily` 결과가 7일치 모이면, 해당 7일의 요약 데이터를 기반으로 `weekly` 리포트를 생성한다.
 4. `weekly` 리포트는 `period_type`, `period_key`, `summary`, `emotion_overview`, `actions` 형태로 저장한다.
 5. `daily`의 `actions`는 `null`로 유지하고, `weekly`의 `actions`에는 행동 추천 목록 문자열을 넣는다.
+6. `weekly`는 연속된 정확한 7일치 `daily` 결과가 있을 때만 생성한다.
 
 ## 현재 구성
 

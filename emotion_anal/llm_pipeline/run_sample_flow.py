@@ -64,6 +64,9 @@ def main() -> None:
 
     # 각 주차에 대해 7일치 daily 결과를 만든 뒤, 바로 weekly 리포트까지 생성한다.
     for week_name, entries in weekly_inputs:
+        if len(entries) != 7:
+            raise ValueError(f"{week_name} 입력은 정확히 7일치여야 함.")
+
         daily_results: list[DailyEmotionAnalysisResult] = []
 
         for entry in entries:
@@ -76,7 +79,10 @@ def main() -> None:
         week_dir = output_dir / week_name
         write_json(week_dir / "daily_results.json", [result.to_dict() for result in daily_results])
 
-        weekly_result = generate_weekly_report(daily_results)
+        weekly_result = generate_weekly_report(
+            daily_results,
+            week_start=daily_results[0].period_key,
+        )
         weekly_results.append(weekly_result)
         write_json(week_dir / "weekly_result.json", weekly_result.to_dict())
 

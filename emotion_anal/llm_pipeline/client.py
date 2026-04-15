@@ -53,7 +53,10 @@ class LLMConfig:
             or os.getenv("OPENAI_BASE_URL")
             or "https://api.openai.com/v1"
         ).strip().rstrip("/")
-        timeout_seconds = int(os.getenv("LLM_API_TIMEOUT", "60"))
+        try:
+            timeout_seconds = int(os.getenv("LLM_API_TIMEOUT", "60"))
+        except ValueError as exc:
+            raise ValueError("LLM_API_TIMEOUT은 정수여야 함.") from exc
 
         if not api_key:
             # 키가 없으면 네트워크 호출 전에 바로 실패시키는 편이 원인 파악이 쉽다.
@@ -103,6 +106,8 @@ class OpenAICompatibleClient:
             raise RuntimeError(f"LLM API 호출 실패: HTTP {exc.code} - {detail}") from exc
         except error.URLError as exc:
             raise RuntimeError(f"LLM API 연결 실패: {exc.reason}") from exc
+        except json.JSONDecodeError as exc:
+            raise RuntimeError("LLM API 응답이 JSON 형식이 아님.") from exc
 
         try:
             # Chat Completions의 표준 위치에서 실제 모델 응답 문자열만 꺼낸다.

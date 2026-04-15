@@ -3,10 +3,11 @@ from __future__ import annotations
 import json
 from datetime import date
 from datetime import datetime
+from datetime import timedelta
 
 from emotion_anal.llm_pipeline.aggregation import build_weekly_aggregate
 from emotion_anal.llm_pipeline.client import LLMConfig, OpenAICompatibleClient
-from emotion_anal.llm_pipeline.memory_client import MemoryServerClient, MemoryServerConfig
+from emotion_anal.llm_pipeline.memory_client import MemoryServerClient, resolve_memory_server_config
 from emotion_anal.llm_pipeline.preprocess import normalize_transcript
 from emotion_anal.llm_pipeline.prompts import (
     DAILY_SYSTEM_PROMPT,
@@ -39,6 +40,41 @@ def build_week_period_key(date_string: str) -> str:
     return f"{iso_year}-W{iso_week:02d}"
 
 
+def _parse_period_key(period_key: str) -> date:
+    try:
+        return datetime.strptime(period_key, "%Y-%m-%d").date()
+    except ValueError as exc:
+        raise ValueError(f"period_key 날짜 형식이 잘못됨: {period_key}") from exc
+
+
+def _validate_weekly_inputs(
+    daily_results: list[DailyEmotionAnalysisResult],
+    *,
+    week_start: str | None,
+    week_end: str | None,
+) -> tuple[str, str]:
+    if len(daily_results) != 7:
+        raise ValueError("weekly 리포트에는 정확히 7개의 daily 결과가 필요함.")
+
+    parsed_dates = sorted(_parse_period_key(result.period_key) for result in daily_results)
+    if len(set(parsed_dates)) != 7:
+        raise ValueError("weekly 리포트에는 중복되지 않은 7일치 daily 결과가 필요함.")
+
+    resolved_week_start = week_start or parsed_dates[0].isoformat()
+    expected_start = _parse_period_key(resolved_week_start)
+    expected_end = expected_start + timedelta(days=6)
+    resolved_week_end = week_end or expected_end.isoformat()
+
+    if _parse_period_key(resolved_week_end) != expected_end:
+        raise ValueError("week_end는 week_start 기준 7일 범위의 마지막 날짜여야 함.")
+
+    expected_dates = [expected_start + timedelta(days=offset) for offset in range(7)]
+    if parsed_dates != expected_dates:
+        raise ValueError("weekly 리포트 입력은 연속된 정확한 7일치 daily 결과여야 함.")
+
+    return resolved_week_start, resolved_week_end
+
+
 def analyze_daily_transcript(raw_text: str, *, record_date: str | None = None) -> DailyEmotionAnalysisResult:
     # daily 모드는 전사문 하나에서 저장용 요약과 감정 개요를 만든다.
     normalized_text = normalize_transcript(raw_text)
@@ -62,15 +98,12 @@ def analyze_daily_transcript_from_server(
     user_id: str | None = None,
 ) -> DailyEmotionAnalysisResult:
     # 서버에 저장된 하루 전사문을 읽어와 daily 분석으로 바로 넘긴다.
-    if server_base_url and user_id:
-        config = MemoryServerConfig(
-            base_url=server_base_url.rstrip("/"),
+    server_client = MemoryServerClient(
+        resolve_memory_server_config(
+            server_base_url=server_base_url,
             user_id=user_id,
         )
-    else:
-        config = MemoryServerConfig.from_env()
-
-    server_client = MemoryServerClient(config)
+    )
     raw_text = server_client.fetch_interaction_text(interaction_date=interaction_date)
     return analyze_daily_transcript(raw_text, record_date=interaction_date)
 
@@ -82,15 +115,12 @@ def save_emotion_analysis_to_server(
     user_id: str | None = None,
 ) -> dict[str, object]:
     # day/week 결과를 서버 emotion-analyses 저장 API 형식으로 전송한다.
-    if server_base_url and user_id:
-        config = MemoryServerConfig(
-            base_url=server_base_url.rstrip("/"),
+    server_client = MemoryServerClient(
+        resolve_memory_server_config(
+            server_base_url=server_base_url,
             user_id=user_id,
         )
-    else:
-        config = MemoryServerConfig.from_env()
-
-    server_client = MemoryServerClient(config)
+    )
     return server_client.create_emotion_analysis(
         period_type=result.period_type,
         period_key=result.period_key,
@@ -111,7 +141,11 @@ def generate_weekly_report(
         raise ValueError("weekly 리포트에는 최소 1개 이상의 daily 결과가 필요함.")
 
     sorted_results = sorted(daily_results, key=lambda item: item.period_key)
-    resolved_week_start = week_start or sorted_results[0].period_key
+    resolved_week_start, _ = _validate_weekly_inputs(
+        sorted_results,
+        week_start=week_start,
+        week_end=week_end,
+    )
     weekly_period_key = build_week_period_key(resolved_week_start)
     weekly_payload = build_weekly_aggregate(
         sorted_results,
