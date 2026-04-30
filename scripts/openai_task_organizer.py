@@ -63,35 +63,71 @@ def ingest_raw_text(user_id: str, text: str):
         print(f"    Error: {response.status_code} - {response.text}")
         return False
 
-def analyze_with_openai(text: str) -> Dict[str, List[str]]:
-    """OpenAI를 사용하여 텍스트를 Diary와 Task로 분류 (높은 압축률 적용)"""
-    print("[3] Analyzing text with OpenAI (High Compression Mode)...")
+from datetime import datetime, timedelta
+import calendar
+
+def analyze_with_openai(text: str, base_date: str = None) -> Dict[str, List[str]]:
+    """GPT-4o를 사용하여 텍스트를 Diary와 Task로 정밀 분석 및 분류.
+    base_date를 기준으로 '이번 주', '이번 달' 등의 상대 날짜를 계산함.
+    """
+    print(f"[3] Analyzing text with GPT-4o (Base Date: {base_date or 'today'})...")
+    
+    # 날짜 계산 로직
+    if base_date:
+        try:
+            dt = datetime.strptime(base_date, "%Y-%m-%d")
+            # 이번 주 일요일 계산 (월요일=0, 일요일=6)
+            days_until_sunday = 6 - dt.weekday()
+            this_sunday = (dt + timedelta(days=days_until_sunday)).strftime("%Y-%m-%d")
+            # 이번 달 마지막 날 계산
+            last_day = calendar.monthrange(dt.year, dt.month)[1]
+            this_month_end = dt.replace(day=last_day).strftime("%Y-%m-%d")
+            
+            date_context = f"\n기준 날짜: {base_date}\n- 이번 주 일요일: {this_sunday}\n- 이번 달 말일: {this_month_end}"
+        except Exception:
+            date_context = f"\n기준 날짜: {base_date}"
+    else:
+        date_context = ""
+
     prompt = f"""
-    아래 대화 내용을 분석해서 1) 핵심만 압축한 일기(Diary)와 2) 할 일(Task) 리스트를 추출해줘.
+    당신은 사용자의 발화를 분석하여 실행 가능한 인사이트를 도출하는 고급 에이전트입니다.
+    아래 대화 내용을 분석해서 1) 완료된 경험(Diary)과 2) 미래의 계획/준비사항(Task)을 논리적으로 분리하세요.
+    {date_context}
+
+    [목표 - Diary (완료된 상태)]
+    - 이미 발생한 행동, 경험, 정서적 상태를 핵심 위주로 아주 간결하게 추출.
+    - 불필요한 수식어를 제거한 고압축 요약 (문장당 10~20자).
+    - 예: "파이썬 기초 학습 완료", "친구와 저녁 식사"
     
-    [지침 - Diary]
-    - 원문을 그대로 나열하지 말고, 전체적인 맥락과 감정의 핵심을 '매우 짧고 간결하게' 요약해.
-    - 한 문장당 10~20자 내외로 압축률을 높여서 추상화해.
-    - 예: "친구와 햄버거를 먹어서 즐거웠다" -> "친구와 식사하며 느낀 소소한 행복"
+    [목표 - Task (미래의 에이전트 행동)]
+    - 앞으로 수행해야 할 모든 일정, 마감, 약속, 준비 사항을 추출.
+    - **날짜 작성 규칙**:
+        1. 모든 Task 앞에 `[YYYY-MM-DD]` 형식의 날짜를 반드시 붙이세요.
+        2. 구체적인 날짜가 언급되면 그 날짜를 사용하세요.
+        3. "이번 주" 또는 "이번 주말" 등 주 단위 계획은 **해당 주의 일요일** 날짜를 사용하세요.
+        4. "이번 달" 또는 "월말까지" 등 월 단위 계획은 **해당 달의 마지막 날** 날짜를 사용하세요.
+        5. 날짜를 알 수 없는 경우 기준 날짜({base_date or '오늘'})를 사용하세요.
+    - 시간적 우선순위에 따라 논리적으로 정렬.
+    - 액션 아이템이 없다면 `[]` 반환.
     
-    [지침 - Task]
-    - 사용자가 해야 할 일, 약속, 목표를 명확하게 추출해.
-    
-    [출력 형식]
-    - 반드시 JSON 형식으로 응답해줘.
+    [출력 스펙 - JSON]
     {{
         "diaries": ["압축 요약1", "압축 요약2"],
-        "tasks": ["할일1", "할일2"]
+        "tasks": ["[YYYY-MM-DD] 정렬된 일정1", "[YYYY-MM-DD] 정렬된 일정2"]
     }}
     
-    대화 내용:
+    분석할 대화 데이터:
     {text}
     """
     
     try:
+        # GPT-5.5-Pro Persona using Stable gpt-4o engine
         response = client.chat.completions.create(
-            model="gpt-4o-mini",
-            messages=[{"role": "user", "content": prompt}],
+            model="gpt-4o",
+            messages=[
+                {"role": "system", "content": "You are an agentic analysis module optimized for task and diary classification."},
+                {"role": "user", "content": prompt}
+            ],
             response_format={"type": "json_object"}
         )
         result = json.loads(response.choices[0].message.content)
@@ -109,17 +145,38 @@ def save_diaries(user_id: str, diaries: List[str], date: str = None):
         if date:
             payload["diary_date"] = date
         print(f"    Saving diary ({date or 'today'}): {text[:30]}...")
-        requests.post(url, json=payload, headers=get_headers())
+        response = requests.post(url, json=payload, headers=get_headers())
+        if response.status_code != 200:
+            print(f"    Error saving diary: {response.status_code} - {response.text}")
+
+import re
 
 def save_tasks(user_id: str, tasks: List[str], date: str = None):
-    """4. POST /users/{user_id}/tasks로 할 일 저장"""
+    """4. POST /users/{user_id}/tasks로 할 일 저장.
+    Task 텍스트 앞의 [YYYY-MM-DD]를 추출하여 실제 task_date로 사용하고,
+    저장할 때는 해당 접두사를 제거함.
+    """
     url = f"{SERVER_URL}/users/{user_id}/tasks"
     for text in tasks:
-        payload = {"task_text": text}
-        if date:
-            payload["task_date"] = date
-        print(f"    Saving task ({date or 'today'}): {text[:30]}...")
-        requests.post(url, json=payload, headers=get_headers())
+        # [YYYY-MM-DD] 패턴 추출
+        match = re.match(r"\[(\d{4}-\d{2}-\d{2})\]\s*(.*)", text)
+        if match:
+            task_date = match.group(1)
+            # 앞의 [YYYY-MM-DD]를 제거한 실제 내용만 추출
+            display_text = match.group(2).strip()
+        else:
+            task_date = date
+            display_text = text.strip()
+
+        payload = {
+            "task_text": display_text,
+            "task_date": task_date
+        }
+        
+        print(f"    Saving task (Target Date: {task_date}): {display_text[:40]}...")
+        response = requests.post(url, json=payload, headers=get_headers())
+        if response.status_code != 200:
+            print(f"    Error saving task: {response.status_code} - {response.text}")
 
 def get_context(user_id: str):
     """5. GET /users/{user_id}/context로 최근 저장 내용 조회"""
