@@ -67,10 +67,10 @@ from datetime import datetime, timedelta
 import calendar
 
 def analyze_with_openai(text: str, base_date: str = None) -> Dict[str, List[str]]:
-    """GPT-4o를 사용하여 텍스트를 Diary와 Task로 정밀 분석 및 분류.
+    """GPT-5.4를 사용하여 텍스트를 Diary와 Task로 정밀 분석 및 분류.
     base_date를 기준으로 '이번 주', '이번 달' 등의 상대 날짜를 계산함.
     """
-    print(f"[3] Analyzing text with GPT-4o (Base Date: {base_date or 'today'})...")
+    print(f"[3] Analyzing text with GPT-5.4 (Base Date: {base_date or 'today'})...")
     
     # 날짜 계산 로직
     if base_date:
@@ -121,11 +121,11 @@ def analyze_with_openai(text: str, base_date: str = None) -> Dict[str, List[str]
     """
     
     try:
-        # GPT-5.5-Pro Persona using Stable gpt-4o engine
+        # Optimized for high-performance agentic analysis using GPT-5.4
         response = client.chat.completions.create(
-            model="gpt-4o",
+            model="gpt-5.4",
             messages=[
-                {"role": "system", "content": "You are an agentic analysis module optimized for task and diary classification."},
+                {"role": "system", "content": "You are a frontier-grade professional agentic analysis module using GPT-5.4, optimized for precise task and diary classification."},
                 {"role": "user", "content": prompt}
             ],
             response_format={"type": "json_object"}
