@@ -6,6 +6,7 @@ DB 저장/조회는 별도 경로(MemoryServerClient)로 처리하므로
 - get_sensor_data   : 라즈베리파이 센서값 (온도/습도/조도)
 - get_weather       : 현재 날씨 (open-meteo)
 - get_daily_weather : 내일/주간 예보 (open-meteo)
+- end_session       : 사용자 요청으로 세션 종료
 """
 
 from __future__ import annotations
@@ -51,6 +52,12 @@ def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 # ---------------------------------------------------------------------------
 # Realtime session.update에 넘길 tool 정의 목록
 # ---------------------------------------------------------------------------
+
+@_register("end_session")
+def end_session() -> dict[str, Any]:
+    """사용자가 대화 종료를 요청했을 때 호출한다."""
+    return {"action": "end_session"}
+
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
@@ -127,6 +134,20 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 },
             },
             "required": ["period_type"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "end_session",
+        "description": (
+            "사용자가 대화를 끝내고 싶다고 말할 때 호출한다. "
+            "'이제 그만할게', '종료해줘', '잘게', '꺼줘' 등의 표현이 해당된다. "
+            "이 툴을 호출한 뒤 짧게 마무리 인사를 건네고 대화를 마친다."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
         },
     },
     {

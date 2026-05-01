@@ -10,6 +10,7 @@ from realtime_client import RealtimeClient, RealtimeClientOptions
 from session_prompt import build_instructions
 from tools import TOOL_DEFINITIONS, set_default_location, set_memory_server_config
 from wakeword.factory import create_wakeword_detector
+from organizer_runner import run_organizer
 
 
 async def _main() -> None:
@@ -82,7 +83,7 @@ async def _main() -> None:
             output_device=config.profile.output_device,
         )
 
-        reason = await run_console_session(
+        reason, transcript = await run_console_session(
             client,
             audio_io,
             idle_timeout_seconds=config.profile.awake_idle_seconds,
@@ -90,8 +91,16 @@ async def _main() -> None:
             memory_server_client=memory_server_client,
         )
 
+        if memory_server_client.enabled and transcript:
+            from datetime import date
+            asyncio.create_task(
+                run_organizer(config.memory_user_id, date.today().isoformat(), transcript)
+            )
+
         if reason == "exit":
             break
+
+        await asyncio.sleep(0.8)
 
         print(
             f"[idle] waiting for {config.profile.wake_engine}: "

@@ -22,7 +22,7 @@ async def run_console_session(
     idle_timeout_seconds: int,
     barge_in_enabled: bool,
     memory_server_client: MemoryServerClient | None = None,
-) -> SessionExitReason:
+) -> tuple[SessionExitReason, str]:
     print("Connecting to OpenAI Realtime API...")
     await client.connect()
 
@@ -45,6 +45,8 @@ async def run_console_session(
     response_requested_for_transcript = ""
     last_activity_at = time.monotonic()
     session_transcripts: list[str] = []
+    end_session_event = asyncio.Event()
+    should_end_session = False
 
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
@@ -55,6 +57,7 @@ async def run_console_session(
         nonlocal current_assistant_item_id
         nonlocal current_assistant_content_index
         nonlocal response_requested_for_transcript
+        nonlocal should_end_session
 
         event_type = str(event.get("type", ""))
 
@@ -90,6 +93,8 @@ async def run_console_session(
                 last_activity_at = time.monotonic()
                 print(f"\nuser> {transcript}")
                 session_transcripts.append(transcript)
+                if _is_farewell(transcript):
+                    should_end_session = True
             if transcript and transcript != response_requested_for_transcript:
                 await client.create_response()
                 response_requested_for_transcript = transcript
@@ -182,6 +187,8 @@ async def run_console_session(
                     except json.JSONDecodeError:
                         arguments = {}
                     result = await asyncio.to_thread(local_tools.execute, tool_name, arguments)
+                    if result.get("action") == "end_session":
+                        should_end_session = True
                     await client.send_event({
                         "type": "conversation.item.create",
                         "item": {
@@ -192,6 +199,8 @@ async def run_console_session(
                     })
                 last_activity_at = time.monotonic()
                 await client.create_response()
+            elif should_end_session:
+                end_session_event.set()
             return
 
         if event_type == "error":
@@ -210,44 +219,63 @@ async def run_console_session(
         )
     )
 
+    exit_reason: SessionExitReason = "sleep"
+    # input() 스레드는 루프당 하나만 유지한다. shield로 재사용해 좀비 스레드 누적을 방지.
+    input_task: asyncio.Task[str] = asyncio.create_task(
+        asyncio.to_thread(input, "\ncommand> ")
+    )
     try:
         while True:
+            if end_session_event.is_set():
+                print("\n[session end] 사용자 요청으로 세션 종료.")
+                # 작별 인사 오디오가 끝날 때까지 대기 (최대 5초)
+                deadline = time.monotonic() + 5.0
+                while audio_io.get_buffered_output_duration() > 0 and time.monotonic() < deadline:
+                    await asyncio.sleep(0.1)
+                exit_reason = "sleep"
+                break
+
             if time.monotonic() - last_activity_at >= idle_timeout_seconds:
-                print("\n[idle timeout] Returning to wakeword standby mode.")
-                return "sleep"
+                if audio_io.get_buffered_output_duration() > 0:
+                    last_activity_at = time.monotonic()
+                else:
+                    print("\n[idle timeout] Returning to wakeword standby mode.")
+                    exit_reason = "sleep"
+                    break
 
             try:
-                line = await asyncio.wait_for(
-                    asyncio.to_thread(input, "\ncommand> "),
-                    timeout=0.5,
-                )
+                line = await asyncio.wait_for(asyncio.shield(input_task), timeout=0.5)
             except asyncio.TimeoutError:
                 continue
             except EOFError:
                 print("\nInput stream closed. Exiting.")
-                return "exit"
+                exit_reason = "exit"
+                break
 
+            input_task = asyncio.create_task(asyncio.to_thread(input, "\ncommand> "))
             line = line.strip()
             if not line:
                 continue
-            if line == "/sleep":
-                print("\n[sleep] Returning to wakeword standby mode.")
-                return "sleep"
             if line == "/exit":
-                return "exit"
+                exit_reason = "exit"
+                break
     finally:
+        input_task.cancel()
         receiver_task.cancel()
         uplink_task.cancel()
-        await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
+        # 태스크 취소 전에 오디오 스트림을 먼저 중단해 입력 큐 오버플로우를 방지한다.
         await audio_io.stop()
+        await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
         await client.close()
-        if session_transcripts and memory_server_client is not None and memory_server_client.enabled:
-            combined = "\n".join(session_transcripts)
+        combined = "\n".join(session_transcripts)
+        if combined and memory_server_client is not None and memory_server_client.enabled:
             try:
-                await memory_server_client.ingest_text(combined)
+                await asyncio.shield(memory_server_client.ingest_text(combined))
                 print(f"[memory] {len(session_transcripts)}개 발화 저장 완료")
             except Exception as exc:
                 print(f"[memory] 세션 저장 실패: {exc}")
+
+    return exit_reason, combined if session_transcripts else ""
 
 
 async def stream_microphone_audio(
@@ -260,6 +288,17 @@ async def stream_microphone_audio(
         if should_block_microphone():
             continue
         await client.send_input_audio(chunk.pcm16)
+
+
+_FAREWELL_KEYWORDS = (
+    "이제 그만", "그만할게", "그만 할게", "들어가 볼게", "들어갈게",
+    "잘게", "자야겠다", "꺼줘", "종료해줘", "끊을게", "이만 할게",
+    "이만할게", "나 갈게", "가볼게", "그만하자",
+)
+
+
+def _is_farewell(transcript: str) -> bool:
+    return any(kw in transcript for kw in _FAREWELL_KEYWORDS)
 
 
 def should_ignore_transcript(transcript: str) -> bool:
