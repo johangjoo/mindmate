@@ -1,4 +1,10 @@
-"""MindMate 전역 설정을 읽어 오는 모듈."""
+"""MindMate 전역 설정을 읽어 오는 모듈.
+
+이 파일은 앱 전체에서 같이 쓰는 값을 한곳에서 정리한다.
+특히 메모리 서버 설정은 JHJ 프로젝트의 FastAPI 서버 규칙에 맞춘다.
+JHJ 서버는 사용자별 API key를 `X-API-Key` 헤더로 받아야 하므로,
+서버 주소, 기본 사용자 ID, API key를 여기에서 항상 준비해 둔다.
+"""
 
 from __future__ import annotations
 
@@ -27,8 +33,58 @@ def _resolve_env_path() -> Path:
     return candidates[-1]
 
 
+def _load_plain_env(path: Path) -> None:
+    """python-dotenv가 없을 때 .env 파일을 직접 읽는다.
+
+    이 함수는 `KEY=VALUE` 형태의 단순한 줄만 처리한다.
+    이미 운영체제 환경 변수로 들어온 값은 덮어쓰지 않는다.
+    이렇게 하면 배포 환경에서 따로 넣은 비밀값이 .env보다 우선한다.
+    """
+    if not path.exists():
+        return
+
+    for raw_line in path.read_text(encoding="utf-8").splitlines():
+        line = raw_line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+
+        key, value = line.split("=", 1)
+        key = key.strip()
+        value = value.strip().strip('"').strip("'")
+        if key and key not in os.environ:
+            os.environ[key] = value
+
+
 _ENV_PATH = _resolve_env_path()
-load_dotenv(_ENV_PATH)
+if not load_dotenv(_ENV_PATH):
+    _load_plain_env(_ENV_PATH)
+
+
+def _env_value(*names: str, default: str = "") -> str:
+    """여러 환경 변수 이름 중 먼저 채워진 값을 가져온다.
+
+    예를 들어 서버 주소는 새 이름인 `MINDMATE_SERVER_URL`을 우선 사용하고,
+    예전 이름인 `MEMORY_API_BASE_URL`도 같이 지원한다.
+    이렇게 해 두면 기존 설정 파일을 조금 늦게 바꿔도 앱이 바로 깨지지 않는다.
+    """
+    for name in names:
+        value = os.getenv(name, "").strip()
+        if value:
+            return value
+    return default
+
+
+def _env_bool(name: str, default: bool) -> bool:
+    """문자열 환경 변수를 안전하게 bool 값으로 바꾼다.
+
+    `false`, `0`, `no`, `off`는 꺼짐으로 보고,
+    그 외 값은 켜짐으로 본다.
+    """
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    return raw.strip().lower() not in {"0", "false", "no", "off"}
+
 
 API_KEY: str = os.getenv("OPENAI_API_KEY", "").strip()
 MODEL: str = os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-mini").strip() or "gpt-realtime-mini"
@@ -49,17 +105,40 @@ RECONNECT_MAX_RETRIES: int = 3
 RECONNECT_DELAY_SEC: float = 2.0
 
 ROBOT_NAME: str = os.getenv("ROBOT_NAME", "MindMate").strip() or "MindMate"
-DEFAULT_USER_ID: str = (
-    os.getenv("DEFAULT_USER_ID", "user_005").strip() or "user_005"
+
+# JHJ 서버에 이미 만들어진 기본 사용자다.
+# 테스트 중 새 사용자를 만들지 않도록, 기본값을 행주가 알려준 `johangjoo`로 고정한다.
+DEFAULT_USER_ID: str = _env_value(
+    "MINDMATE_USER_ID",
+    "DEFAULT_USER_ID",
+    default="johangjoo",
 )
 
-# 메모리 저장소와 통신할 때 사용할 API 주소와 타임아웃이다.
-MEMORY_API_BASE_URL: str = (
-    os.getenv("MEMORY_API_BASE_URL", "http://127.0.0.1:8000").strip().rstrip("/")
+# JHJ 서버 주소다.
+# 끝의 슬래시는 helper에서 경로를 붙일 때 중복되지 않도록 제거한다.
+MEMORY_API_BASE_URL: str = _env_value(
+    "MINDMATE_SERVER_URL",
+    "MEMORY_API_BASE_URL",
+    default="https://mindmate.brewertranslator.cloud/",
+).rstrip("/")
+
+# JHJ 서버가 보호된 사용자 API에서 요구하는 사용자별 API key다.
+# API key는 비밀값이므로 코드에 직접 고정하지 않고 .env에서만 읽는다.
+# 현재 프로젝트의 .env에는 행주가 알려준 johangjoo용 key를 넣어 두었다.
+MEMORY_API_KEY: str = _env_value(
+    "MINDMATE_API_KEY",
+    "MEMORY_API_KEY",
+    default="",
 )
+
 MEMORY_API_TIMEOUT_SECONDS: int = int(
     os.getenv("MEMORY_API_TIMEOUT_SECONDS", "10")
 )
+
+# 사용자가 없을 때 자동으로 POST /users를 호출할지 여부다.
+# 현재 서버에는 이미 `johangjoo` 사용자가 있으므로 기본값은 꺼둔다.
+# 이 값을 켜면 테스트 중 user 테이블에 새 사용자가 계속 생길 수 있다.
+AUTO_CREATE_USER_PROFILE: bool = _env_bool("AUTO_CREATE_USER_PROFILE", False)
 
 # 구글 캘린더 연동에 필요한 파일 경로와 기본 동작 값이다.
 GOOGLE_CALENDAR_CREDENTIALS_PATH: str = (

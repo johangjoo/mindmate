@@ -27,26 +27,28 @@ def _resolve_interaction_date(interaction_date: str | None) -> str:
 
 
 def _ensure_user_profile(user_id: str) -> None:
-    """자동 저장 전에 최소한의 사용자 프로필이 존재하도록 맞춘다.
+    """자동 저장 전에 서버에 사용자가 있는지만 확인한다.
 
-    메모리 API는 대화 저장 시 사용자 프로필이 이미 있어야 하므로,
-    아직 없는 경우에는 user_id를 이름으로 삼아 기본 프로필을 먼저 만든다.
+    예전 코드는 사용자가 없으면 `create_user_profile`을 호출해 새 사용자를 만들었다.
+    하지만 현재 JHJ 서버에는 이미 `johangjoo` 사용자가 있고,
+    테스트 중 새 사용자를 만들면 user 테이블이 계속 늘어난다.
+
+    그래서 지금은 자동 생성하지 않는다.
+    사용자를 찾지 못하면 `MINDMATE_USER_ID` 또는 `MINDMATE_API_KEY` 설정이 잘못된 것으로 보고
+    저장을 중단한다.
     """
     profile_result = local_tools.get_user_profile(user_id=user_id)
     if profile_result.get("ok") and profile_result.get("user"):
         return
 
-    create_result = local_tools.create_user_profile(user_name=user_id)
-    if create_result.get("ok"):
-        return
-
-    # 동시 저장이 겹치면 이미 다른 스레드가 프로필을 만들었을 수도 있으니 한 번 더 확인한다.
-    retry_result = local_tools.get_user_profile(user_id=user_id)
-    if retry_result.get("ok") and retry_result.get("user"):
-        return
-
-    message = create_result.get("message", "failed to create default user profile")
-    raise RuntimeError(message)
+    message = profile_result.get(
+        "message",
+        "사용자 프로필을 찾지 못했습니다.",
+    )
+    raise RuntimeError(
+        f"{message} 자동 사용자 생성은 꺼져 있습니다. "
+        "기본값은 MINDMATE_USER_ID=johangjoo 입니다."
+    )
 
 
 def persist_user_utterance_now(

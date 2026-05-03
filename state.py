@@ -21,6 +21,10 @@ class SessionState:
     is_responding: bool = False
     current_response_id: Optional[str] = None
 
+    # 모델이 end_session 도구를 호출하면 True가 된다.
+    # main.py는 이 값을 보고 사용자 입력 루프를 안전하게 종료한다.
+    end_session_requested: bool = False
+
     # 스트리밍으로 들어오는 텍스트와 전사 조각을 차곡차곡 모아 둔다.
     accumulated_text: list[str] = field(default_factory=list)
     accumulated_transcript: list[str] = field(default_factory=list)

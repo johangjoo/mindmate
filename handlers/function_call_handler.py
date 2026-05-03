@@ -60,6 +60,11 @@ def _process_single_function_call(fc: dict[str, Any]) -> None:
         arguments = {}
 
     result = local_tools.execute(tool_name, arguments)
+    if result.get("action") == "end_session":
+        # 모델이 "대화를 끝내자"는 의도를 도구 호출로 알려준 경우다.
+        # 실제 종료는 WebSocket 콜백 스레드가 아니라 main.py 입력 루프에서 처리한다.
+        session_state.end_session_requested = True
+
     send_event(
         {
             "type": "conversation.item.create",

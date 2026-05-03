@@ -190,7 +190,8 @@ def get_calendar_service():
     동작 순서는 아래와 같다.
     1. 저장된 사용자 토큰 파일이 있으면 먼저 읽는다.
     2. 토큰이 만료됐지만 refresh token이 있으면 자동 갱신한다.
-    3. 토큰이 없거나 scope가 맞지 않으면 브라우저 로그인으로 다시 인증한다.
+    3. refresh token 자체가 만료되었거나 취소되었으면 기존 토큰 파일을 지우고 다시 로그인한다.
+    4. 토큰이 없거나 scope가 맞지 않으면 브라우저 로그인으로 다시 인증한다.
     4. 최종 토큰을 파일에 저장해 다음 실행에서 재사용한다.
     """
     Request, Credentials, InstalledAppFlow, build, _ = _load_google_modules()
@@ -208,8 +209,29 @@ def get_calendar_service():
 
     if not creds or not creds.valid:
         if creds and creds.expired and creds.refresh_token:
-            creds.refresh(Request())
-        else:
+            try:
+                creds.refresh(Request())
+            except Exception as exc:
+                # Google이 invalid_grant를 돌려주는 대표적인 경우는 아래와 같다.
+                # 1. 사용자가 Google 계정 보안 설정에서 앱 권한을 취소했다.
+                # 2. refresh token이 너무 오래되었거나 더 이상 유효하지 않다.
+                # 3. OAuth 클라이언트 설정이 바뀌어 기존 토큰을 사용할 수 없다.
+                #
+                # 이런 토큰은 다시 refresh할 수 없으므로 파일을 삭제하고
+                # 아래 브라우저 로그인 흐름으로 새 토큰을 발급받는다.
+                message = str(exc)
+                if "invalid_grant" not in message:
+                    raise
+                try:
+                    token_path.unlink(missing_ok=True)
+                except OSError:
+                    pass
+                creds = None
+
+        if not creds or not creds.valid:
+            # 여기로 오면 토큰이 아예 없거나, 기존 토큰을 사용할 수 없는 상태다.
+            # run_local_server는 로컬 브라우저를 열어 Google 로그인을 진행한다.
+            # 인증이 끝나면 새 access token과 refresh token을 token 파일에 저장한다.
             flow = InstalledAppFlow.from_client_secrets_file(
                 str(_credentials_path()),
                 SCOPES,

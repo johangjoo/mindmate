@@ -101,6 +101,12 @@ def main() -> None:
                 time.sleep(0.1)
                 elapsed += 0.1
 
+            if session_state.end_session_requested:
+                # end_session 도구는 사용자가 대화를 끝내려 한다는 신호다.
+                # 모델이 마지막 인사를 마친 뒤 루프를 빠져나와 연결을 정리한다.
+                print("[MAIN] End session requested by model tool.")
+                break
+
     except TimeoutError as exc:
         print(f"[MAIN] Connection failed: {exc}")
     except Exception as exc:

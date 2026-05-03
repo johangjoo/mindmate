@@ -39,64 +39,17 @@ _USER_ID_PROPERTY = {
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
-        "name": "create_user_profile",
-        "description": (
-            "사용자 프로필을 새로 생성한다. "
-            "원격 메모리 API의 POST /users 스키마와 동일한 입력을 사용한다."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "user_name": {"type": "string", "description": "사용자 이름이다."},
-                "age": {"type": "integer", "description": "알고 있는 경우 사용자 나이다."},
-                "birth_date": {
-                    "type": "string",
-                    "description": "생년월일이다. 형식은 YYYY-MM-DD다.",
-                },
-                "persona": {
-                    "type": "string",
-                    "description": "이 사용자에게 맞춰 둘 AI의 성격이나 말투 설정이다.",
-                },
-                "robot_name": {
-                    "type": "string",
-                    "description": "사용자가 부르는 로봇 이름이다.",
-                },
-                "job": {"type": "string", "description": "사용자의 직업이나 역할이다."},
-                "living_info": {
-                    "type": "string",
-                    "description": "거주 형태나 생활 정보를 적는다.",
-                },
-                "location": {
-                    "type": "string",
-                    "description": "주요 생활 지역을 적는다.",
-                },
-            },
-            "required": ["user_name"],
-        },
-    },
-    {
-        "type": "function",
-        "name": "list_user_profiles",
-        "description": "저장된 사용자 목록 전체를 조회한다.",
-        "parameters": {
-            "type": "object",
-            "properties": {},
-            "required": [],
-        },
-    },
-    {
-        "type": "function",
         "name": "get_user_profile",
-        "description": "저장된 사용자 프로필을 조회한다.",
+        "description": "현재 기본 사용자 johangjoo의 프로필을 조회한다. 다른 사용자의 프로필 조회에는 사용하지 않는다.",
         "parameters": {
             "type": "object",
             "properties": {
                 "user_id": {
                     **_USER_ID_PROPERTY,
-                    "description": "서버가 발급한 user_id 또는 이미 알고 있는 사용자 이름이다.",
+                    "description": "비워 두거나 johangjoo를 사용한다. 다른 user_id는 서버에서 거절될 수 있다.",
                 },
             },
-            "required": ["user_id"],
+            "required": [],
         },
     },
     {
@@ -275,43 +228,89 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "description": "가져올 task 문서 수다.",
                     "default": 10,
                 },
+                "emotion_limit": {
+                    "type": "integer",
+                    "description": "가져올 감정 분석 문서 수다.",
+                    "default": 10,
+                },
             },
             "required": ["user_id"],
         },
     },
     {
         "type": "function",
+        "name": "get_emotion_analysis",
+        "description": (
+            "사용자의 감정 분석 결과를 조회한다. "
+            "주간 분석은 period_type='week', 일간 분석은 period_type='day'를 사용한다. "
+            "period_key를 비우면 해당 타입의 최신 결과를 가져온다."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "user_id": {
+                    **_USER_ID_PROPERTY,
+                    "description": "server user_id 또는 사용자 이름이다.",
+                },
+                "period_type": {
+                    "type": "string",
+                    "enum": ["day", "week"],
+                    "description": "일간 분석은 day, 주간 분석은 week다.",
+                },
+                "period_key": {
+                    "type": "string",
+                    "description": "조회할 기간이다. 예: 2026-04-12 또는 2026-W16. 비우면 최신 결과를 가져온다.",
+                },
+            },
+            "required": ["user_id", "period_type"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "end_session",
+        "description": (
+            "사용자가 대화를 끝내려 할 때 호출한다. "
+            "예: 이제 그만할게, 종료하자, 끊자, 나중에 얘기하자 같은 표현."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {},
+            "required": [],
+        },
+    },
+    {
+        "type": "function",
         "name": "create_calendar_event",
         "description": (
-            "?쇱젙 ?쒕ぉ怨?ISO 8601 ?쒓컙 ?뺣낫瑜??뚮젮?쒕㈃ "
-            "援ъ??붿쓣 ?띿씠?먯? 異붽??쒕떎."
+            "일정 제목과 ISO 8601 시간 정보를 받아서 "
+            "구글 캘린더에 새 일정을 추가한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "summary": {
                     "type": "string",
-                    "description": "?쇱젙 ?쒕ぉ?대떎.",
+                    "description": "일정 제목이다.",
                 },
                 "start_time": {
                     "type": "string",
-                    "description": "?쇱젙 ?쒖옉 ?쒓컙??ISO 8601 ?뺤떇?대떎. ?덉떆: 2026-04-13T15:00:00",
+                    "description": "일정 시작 시간이다. ISO 8601 형식 예: 2026-04-13T15:00:00",
                 },
                 "end_time": {
                     "type": "string",
-                    "description": "?쇱젙 醫낅즺 ?쒓컙??ISO 8601 ?뺤떇?대떎. 鍮꾩슦硫?湲곕낯 湲몄씠瑜??ъ슜?쒕떎.",
+                    "description": "일정 종료 시간이다. 비우면 기본 길이를 사용한다.",
                 },
                 "description": {
                     "type": "string",
-                    "description": "?쇱젙 ?곸꽭 ?ㅻ챸?대떎.",
+                    "description": "일정 상세 설명이다.",
                 },
                 "location": {
                     "type": "string",
-                    "description": "?쇱젙 ?옣?뚯? ?대떎.",
+                    "description": "일정 장소다.",
                 },
                 "calendar_id": {
                     "type": "string",
-                    "description": "鍮꾩슦硫?湲곕낯 ?ㅻ뜑由ы꽌(primary)瑜??ъ슜?쒕떎.",
+                    "description": "캘린더 ID다. 비우면 primary를 사용한다.",
                 },
             },
             "required": ["summary", "start_time"],
@@ -778,8 +777,13 @@ def create_user_profile(
     job: str | None = None,
     living_info: str | None = None,
     location: str | None = None,
+    habit: str | None = None,
 ) -> dict[str, Any]:
-    """원격 메모리 API의 `POST /users` 스키마에 맞춰 새 사용자를 만든다."""
+    """원격 메모리 API의 `POST /users` 스키마에 맞춰 새 사용자를 만든다.
+
+    기본 설정에서는 helper가 자동 생성을 막는다.
+    이 tool은 서버 관리자가 의도적으로 새 사용자를 만들 때만 사용할 수 있다.
+    """
     try:
         db_helper, _ = _db()
         user = db_helper.create_user_profile(
@@ -791,6 +795,7 @@ def create_user_profile(
             job=job,
             living_info=living_info,
             location=location,
+            habit=habit,
         )
         return {"ok": True, "user": user}
     except Exception as exc:
@@ -800,7 +805,12 @@ def create_user_profile(
 
 @register("list_user_profiles")
 def list_user_profiles() -> dict[str, Any]:
-    """저장된 사용자 목록 전체를 가져온다."""
+    """현재 기본 사용자만 반환한다.
+
+    이 함수는 예전 코드 호환을 위해 남겨 둔다.
+    다만 전체 사용자 목록을 모델이나 클라이언트에 보여주지 않도록
+    DB helper에서 johangjoo 프로필 1건만 가져오게 했다.
+    """
     try:
         db_helper, _ = _db()
         users = db_helper.list_user_profiles()
@@ -811,8 +821,12 @@ def list_user_profiles() -> dict[str, Any]:
 
 
 @register("get_user_profile")
-def get_user_profile(user_id: str) -> dict[str, Any]:
-    """한 명의 사용자 프로필을 조회한다."""
+def get_user_profile(user_id: str | None = None) -> dict[str, Any]:
+    """현재 기본 사용자 프로필을 조회한다.
+
+    `user_id`를 비워 두면 `johangjoo`를 사용한다.
+    다른 사용자의 user_id를 넣으면 JHJ 서버의 API key 검사가 거절한다.
+    """
     try:
         db_helper, _ = _db()
         user = db_helper.get_user_profile(user_id)
@@ -948,8 +962,9 @@ def get_user_context(
     interaction_limit: int = 10,
     diary_limit: int = 10,
     task_limit: int = 10,
+    emotion_limit: int = 10,
 ) -> dict[str, Any]:
-    """한 사용자의 프로필, interactions, diaries, tasks를 한 번에 가져온다."""
+    """한 사용자의 프로필, 대화, 일기, 할 일, 감정 분석 결과를 한 번에 가져온다."""
     try:
         db_helper, _ = _db()
         context = db_helper.get_user_context(
@@ -957,11 +972,67 @@ def get_user_context(
             interaction_limit=interaction_limit,
             diary_limit=diary_limit,
             task_limit=task_limit,
+            emotion_limit=emotion_limit,
         )
         return {"ok": True, "context": context}
     except Exception as exc:
         print(f"[FUNC_CALL] get_user_context error: {exc}")
         return {"ok": False, "message": str(exc)}
+
+
+@register("get_emotion_analysis")
+def get_emotion_analysis(
+    user_id: str,
+    period_type: str,
+    period_key: str | None = None,
+) -> dict[str, Any]:
+    """JHJ 서버에 저장된 감정 분석 결과를 조회한다.
+
+    `period_type`은 `day` 또는 `week`만 허용한다.
+    `period_key`가 없으면 서버에서 가장 최근 결과 1개를 가져온다.
+    """
+    normalized_period_type = (period_type or "").strip().lower()
+    if normalized_period_type not in {"day", "week"}:
+        return {
+            "ok": False,
+            "message": "period_type은 'day' 또는 'week'만 사용할 수 있습니다.",
+        }
+
+    try:
+        db_helper, _ = _db()
+        analyses = db_helper.list_emotion_analyses(
+            user_id=user_id,
+            limit=1,
+            period_type=normalized_period_type,
+            period_key=period_key,
+        )
+        if not analyses:
+            return {
+                "ok": False,
+                "message": "조회 조건에 맞는 감정 분석 결과가 없습니다.",
+                "period_type": normalized_period_type,
+                "period_key": period_key,
+            }
+        return {
+            "ok": True,
+            "emotion_analysis": analyses[0],
+        }
+    except Exception as exc:
+        print(f"[FUNC_CALL] get_emotion_analysis error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("end_session")
+def end_session() -> dict[str, Any]:
+    """사용자가 대화를 끝내려는 의도를 모델이 감지했을 때 호출한다.
+
+    handler는 이 결과의 `action` 값을 보고 메인 입력 루프를 종료할 수 있다.
+    """
+    return {
+        "ok": True,
+        "action": "end_session",
+        "message": "사용자가 대화 종료를 요청했습니다.",
+    }
 
 
 @register("create_calendar_event")
@@ -973,7 +1044,7 @@ def create_calendar_event(
     location: str | None = None,
     calendar_id: str | None = None,
 ) -> dict[str, Any]:
-    """援ъ??붿쓣 ?띿씠?먯? 異붽??쒕떎."""
+    """구글 캘린더에 새 일정을 추가한다."""
     try:
         if __package__:
             from . import google_calendar_helper
