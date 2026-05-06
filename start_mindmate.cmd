@@ -58,17 +58,21 @@ if errorlevel 1 (
     exit /b 1
 )
 
-echo [3/3] Starting FastAPI server in a new window...
+echo [3/4] Starting FastAPI server in a new window...
 start "Mindmate FastAPI" cmd /k ""%VENV_PY%" -m uvicorn server.main:app --reload"
+
+echo [4/4] Starting Organizer Worker in a new window...
+start "Mindmate Organizer Worker" cmd /k ""%VENV_PY%" tools\organizer_worker.py"
 
 echo.
 echo Mindmate startup requested.
 echo - MongoDB: Docker container via docker-compose.mongodb.yml
 echo - FastAPI: new terminal window
+echo - Organizer Worker: new terminal window (polls organize-jobs queue)
 echo - Swagger docs: http://127.0.0.1:8000/docs
 echo.
 echo To stop later:
-echo - Close the FastAPI terminal window or press Ctrl+C in it
+echo - Close the FastAPI / Worker terminal windows or press Ctrl+C in them
 echo - Run: docker compose -f docker-compose.mongodb.yml down
 echo.
 pause

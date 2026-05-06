@@ -57,6 +57,30 @@ class MemoryServerClient:
             f"&emotion_limit={emotion_limit}",
         )
 
+    async def enqueue_organize_job(
+        self,
+        transcript: str,
+        interaction_date: str,
+    ) -> dict[str, object] | None:
+        """세션 종료 시 organize 잡을 서버 큐에 등록한다.
+
+        실제 OpenAI 분석과 diaries/tasks 저장은 PC에서 동작하는 워커가 처리한다.
+        Pi에서는 큐 등록만 하고 곧바로 셧다운해도 안전하다.
+        """
+        if not self.enabled:
+            return None
+        if not transcript.strip():
+            return None
+        payload = {
+            "interaction_date": interaction_date,
+            "transcript": transcript,
+        }
+        return await asyncio.to_thread(
+            self._post_json,
+            f"{self.base_url}/users/{self.user_id}/organize-jobs",
+            payload,
+        )
+
     async def ingest_text(self, raw_text: str) -> dict[str, object] | None:
         """사용자 발화 원문을 날짜별 interactions에 누적 저장한다."""
         if not self.enabled:

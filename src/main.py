@@ -10,7 +10,6 @@ from realtime_client import RealtimeClient, RealtimeClientOptions
 from session_prompt import build_instructions
 from tools import TOOL_DEFINITIONS, set_default_location, set_memory_server_config
 from wakeword.factory import create_wakeword_detector
-from organizer_runner import run_organizer
 
 
 async def _main() -> None:
@@ -93,9 +92,14 @@ async def _main() -> None:
 
         if memory_server_client.enabled and transcript:
             from datetime import date
-            asyncio.create_task(
-                run_organizer(config.memory_user_id, date.today().isoformat(), transcript)
-            )
+            try:
+                await memory_server_client.enqueue_organize_job(
+                    transcript=transcript,
+                    interaction_date=date.today().isoformat(),
+                )
+                print("[organizer] 잡 등록 완료 — PC 워커가 처리 예정")
+            except Exception as exc:
+                print(f"[organizer] 잡 등록 실패: {exc}")
 
         if reason == "exit":
             break

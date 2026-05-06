@@ -319,6 +319,33 @@ class EmotionAnalysisResponse(BaseModel):
     actions: str | None = Field(default=None, description="추천 행동. week에서만 값이 있고 day는 null. (`actions`)")
 
 
+class OrganizeJobCreate(BaseModel):
+    """organize 잡 등록 요청."""
+
+    interaction_date: str = Field(description="세션이 진행된 날짜. YYYY-MM-DD. (`interaction_date`)")
+    transcript: str = Field(description="organize 대상 세션 원문 전체. (`transcript`)")
+
+
+class OrganizeJobUpdate(BaseModel):
+    """organize 잡 처리 결과 업데이트."""
+
+    status: str = Field(description="처리 결과. done / failed 중 하나. (`status`)")
+    error: str | None = Field(default=None, description="failed인 경우 오류 메시지. (`error`)")
+
+
+class OrganizeJobResponse(BaseModel):
+    """organize 잡 응답."""
+
+    job_id: str = Field(description="잡 식별자(MongoDB ObjectId 문자열). (`job_id`)")
+    user_id: str = Field(description="사용자 ID. (`user_id`)")
+    interaction_date: str = Field(description="세션 날짜. YYYY-MM-DD. (`interaction_date`)")
+    transcript: str = Field(description="세션 원문. (`transcript`)")
+    status: str = Field(description="잡 상태. pending / done / failed. (`status`)")
+    created_at: str = Field(description="등록 시각 ISO. (`created_at`)")
+    updated_at: str = Field(description="갱신 시각 ISO. (`updated_at`)")
+    error: str | None = Field(default=None, description="실패 시 오류 메시지. (`error`)")
+
+
 class ContextResponse(BaseModel):
     """사용자 통합 컨텍스트 응답."""
 

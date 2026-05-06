@@ -42,6 +42,10 @@ def get_emotion_analyses_collection() -> Collection:
     return db["emotion_analyses"]
 
 
+def get_organize_jobs_collection() -> Collection:
+    return db["organize_jobs"]
+
+
 def ensure_indexes() -> None:
     get_users_collection().create_index([("user_id", ASCENDING)], unique=True)
     get_users_collection().create_index([("user_name", ASCENDING)])
@@ -61,6 +65,9 @@ def ensure_indexes() -> None:
     get_emotion_analyses_collection().create_index(
         [("user_id", ASCENDING), ("period_type", ASCENDING), ("period_key", ASCENDING)],
         unique=True,
+    )
+    get_organize_jobs_collection().create_index(
+        [("user_id", ASCENDING), ("status", ASCENDING), ("created_at", ASCENDING)],
     )
 
 

@@ -10,12 +10,14 @@ from typing import Literal
 from bson import ObjectId
 from fastapi import Depends, FastAPI, Header, HTTPException, Query
 from pydantic import ValidationError
+from pymongo import ReturnDocument
 
 from server.database import (
     get_emotion_analyses_collection,
     get_diaries_collection,
     ensure_indexes,
     get_interactions_collection,
+    get_organize_jobs_collection,
     get_tasks_collection,
     get_users_collection,
     ping_database,
@@ -27,6 +29,9 @@ from server.schemas import (
     EmotionAnalysisCreate,
     EmotionAnalysisResponse,
     InteractionResponse,
+    OrganizeJobCreate,
+    OrganizeJobResponse,
+    OrganizeJobUpdate,
     TaskCreate,
     TaskResponse,
     TextIngestCreate,
@@ -463,6 +468,127 @@ def get_user_context(
         "recent_tasks": tasks,
         "recent_emotion_analyses": emotion_analyses,
     }
+
+
+def serialize_organize_job(document: dict[str, Any]) -> dict[str, Any]:
+    """organize_jobs 문서를 응답 형식으로 변환."""
+    created_at = document.get("created_at")
+    updated_at = document.get("updated_at")
+    return {
+        "job_id": str(document["_id"]),
+        "user_id": document.get("user_id", ""),
+        "interaction_date": document.get("interaction_date", ""),
+        "transcript": document.get("transcript", ""),
+        "status": document.get("status", "pending"),
+        "created_at": created_at.isoformat() if isinstance(created_at, datetime) else (created_at or ""),
+        "updated_at": updated_at.isoformat() if isinstance(updated_at, datetime) else (updated_at or ""),
+        "error": document.get("error"),
+    }
+
+
+@app.post(
+    "/users/{user_id}/organize-jobs",
+    tags=["organize"],
+    summary="organize 잡 등록",
+    description=(
+        "라즈베리파이 세션이 종료되면 호출한다. "
+        "원문(transcript)을 큐에 적재해 두면 PC 워커가 폴링해 가져가 OpenAI 분석 후 "
+        "diaries / tasks 컬렉션에 저장한다. 상태는 pending으로 시작한다."
+    ),
+    response_description="등록된 잡 정보",
+    response_model=OrganizeJobResponse,
+)
+def create_organize_job(
+    user_id: str,
+    payload: OrganizeJobCreate,
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    if not payload.transcript.strip():
+        raise HTTPException(status_code=400, detail="transcript가 비어있습니다.")
+
+    now = datetime.now(timezone.utc)
+    document = {
+        "_id": ObjectId(),
+        "user_id": user_id,
+        "interaction_date": payload.interaction_date,
+        "transcript": payload.transcript,
+        "status": "pending",
+        "created_at": now,
+        "updated_at": now,
+        "error": None,
+    }
+    get_organize_jobs_collection().insert_one(document)
+    return serialize_organize_job(document)
+
+
+@app.get(
+    "/users/{user_id}/organize-jobs",
+    tags=["organize"],
+    summary="organize 잡 조회",
+    description=(
+        "PC 워커가 처리할 잡을 가져갈 때 호출한다. "
+        "기본은 status=pending인 잡을 오래된 순으로 limit개 반환한다."
+    ),
+    response_description="조건에 맞는 잡 목록",
+    response_model=list[OrganizeJobResponse],
+)
+def list_organize_jobs(
+    user_id: str,
+    status: str = Query(default="pending", description="조회할 잡 상태. pending / done / failed."),
+    limit: int = Query(default=10, ge=1, le=100, description="조회할 최대 잡 수."),
+    _: None = Depends(require_api_key),
+) -> list[dict[str, Any]]:
+    require_user_profile(user_id)
+    cursor = (
+        get_organize_jobs_collection()
+        .find({"user_id": user_id, "status": status})
+        .sort("created_at", 1)
+        .limit(limit)
+    )
+    return [serialize_organize_job(item) for item in cursor]
+
+
+@app.patch(
+    "/users/{user_id}/organize-jobs/{job_id}",
+    tags=["organize"],
+    summary="organize 잡 상태 갱신",
+    description=(
+        "PC 워커가 처리 결과를 보고할 때 호출한다. "
+        "status는 done 또는 failed 중 하나여야 한다."
+    ),
+    response_description="갱신된 잡 정보",
+    response_model=OrganizeJobResponse,
+)
+def update_organize_job(
+    user_id: str,
+    job_id: str,
+    payload: OrganizeJobUpdate,
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    if payload.status not in ("done", "failed"):
+        raise HTTPException(status_code=400, detail="status는 done 또는 failed만 허용됩니다.")
+    try:
+        object_id = ObjectId(job_id)
+    except Exception:
+        raise HTTPException(status_code=400, detail="job_id 형식이 올바르지 않습니다.")
+
+    collection = get_organize_jobs_collection()
+    updated = collection.find_one_and_update(
+        {"_id": object_id, "user_id": user_id},
+        {
+            "$set": {
+                "status": payload.status,
+                "error": payload.error,
+                "updated_at": datetime.now(timezone.utc),
+            }
+        },
+        return_document=ReturnDocument.AFTER,
+    )
+    if updated is None:
+        raise HTTPException(status_code=404, detail="잡을 찾을 수 없습니다.")
+    return serialize_organize_job(updated)
 
 
 def append_interaction_text(
