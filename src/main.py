@@ -93,13 +93,13 @@ async def _main() -> None:
         if memory_server_client.enabled and transcript:
             from datetime import date
             try:
-                await memory_server_client.enqueue_organize_job(
+                await memory_server_client.request_organize_now(
                     transcript=transcript,
                     interaction_date=date.today().isoformat(),
                 )
-                print("[organizer] 잡 등록 완료 — PC 워커가 처리 예정")
+                print("[organizer] 분석 요청 완료 — 서버가 백그라운드로 처리")
             except Exception as exc:
-                print(f"[organizer] 잡 등록 실패: {exc}")
+                print(f"[organizer] 분석 요청 실패: {exc}")
 
         if reason == "exit":
             break

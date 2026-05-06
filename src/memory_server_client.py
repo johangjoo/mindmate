@@ -57,15 +57,15 @@ class MemoryServerClient:
             f"&emotion_limit={emotion_limit}",
         )
 
-    async def enqueue_organize_job(
+    async def request_organize_now(
         self,
         transcript: str,
         interaction_date: str,
     ) -> dict[str, object] | None:
-        """세션 종료 시 organize 잡을 서버 큐에 등록한다.
+        """세션 종료 시 서버에 organize 분석을 즉시 실행하라고 요청한다.
 
-        실제 OpenAI 분석과 diaries/tasks 저장은 PC에서 동작하는 워커가 처리한다.
-        Pi에서는 큐 등록만 하고 곧바로 셧다운해도 안전하다.
+        서버가 BackgroundTasks로 처리하므로 호출은 즉시 반환된다.
+        Pi는 응답을 받자마자 셧다운해도 안전하다.
         """
         if not self.enabled:
             return None
@@ -77,7 +77,7 @@ class MemoryServerClient:
         }
         return await asyncio.to_thread(
             self._post_json,
-            f"{self.base_url}/users/{self.user_id}/organize-jobs",
+            f"{self.base_url}/users/{self.user_id}/organize-now",
             payload,
         )
 
