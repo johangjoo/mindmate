@@ -229,7 +229,11 @@ def ingest_text(user_id: str, payload: TextIngestCreate, _: None = Depends(requi
 )
 def list_interactions(
     user_id: str,
-    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    limit: int | None = Query(
+        default=None,
+        ge=1,
+        description="조회할 최대 문서 수. 비워두면 user_id/날짜 필터에 매칭되는 모든 문서를 반환합니다.",
+    ),
     interaction_date: date | None = Query(
         default=None,
         description="특정 날짜만 조회하고 싶을 때 사용합니다. YYYY-MM-DD 형식입니다.",
@@ -241,8 +245,10 @@ def list_interactions(
     if interaction_date:
         query["interaction_date"] = interaction_date.isoformat()
 
-    interactions = get_interactions_collection().find(query).sort("interaction_date", -1).limit(limit)
-    return [serialize_document(item) for item in interactions]
+    cursor = get_interactions_collection().find(query).sort("interaction_date", -1)
+    if limit is not None:
+        cursor = cursor.limit(limit)
+    return [serialize_document(item) for item in cursor]
 
 
 @app.post(
@@ -277,7 +283,11 @@ def create_diary(user_id: str, payload: DiaryCreate, _: None = Depends(require_a
 )
 def list_diaries(
     user_id: str,
-    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    limit: int | None = Query(
+        default=None,
+        ge=1,
+        description="조회할 최대 문서 수. 비워두면 user_id/날짜 필터에 매칭되는 모든 문서를 반환합니다.",
+    ),
     diary_date: date | None = Query(
         default=None,
         description="특정 날짜의 일기만 조회할 때 사용합니다. YYYY-MM-DD 형식입니다.",
@@ -289,8 +299,10 @@ def list_diaries(
     if diary_date:
         query["diary_date"] = diary_date.isoformat()
 
-    diaries = get_diaries_collection().find(query).sort("diary_date", -1).limit(limit)
-    return [serialize_document(item) for item in diaries]
+    cursor = get_diaries_collection().find(query).sort("diary_date", -1)
+    if limit is not None:
+        cursor = cursor.limit(limit)
+    return [serialize_document(item) for item in cursor]
 
 
 @app.post(
@@ -325,7 +337,11 @@ def create_task(user_id: str, payload: TaskCreate, _: None = Depends(require_api
 )
 def list_tasks(
     user_id: str,
-    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    limit: int | None = Query(
+        default=None,
+        ge=1,
+        description="조회할 최대 문서 수. 비워두면 user_id/날짜 필터에 매칭되는 모든 문서를 반환합니다.",
+    ),
     task_date: date | None = Query(
         default=None,
         description="특정 날짜의 할 일만 조회할 때 사용합니다. YYYY-MM-DD 형식입니다.",
@@ -337,8 +353,10 @@ def list_tasks(
     if task_date:
         query["task_date"] = task_date.isoformat()
 
-    tasks = get_tasks_collection().find(query).sort("task_date", -1).limit(limit)
-    return [serialize_document(item) for item in tasks]
+    cursor = get_tasks_collection().find(query).sort("task_date", -1)
+    if limit is not None:
+        cursor = cursor.limit(limit)
+    return [serialize_document(item) for item in cursor]
 
 
 @app.post(
@@ -379,7 +397,11 @@ def create_emotion_analysis(user_id: str, payload: EmotionAnalysisCreate, _: Non
 )
 def list_emotion_analyses(
     user_id: str,
-    limit: int = Query(default=20, ge=1, le=100, description="조회할 최대 문서 수입니다."),
+    limit: int | None = Query(
+        default=None,
+        ge=1,
+        description="조회할 최대 문서 수. 비워두면 user_id/기간 필터에 매칭되는 모든 문서를 반환합니다.",
+    ),
     period_type: Literal["day", "week"] | None = Query(
         default=None,
         description="day 또는 week 중 하나를 지정합니다.",
@@ -397,13 +419,14 @@ def list_emotion_analyses(
     if period_key:
         query["period_key"] = period_key
 
-    emotion_analyses = (
+    cursor = (
         get_emotion_analyses_collection()
         .find(query)
         .sort([("period_type", 1), ("period_key", -1)])
-        .limit(limit)
     )
-    return [serialize_document(item) for item in emotion_analyses]
+    if limit is not None:
+        cursor = cursor.limit(limit)
+    return [serialize_document(item) for item in cursor]
 
 
 @app.get(
@@ -421,29 +444,25 @@ def list_emotion_analyses(
 def get_user_context(
     user_id: str,
     _: None = Depends(require_api_key),
-    interaction_limit: int = Query(
-        default=10,
+    interaction_limit: int | None = Query(
+        default=None,
         ge=1,
-        le=50,
-        description="최근 대화 문서를 몇 건까지 포함할지 정합니다.",
+        description="최근 대화 문서 최대 수. 비워두면 user_id에 매칭되는 모든 문서를 포함합니다.",
     ),
-    diary_limit: int = Query(
-        default=10,
+    diary_limit: int | None = Query(
+        default=None,
         ge=1,
-        le=50,
-        description="최근 일기 문서를 몇 건까지 포함할지 정합니다.",
+        description="최근 일기 문서 최대 수. 비워두면 user_id에 매칭되는 모든 문서를 포함합니다.",
     ),
-    task_limit: int = Query(
-        default=10,
+    task_limit: int | None = Query(
+        default=None,
         ge=1,
-        le=50,
-        description="최근 할 일 문서를 몇 건까지 포함할지 정합니다.",
+        description="최근 할 일 문서 최대 수. 비워두면 user_id에 매칭되는 모든 문서를 포함합니다.",
     ),
-    emotion_limit: int = Query(
-        default=10,
+    emotion_limit: int | None = Query(
+        default=None,
         ge=1,
-        le=50,
-        description="최근 감정 분석 문서를 몇 건까지 포함할지 정합니다.",
+        description="최근 감정 분석 문서 최대 수. 비워두면 user_id에 매칭되는 모든 문서를 포함합니다.",
     ),
 ) -> dict[str, Any]:
     profile = serialize_user(require_user_profile(user_id))

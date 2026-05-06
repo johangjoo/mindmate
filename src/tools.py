@@ -121,18 +121,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "사용자의 일기를 조회한다. "
             "특정 날짜의 일기를 보고 싶으면 diary_date='YYYY-MM-DD' 형식으로 지정한다. "
             "'어제 뭐했지', '4월 23일에 뭐했더라' 같은 질문에 사용한다. "
-            "날짜를 생략하면 최신 일기 목록을 반환한다."
+            "날짜를 생략하면 사용자에게 저장된 모든 일기를 반환한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "diary_date": {
                     "type": "string",
-                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 최근 일기를 가져온다.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "가져올 최대 문서 수다. 기본 20.",
+                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 모든 날짜를 가져온다.",
                 },
             },
             "required": [],
@@ -145,18 +141,14 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "사용자의 할 일을 조회한다. "
             "특정 날짜의 할 일을 보고 싶으면 task_date='YYYY-MM-DD' 형식으로 지정한다. "
             "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다. "
-            "날짜를 생략하면 최신 할 일 목록을 반환한다."
+            "날짜를 생략하면 사용자에게 저장된 모든 할 일을 반환한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "task_date": {
                     "type": "string",
-                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 최근 할 일을 가져온다.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "가져올 최대 문서 수다. 기본 20.",
+                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 모든 날짜를 가져온다.",
                 },
             },
             "required": [],
@@ -339,7 +331,8 @@ def get_user_profile() -> dict[str, Any]:
 
 def _memory_get(path: str, params: dict[str, Any]) -> Any:
     """메모리 서버 GET 요청 공통 처리."""
-    url = f"{_MEMORY_SERVER_URL}{path}?{urlencode(params)}"
+    query = f"?{urlencode(params)}" if params else ""
+    url = f"{_MEMORY_SERVER_URL}{path}{query}"
     req = Request(
         url,
         headers={
@@ -353,10 +346,10 @@ def _memory_get(path: str, params: dict[str, Any]) -> Any:
 
 
 @_register("list_diaries")
-def list_diaries(diary_date: str | None = None, limit: int = 20) -> dict[str, Any]:
+def list_diaries(diary_date: str | None = None) -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
         return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
-    params: dict[str, Any] = {"limit": max(1, min(int(limit), 100))}
+    params: dict[str, Any] = {}
     if diary_date:
         params["diary_date"] = diary_date
     try:
@@ -364,7 +357,7 @@ def list_diaries(diary_date: str | None = None, limit: int = 20) -> dict[str, An
             f"/users/{_MEMORY_USER_ID}/diaries", params
         )
         if not results:
-            return {"ok": False, "message": f"{diary_date or '최근'} 일기 기록이 없습니다."}
+            return {"ok": False, "message": f"{diary_date or '전체'} 일기 기록이 없습니다."}
         diaries = [
             {
                 "diary_date": item.get("diary_date"),
@@ -380,10 +373,10 @@ def list_diaries(diary_date: str | None = None, limit: int = 20) -> dict[str, An
 
 
 @_register("list_tasks")
-def list_tasks(task_date: str | None = None, limit: int = 20) -> dict[str, Any]:
+def list_tasks(task_date: str | None = None) -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
         return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
-    params: dict[str, Any] = {"limit": max(1, min(int(limit), 100))}
+    params: dict[str, Any] = {}
     if task_date:
         params["task_date"] = task_date
     try:
@@ -391,7 +384,7 @@ def list_tasks(task_date: str | None = None, limit: int = 20) -> dict[str, Any]:
             f"/users/{_MEMORY_USER_ID}/tasks", params
         )
         if not results:
-            return {"ok": False, "message": f"{task_date or '최근'} 할 일 기록이 없습니다."}
+            return {"ok": False, "message": f"{task_date or '전체'} 할 일 기록이 없습니다."}
         tasks = [
             {
                 "task_date": item.get("task_date"),

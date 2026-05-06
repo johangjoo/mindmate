@@ -40,21 +40,30 @@ class MemoryServerClient:
 
     async def get_context(
         self,
-        interaction_limit: int = 5,
-        diary_limit: int = 3,
-        task_limit: int = 5,
-        emotion_limit: int = 10,
+        interaction_limit: int | None = None,
+        diary_limit: int | None = None,
+        task_limit: int | None = None,
+        emotion_limit: int | None = None,
     ) -> dict[str, object] | None:
-        """사용자 프로필과 최근 기록을 한 번에 가져온다."""
+        """사용자 프로필과 최근 기록을 한 번에 가져온다.
+
+        limit 인자를 비워두면 user_id 필터에 매칭되는 모든 문서를 받아온다.
+        """
         if not self.enabled:
             return None
+        params: list[str] = []
+        if interaction_limit is not None:
+            params.append(f"interaction_limit={interaction_limit}")
+        if diary_limit is not None:
+            params.append(f"diary_limit={diary_limit}")
+        if task_limit is not None:
+            params.append(f"task_limit={task_limit}")
+        if emotion_limit is not None:
+            params.append(f"emotion_limit={emotion_limit}")
+        query = ("?" + "&".join(params)) if params else ""
         return await asyncio.to_thread(
             self._get_json,
-            f"{self.base_url}/users/{self.user_id}/context"
-            f"?interaction_limit={interaction_limit}"
-            f"&diary_limit={diary_limit}"
-            f"&task_limit={task_limit}"
-            f"&emotion_limit={emotion_limit}",
+            f"{self.base_url}/users/{self.user_id}/context{query}",
         )
 
     async def request_organize_now(
