@@ -1,11 +1,14 @@
 """Realtime API에 등록할 로컬 도구 모음.
 
-DB 저장/조회는 별도 경로(MemoryServerClient)로 처리하므로
-이 파일에는 AI가 상황 판단에 사용하는 순수 유틸 도구만 포함한다.
+DB 저장은 별도 경로(MemoryServerClient)로 처리하고,
+조회 도구만 메모리 서버 HTTP API로 호출한다.
 - get_current_time  : 현재 날짜/시간
 - get_sensor_data   : 라즈베리파이 센서값 (온도/습도/조도)
 - get_weather       : 현재 날씨 (open-meteo)
 - get_daily_weather : 내일/주간 예보 (open-meteo)
+- get_user_profile  : 사용자 프로필 조회
+- list_diaries      : 일기 조회 (날짜별 필터)
+- list_tasks        : 할 일 조회 (날짜별 필터)
 - end_session       : 사용자 요청으로 세션 종료
 """
 
@@ -113,27 +116,50 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "type": "function",
-        "name": "get_emotion_analysis",
+        "name": "list_diaries",
         "description": (
-            "사용자의 감정 분석 결과를 조회한다. "
-            "주간 분석은 period_type='week', period_key='2026-W14' 형식으로 요청한다. "
-            "일간 분석은 period_type='day', period_key='2026-04-12' 형식으로 요청한다. "
-            "period_key를 모르면 생략하면 가장 최근 결과를 반환한다."
+            "사용자의 일기를 조회한다. "
+            "특정 날짜의 일기를 보고 싶으면 diary_date='YYYY-MM-DD' 형식으로 지정한다. "
+            "'어제 뭐했지', '4월 23일에 뭐했더라' 같은 질문에 사용한다. "
+            "날짜를 생략하면 최신 일기 목록을 반환한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
-                "period_type": {
+                "diary_date": {
                     "type": "string",
-                    "enum": ["day", "week"],
-                    "description": "day는 일간, week는 주간 분석이다.",
+                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 최근 일기를 가져온다.",
                 },
-                "period_key": {
-                    "type": "string",
-                    "description": "조회할 기간 키다. 주간은 'YYYY-WNN', 일간은 'YYYY-MM-DD' 형식이다. 생략하면 가장 최근 결과를 반환한다.",
+                "limit": {
+                    "type": "integer",
+                    "description": "가져올 최대 문서 수다. 기본 20.",
                 },
             },
-            "required": ["period_type"],
+            "required": [],
+        },
+    },
+    {
+        "type": "function",
+        "name": "list_tasks",
+        "description": (
+            "사용자의 할 일을 조회한다. "
+            "특정 날짜의 할 일을 보고 싶으면 task_date='YYYY-MM-DD' 형식으로 지정한다. "
+            "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다. "
+            "날짜를 생략하면 최신 할 일 목록을 반환한다."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "task_date": {
+                    "type": "string",
+                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 최근 할 일을 가져온다.",
+                },
+                "limit": {
+                    "type": "integer",
+                    "description": "가져올 최대 문서 수다. 기본 20.",
+                },
+            },
+            "required": [],
         },
     },
     {
@@ -311,29 +337,69 @@ def get_user_profile() -> dict[str, Any]:
         return {"ok": False, "message": f"서버 연결 실패: {exc}"}
 
 
-@_register("get_emotion_analysis")
-def get_emotion_analysis(period_type: str, period_key: str | None = None) -> dict[str, Any]:
+def _memory_get(path: str, params: dict[str, Any]) -> Any:
+    """메모리 서버 GET 요청 공통 처리."""
+    url = f"{_MEMORY_SERVER_URL}{path}?{urlencode(params)}"
+    req = Request(
+        url,
+        headers={
+            "Accept": "application/json",
+            "X-API-Key": _MEMORY_API_KEY,
+            "User-Agent": "MindmateRaspberryPi/1.0",
+        },
+    )
+    with urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@_register("list_diaries")
+def list_diaries(diary_date: str | None = None, limit: int = 20) -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
         return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
-    params: dict[str, Any] = {"period_type": period_type, "limit": 1}
-    if period_key:
-        params["period_key"] = period_key
-    url = f"{_MEMORY_SERVER_URL}/users/{_MEMORY_USER_ID}/emotion-analyses?{urlencode(params)}"
+    params: dict[str, Any] = {"limit": max(1, min(int(limit), 100))}
+    if diary_date:
+        params["diary_date"] = diary_date
     try:
-        req = Request(url, headers={"Accept": "application/json", "X-API-Key": _MEMORY_API_KEY, "User-Agent": "MindmateRaspberryPi/1.0"})
-        with urlopen(req, timeout=10) as resp:
-            results: list[dict[str, Any]] = json.loads(resp.read().decode("utf-8"))
+        results: list[dict[str, Any]] = _memory_get(
+            f"/users/{_MEMORY_USER_ID}/diaries", params
+        )
         if not results:
-            return {"ok": False, "message": f"{period_type} / {period_key or '최근'} 감정 분석 결과가 없습니다."}
-        ea = results[0]
-        return {
-            "ok": True,
-            "period_type": ea.get("period_type"),
-            "period_key": ea.get("period_key"),
-            "summary": ea.get("summary"),
-            "emotion_overview": ea.get("emotion_overview"),
-            "actions": ea.get("actions"),
-        }
+            return {"ok": False, "message": f"{diary_date or '최근'} 일기 기록이 없습니다."}
+        diaries = [
+            {
+                "diary_date": item.get("diary_date"),
+                "diary_text": item.get("diary_text"),
+            }
+            for item in results
+        ]
+        return {"ok": True, "count": len(diaries), "diaries": diaries}
+    except HTTPError as exc:
+        return {"ok": False, "message": f"서버 오류: {exc.code}"}
+    except URLError as exc:
+        return {"ok": False, "message": f"서버 연결 실패: {exc}"}
+
+
+@_register("list_tasks")
+def list_tasks(task_date: str | None = None, limit: int = 20) -> dict[str, Any]:
+    if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
+        return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
+    params: dict[str, Any] = {"limit": max(1, min(int(limit), 100))}
+    if task_date:
+        params["task_date"] = task_date
+    try:
+        results: list[dict[str, Any]] = _memory_get(
+            f"/users/{_MEMORY_USER_ID}/tasks", params
+        )
+        if not results:
+            return {"ok": False, "message": f"{task_date or '최근'} 할 일 기록이 없습니다."}
+        tasks = [
+            {
+                "task_date": item.get("task_date"),
+                "task_text": item.get("task_text"),
+            }
+            for item in results
+        ]
+        return {"ok": True, "count": len(tasks), "tasks": tasks}
     except HTTPError as exc:
         return {"ok": False, "message": f"서버 오류: {exc.code}"}
     except URLError as exc:
