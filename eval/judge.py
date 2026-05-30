@@ -10,7 +10,7 @@ import os
 from server.memory import get_client
 
 
-MODEL_JUDGE = os.getenv("MINDMATE_JUDGE_MODEL", "gpt-4o-mini")
+MODEL_JUDGE = os.getenv("MINDMATE_JUDGE_MODEL", "gpt-5.5")
 
 JUDGE_NORMAL = """질문: {q}
 정답: {gold}
@@ -30,7 +30,6 @@ def judge(question: str, gold: str, answer: str, qtype: str) -> int:
     prompt = template.format(q=question, gold=gold, ans=answer)
     response = get_client().chat.completions.create(
         model=MODEL_JUDGE,
-        temperature=0,
         messages=[{"role": "user", "content": prompt}],
     )
     text = (response.choices[0].message.content or "").strip()

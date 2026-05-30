@@ -11,7 +11,7 @@ from openai import OpenAI
 from server.memory import get_client, retrieve_ranked
 
 
-MODEL_GENERATION = os.getenv("MINDMATE_GENERATION_MODEL", "gpt-4o-mini")
+MODEL_GENERATION = os.getenv("MINDMATE_GENERATION_MODEL", "gpt-5.5")
 
 EVAL_SYSTEM = (
     "너는 사용자의 과거 대화에서 필요한 정보만 근거로 답하는 평가용 AI다.\n"
@@ -64,7 +64,6 @@ def ask(messages: list[dict[str, str]], model: str | None = None) -> dict[str, A
     started = time.time()
     response = client.chat.completions.create(
         model=model or MODEL_GENERATION,
-        temperature=0,
         messages=messages,
     )
     return {

@@ -89,7 +89,7 @@ Key client modules:
 
 - `main.py` — FastAPI routes: health, users, sessions (raw_sessions), memory (memory_facts: list / extract / vector search)
 - `database.py` — `psycopg` (psycopg3) + `psycopg_pool.ConnectionPool` with `pgvector` registered per connection. `ensure_schema()` runs `schema.sql` on startup (idempotent); `get_conn()` lends a pooled connection (default `dict_row`)
-- `memory.py` — WRITE/READ pipeline: `embed()`, `extract_facts()` (Mem0-style LLM extraction), `store_facts()` (embed + insert), `retrieve()` (cosine top-k), `retrieve_ranked()` (Generative-Agents-style relevance·recency·importance weighted re-rank over a candidate pool). Models via env: `MINDMATE_EXTRACTION_MODEL` (default `gpt-4o-mini`), `MINDMATE_EMBEDDING_MODEL` (default `text-embedding-3-small`, 1536-dim → must match `VECTOR(1536)`); ranking weights via `MINDMATE_W_RELEVANCE/W_RECENCY/W_IMPORTANCE` and `MINDMATE_RECENCY_DECAY`
+- `memory.py` — WRITE/READ pipeline: `embed()`, `extract_facts()` (Mem0-style LLM extraction), `store_facts()` (embed + insert), `retrieve()` (cosine top-k), `retrieve_ranked()` (Generative-Agents-style relevance·recency·importance weighted re-rank over a candidate pool). Models via env: `MINDMATE_EXTRACTION_MODEL` (default `gpt-5.5`), `MINDMATE_EMBEDDING_MODEL` (default `text-embedding-3-small`, 1536-dim → must match `VECTOR(1536)`); ranking weights via `MINDMATE_W_RELEVANCE/W_RECENCY/W_IMPORTANCE` and `MINDMATE_RECENCY_DECAY`
 - `schema.sql` — single source of truth for the DB schema (also mounted into the Docker init dir)
 - `schemas.py` — Pydantic models for request/response bodies
 

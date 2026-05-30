@@ -32,10 +32,10 @@ python -m eval.report --dataset longmemeval_s
 | 변수 | 기본 | 용도 |
 |---|---|---|
 | `OPENAI_API_KEY` | 필수 | 호출 |
-| `MINDMATE_EXTRACTION_MODEL` | `gpt-4o-mini` | fact 추출 |
+| `MINDMATE_EXTRACTION_MODEL` | `gpt-5.5` | fact 추출 |
 | `MINDMATE_EMBEDDING_MODEL` | `text-embedding-3-small` | 임베딩(1536) |
-| `MINDMATE_GENERATION_MODEL` | `gpt-4o-mini` | T1/T2/T3 응답 생성 |
-| `MINDMATE_JUDGE_MODEL` | `gpt-4o-mini` | LLM-as-judge 채점 |
+| `MINDMATE_GENERATION_MODEL` | `gpt-5.5` | T1/T2/T3 응답 생성 |
+| `MINDMATE_JUDGE_MODEL` | `gpt-5.5` | LLM-as-judge 채점 |
 | `MINDMATE_W_RELEVANCE/W_RECENCY/W_IMPORTANCE` | 1.0 | T3 가중치 |
 | `MINDMATE_RECENCY_DECAY` | 0.99 | T3 recency 일별 감쇠 |
 

@@ -16,7 +16,7 @@ import psycopg
 from openai import OpenAI
 
 
-MODEL_EXTRACTION = os.getenv("MINDMATE_EXTRACTION_MODEL", "gpt-4o-mini")
+MODEL_EXTRACTION = os.getenv("MINDMATE_EXTRACTION_MODEL", "gpt-5.5")
 MODEL_EMBEDDING = os.getenv("MINDMATE_EMBEDDING_MODEL", "text-embedding-3-small")
 EMBED_DIM = 1536  # text-embedding-3-small 차원. 바꾸면 schema의 VECTOR(1536)도 함께 변경.
 
@@ -75,7 +75,6 @@ def extract_facts(raw_text: str, session_date: date | None = None) -> list[dict[
         return []
     response = get_client().chat.completions.create(
         model=MODEL_EXTRACTION,
-        temperature=0,
         messages=[{"role": "user", "content": EXTRACT_PROMPT.replace("{TEXT}", raw_text)}],
         response_format={"type": "json_object"},
     )
@@ -140,8 +139,7 @@ def decide_update(
     try:
         response = get_client().chat.completions.create(
             model=MODEL_EXTRACTION,
-            temperature=0,
-            messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
         )
         data = json.loads(response.choices[0].message.content or "{}")
@@ -332,8 +330,7 @@ def reflect(
     try:
         response = get_client().chat.completions.create(
             model=MODEL_EXTRACTION,
-            temperature=0,
-            messages=[{"role": "user", "content": prompt}],
+                messages=[{"role": "user", "content": prompt}],
             response_format={"type": "json_object"},
         )
         data = json.loads(response.choices[0].message.content or "{}")
