@@ -16,6 +16,7 @@ from pydantic import ValidationError
 from server.database import ensure_schema, get_conn, ping_database, pool
 from server.memory import (
     MemoryConfigError,
+    build_memory_block,
     extract_facts,
     reflect,
     retrieve,
@@ -27,6 +28,7 @@ from server.schemas import (
     ExtractResult,
     FactResponse,
     FactSearchResult,
+    MemoryBlockResponse,
     ReflectionResponse,
     ReflectionSearchResult,
     ReflectRequest,
@@ -55,6 +57,7 @@ app = FastAPI(
         {"name": "sessions", "description": "대화 원본 세션을 적재하고 조회합니다 (raw_sessions)."},
         {"name": "memory", "description": "추출된 장기기억 사실을 조회합니다 (memory_facts)."},
         {"name": "reflection", "description": "누적 facts에서 합성된 상위 통찰(reflections)."},
+        {"name": "realtime", "description": "음성 Realtime 세션 instructions에 끼워 넣을 메모리 블록."},
     ],
 )
 BASE_DIR = Path(__file__).resolve().parent
@@ -481,6 +484,42 @@ def search_reflections(
     except OpenAIError as exc:
         raise HTTPException(status_code=502, detail=f"OpenAI 호출 실패: {exc}") from exc
     return [serialize_reflection(row, include_score=True) for row in rows]
+
+
+@app.get(
+    "/users/{user_id}/memory-block",
+    tags=["realtime"],
+    summary="Realtime instructions용 메모리 블록 생성",
+    description=(
+        "OpenAI Realtime 프롬프팅 가이드의 Context 권장 구조 "
+        "(Current Insights / Recent Memory / Background / User Profile)로 조립된 "
+        "한국어 메모리 블록 텍스트를 반환합니다. 클라이언트는 받은 `text`를 기존 "
+        "instructions 뒤에 그대로 붙여 Realtime 세션을 시작하면 됩니다.\n\n"
+        "- 세션 시작 시점에는 사용자 질문이 없어 코사인 relevance를 쓰지 않고, "
+        "recency·importance만 후보풀에서 min-max 정규화 후 가중합으로 top-`m_facts`를 뽑습니다.\n"
+        "- 그 안에서 recency 정규값 ≥ `recent_split`은 Recent, 미만은 Background로 분리.\n"
+        "- 망각(`valid_until`) 필터는 이 경로에선 적용하지 않습니다."
+    ),
+    response_description="조립된 메모리 블록 + 섹션별 카운트",
+    response_model=MemoryBlockResponse,
+)
+def get_memory_block(
+    user_id: str,
+    k_reflections: int = Query(default=5, ge=0, le=20, description="포함할 reflection 최대 수."),
+    m_facts: int = Query(default=12, ge=0, le=50, description="포함할 fact 최대 수."),
+    recent_split: float = Query(
+        default=0.5, ge=0.0, le=1.0,
+        description="recency 정규값이 이 값 이상이면 Recent로, 미만이면 Background로 분류.",
+    ),
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    with get_conn() as conn:
+        return build_memory_block(
+            conn, user_id,
+            k_reflections=k_reflections, m_facts=m_facts,
+            recent_split=recent_split,
+        )
 
 
 def require_user_profile(user_id: str) -> dict[str, Any]:

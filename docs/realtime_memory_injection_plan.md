@@ -1,7 +1,9 @@
 # 장기기억 → Realtime 프롬프트 적재 설계
 
-> 상태: **계획(설계 문서)** — 아직 구현 전.
+> 상태: **서버 측 Phase A 구현 완료** — `GET /users/{id}/memory-block` 라이브.
 > 범위: 세션 시작 시 사용자의 누적 메모리를 어떻게 압축해 Realtime `instructions`에 끼워 넣을지.
+> 섹션 구조는 OpenAI 공식 Realtime 프롬프팅 가이드의 Context 권장 패턴(Current State /
+> Historical or Background Sources / Other Context)을 따른다.
 > **망각(`valid_until`) 축은 이번 단계에선 적용하지 않음** — 이후 검증 통과 후 재활성화.
 
 ---
@@ -28,18 +30,20 @@
 ```
 세션 시작(wake-word)
     │
-    ├─ users.user_id로 프로필 조회        → <사용자 정보> 블록
+    ├─ users.user_id로 프로필 조회                → ### User Profile
     │
-    ├─ reflections에서 상위 K개 선별        → <종합 통찰> 블록
-    │      정렬: created_at DESC LIMIT K
+    ├─ reflections 상위 K개(created_at DESC)      → ### Current Insights
     │
-    └─ memory_facts에서 상위 M개 선별       → <누적 사실> 블록
+    └─ memory_facts 상위 M개 선별 후 분리
             점수:  w_imp · imp̂ + w_rec · reĉ
             (질문이 없으므로 relevance 빼고 importance + recency만)
             ※ valid_until 필터 적용 안 함 — 망각 OFF
+            recency 정규값 ≥ recent_split(기본 0.5) → ### Recent Memory
+            recency 정규값  < recent_split          → ### Background
     │
     ▼
-[base_persona] + <사용자 정보> + <종합 통찰> + <누적 사실>
+[base_persona] + ## Context (### Current Insights / ### Recent Memory /
+                              ### Background / ### User Profile)
     │
     ▼
 Realtime session.create(instructions = 위 문자열, voice, model)
@@ -98,29 +102,34 @@ score(f) = w_REC · norm(recency) + w_IMP · norm(importance)
 
 ## 6. 실제 들어갈 프롬프트 예시
 
+`build_memory_block`이 반환하는 `text`는 다음과 같은 형태(공식 Realtime 가이드의 Context
+권장 구조). 클라이언트는 기존 페르소나/지시문 문자열 뒤에 그대로 append하면 됨.
+
 ```text
 {base_system_instructions: 페르소나·말투 지시문}
 
-<사용자 정보>
-이름: 김민수 (대학생, 23)
-거주: 경기도 안산시
-취미: 주말 등산, 유튜브 요리 영상
-페르소나 지시: 친한 친구처럼 반말로
-</사용자 정보>
+## Context
 
-<종합 통찰>
+### Current Insights
 - 부상 이후 저강도 운동으로 전환하는 경향이 보임
 - 학업과 운동의 균형을 잡으려고 함
-</종합 통찰>
 
-<누적 사실 — 중요·최근 순>
-- 무릎 회복 중이라 자전거 대신 수영만 한다 (2026-05-25)
-- 대학교 4학년이고 졸업 준비 중이다 (2026-04-15)
+### Recent Memory
+- 무릎 회복 중이라 자전거 대신 수영만 한다 (출처: 2026-05-25)
+- 대학교 4학년이고 졸업 준비 중이다 (출처: 2026-04-15)
+
+### Background
 - 가족과 함께 거주
-- Q-learning은 off-policy라고 알고 있다 (2026-05-18)
-- 주말마다 한강에서 자전거를 탔었다 (2026-04-10)
+- 주말마다 한강에서 자전거를 탔었다 (출처: 2026-04-10)
 …
-</누적 사실>
+
+### User Profile
+- 이름: 김민수
+- 나이: 23
+- 직업: 대학생
+- 거주: 경기도 안산시
+- 취미·습관: 주말 등산, 유튜브 요리 영상
+- 페르소나 지시: 친한 친구처럼 반말로
 ```
 
 ---
@@ -190,6 +199,8 @@ def build_memory_block(
 - READ(가중 검색) ✅
 - 망각/갱신(`valid_until`, ADD/UPDATE/NOOP/CONFLICT) ✅ — *Realtime 경로에선 사용 X*
 - Reflection ✅
-- **Realtime 적재 (이 문서)** ⬜
+- **Realtime 적재 서버측(Phase A)** ✅ — `GET /users/{id}/memory-block`
+- 음성 클라이언트 재배선(Phase B) ⬜ — `src/memory_server_client.py`를
+  새 엔드포인트로 갈아끼우고 `console_session.py`에서 세션 시작 시 주입
+- 세션 종료 시 자동 추출(Phase C) ⬜
 - T1/T2/T3 검증 하네스 ✅(스켈레톤) / 본격 실행 ⬜
-- 음성 클라이언트 재배선 ⬜ (이 문서가 그 출발점)

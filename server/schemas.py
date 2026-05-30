@@ -214,6 +214,21 @@ class ExtractResult(BaseModel):
     )
 
 
+class MemoryBlockResponse(BaseModel):
+    """Realtime instructions의 `Context` 섹션에 끼워 넣을 메모리 블록 텍스트."""
+
+    text: str = Field(
+        description=(
+            "OpenAI Realtime 프롬프팅 가이드의 Context 권장 구조 "
+            "(Current Insights / Recent Memory / Background / User Profile)로 "
+            "조립된 한국어 블록. 그대로 기존 instructions 뒤에 append하면 됨."
+        )
+    )
+    counts: dict[str, int | bool] = Field(
+        description="섹션별 항목 수 + 프로필 존재 여부(디버깅용). (`counts`)"
+    )
+
+
 class ReflectRequest(BaseModel):
     """Reflection 합성 요청."""
 

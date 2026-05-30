@@ -370,6 +370,114 @@ def reflect(
     return inserted
 
 
+def build_memory_block(
+    conn: psycopg.Connection,
+    user_id: str,
+    k_reflections: int = 5,
+    m_facts: int = 12,
+    recent_split: float = 0.5,
+) -> dict[str, Any]:
+    """세션 시작 시 Realtime `instructions`에 끼울 메모리 블록을 조립한다.
+
+    구조는 OpenAI 공식 Realtime 프롬프팅 가이드의 권장 패턴을 따른다:
+    `Context` 하위에 `Current Insights / Recent Memory / Background / User Profile`.
+    이 단계에선 **망각(`valid_until`) 필터를 적용하지 않는다** — 모든 fact 후보풀에 포함.
+    세션 시작 시점에는 사용자 질문이 없어 코사인 relevance 신호를 못 쓰므로,
+    `recency`(event_time 일별 지수감쇠)와 `importance`(/5)만 후보풀 안에서 min-max
+    정규화 후 가중합으로 상위 `m_facts`개를 뽑고, 그 안에서 `recency` 정규값이
+    `recent_split` 이상인 것을 Recent, 미만을 Background로 분리한다.
+    """
+    user = conn.execute(
+        """
+        SELECT user_name, age, job, location, habit, persona
+        FROM users WHERE user_id = %s
+        """,
+        (user_id,),
+    ).fetchone()
+
+    reflections = conn.execute(
+        """
+        SELECT summary, created_at
+        FROM reflections WHERE user_id = %s
+        ORDER BY created_at DESC
+        LIMIT %s
+        """,
+        (user_id, k_reflections),
+    ).fetchall()
+
+    fact_rows = conn.execute(
+        """
+        SELECT memory_id, content, importance, event_time, created_at
+        FROM memory_facts WHERE user_id = %s
+        """,
+        (user_id,),
+    ).fetchall()
+
+    recent_facts: list[dict[str, Any]] = []
+    background_facts: list[dict[str, Any]] = []
+    if fact_rows:
+        now = datetime.now(timezone.utc)
+        for row in fact_rows:
+            row["recency_raw"] = RECENCY_DECAY_PER_DAY ** _age_days(row, now)
+            row["importance_raw"] = float(row.get("importance") or 3)
+        _minmax(fact_rows, "recency_raw", "recency")
+        _minmax(fact_rows, "importance_raw", "importance_score")
+        for row in fact_rows:
+            row["score"] = (
+                W_RECENCY * row["recency"] + W_IMPORTANCE * row["importance_score"]
+            )
+        fact_rows.sort(key=lambda r: r["score"], reverse=True)
+        top = fact_rows[:m_facts]
+        recent_facts = [r for r in top if r["recency"] >= recent_split]
+        background_facts = [r for r in top if r["recency"] < recent_split]
+
+    lines: list[str] = ["## Context", ""]
+    if reflections:
+        lines.append("### Current Insights")
+        for ref in reflections:
+            lines.append(f"- {ref['summary']}")
+        lines.append("")
+    if recent_facts:
+        lines.append("### Recent Memory")
+        for fact in recent_facts:
+            evt = f" (출처: {fact['event_time']})" if fact.get("event_time") else ""
+            lines.append(f"- {fact['content']}{evt}")
+        lines.append("")
+    if background_facts:
+        lines.append("### Background")
+        for fact in background_facts:
+            evt = f" (출처: {fact['event_time']})" if fact.get("event_time") else ""
+            lines.append(f"- {fact['content']}{evt}")
+        lines.append("")
+    if user:
+        lines.append("### User Profile")
+        if user.get("user_name"):
+            lines.append(f"- 이름: {user['user_name']}")
+        if user.get("age"):
+            lines.append(f"- 나이: {user['age']}")
+        if user.get("job"):
+            lines.append(f"- 직업: {user['job']}")
+        if user.get("location"):
+            lines.append(f"- 거주: {user['location']}")
+        if user.get("habit"):
+            lines.append(f"- 취미·습관: {user['habit']}")
+        if user.get("persona"):
+            lines.append(f"- 페르소나 지시: {user['persona']}")
+        lines.append("")
+
+    text = "\n".join(lines).rstrip() + "\n"
+    return {
+        "text": text,
+        "counts": {
+            "reflections": len(reflections),
+            "recent": len(recent_facts),
+            "background": len(background_facts),
+            "facts_total": len(fact_rows),
+            "user_profile": bool(user),
+        },
+    }
+
+
 def retrieve_reflections(
     conn: psycopg.Connection, user_id: str, query: str, k: int = 5
 ) -> list[dict[str, Any]]:
