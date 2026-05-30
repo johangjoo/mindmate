@@ -11,5 +11,24 @@ node_modules/
 !/outputs/README.md
 _tmp_openWakeWord/
 settings/wakeword_training_generated/
-= in line*
 tts/
+
+# 외부 소스 트리(별도 clone로 받음) · 런타임 출력
+tools/whisper.cpp/
+outputs_live/
+
+# 테스트 데이터셋(LongMemEval/LoCoMo 등, 대용량) — 소스 아님
+data/
+
+# 로컬 도구·IDE 상태
+.claude/
+.idea/
+.vscode/
+
+# OS 잡파일
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 로그
+*.log
