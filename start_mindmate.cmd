@@ -4,11 +4,11 @@ setlocal
 cd /d "%~dp0"
 
 set "DOCKER_DESKTOP=C:\Program Files\Docker\Docker\Docker Desktop.exe"
-set "COMPOSE_FILE=%~dp0docker-compose.mongodb.yml"
+set "COMPOSE_FILE=%~dp0docker-compose.postgres.yml"
 set "VENV_PY=%~dp0.venv\Scripts\python.exe"
 
 if not exist "%COMPOSE_FILE%" (
-    echo [ERROR] docker-compose.mongodb.yml was not found.
+    echo [ERROR] docker-compose.postgres.yml was not found.
     pause
     exit /b 1
 )
@@ -50,10 +50,10 @@ timeout /t 2 /nobreak >nul
 goto wait_for_docker
 
 :docker_ready
-echo [2/3] Starting MongoDB container...
+echo [2/3] Starting PostgreSQL (pgvector) container...
 docker compose -f "%COMPOSE_FILE%" up -d
 if errorlevel 1 (
-    echo [ERROR] Failed to start MongoDB with Docker Compose.
+    echo [ERROR] Failed to start PostgreSQL with Docker Compose.
     pause
     exit /b 1
 )
@@ -63,12 +63,12 @@ start "Mindmate FastAPI" cmd /k ""%VENV_PY%" -m uvicorn server.main:app --reload
 
 echo.
 echo Mindmate startup requested.
-echo - MongoDB: Docker container via docker-compose.mongodb.yml
-echo - FastAPI: new terminal window (handles organize analysis in BackgroundTasks)
+echo - PostgreSQL: Docker container via docker-compose.postgres.yml (pgvector/pgvector:pg16)
+echo - FastAPI: new terminal window (applies schema.sql on startup)
 echo - Swagger docs: http://127.0.0.1:8000/docs
 echo.
 echo To stop later:
 echo - Close the FastAPI terminal window or press Ctrl+C in it
-echo - Run: docker compose -f docker-compose.mongodb.yml down
+echo - Run: docker compose -f docker-compose.postgres.yml down
 echo.
 pause
