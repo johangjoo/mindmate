@@ -14,6 +14,7 @@ from datetime import date
 from typing import Any, Iterable
 from uuid import uuid4
 
+from openai import APIStatusError, OpenAIError, RateLimitError
 from psycopg.types.json import Jsonb
 
 from eval.judge import judge
@@ -122,46 +123,73 @@ def run_longmemeval(
     dataset = f"longmemeval_{variant}"
 
     by_test: dict[str, dict[str, int]] = {t: {"correct": 0, "total": 0} for t in tests}
-    with get_conn() as conn:
-        for index, item in enumerate(items, 1):
-            user_id = item["question_id"]
-            if verbose:
-                print(f"[{index}/{len(items)}] {user_id} ({item['question_type']})")
-            reset_user(conn, user_id)
+    processed = 0
+    skipped: list[dict[str, Any]] = []  # 항목별 실패 기록 — quota/네트워크 등
 
-            # WRITE: raw_sessions 적재 + (옵션) fact 추출
-            stored = _store_sessions(conn, user_id, item["sessions"])
-            if extract_each_session and "T3" in tests:
-                for sid, sdate, raw_text in stored:
-                    facts = extract_facts(raw_text, sdate)
-                    if facts:
-                        store_facts(conn, user_id, sid, sdate, facts)
+    for index, item in enumerate(items, 1):
+        user_id = item["question_id"]
+        if verbose:
+            print(f"[{index}/{len(items)}] {user_id} ({item['question_type']})")
+        try:
+            # 각 item을 별도 트랜잭션으로 — 도중 실패해도 앞 진행분 보존
+            with get_conn() as conn:
+                reset_user(conn, user_id)
 
-            # 각 테스트 실행
-            for test_name in tests:
-                if test_name == "T1":
-                    messages = build_T1(item)
-                elif test_name == "T2":
-                    messages = build_T2(item)
-                elif test_name == "T3":
-                    messages = build_T3(item, conn, user_id, k=k, pool=pool)
-                else:
-                    continue
-                out = ask(messages)
-                correct = judge(item["question"], item["answer"], out["answer"], item["question_type"])
-                _log_result(
-                    conn,
-                    test_name=test_name, dataset=dataset, item=item, user_id=user_id,
-                    answer=out["answer"], correct=correct,
-                    prompt_tokens=out["prompt_tokens"], completion_tokens=out["completion_tokens"],
-                    latency=out["latency"],
-                )
-                by_test[test_name]["correct"] += correct
-                by_test[test_name]["total"] += 1
-                if verbose:
-                    print(f"   {test_name}  correct={correct}  tokens={out['prompt_tokens']}+{out['completion_tokens']}")
+                # WRITE: raw_sessions 적재 + (옵션) fact 추출
+                stored = _store_sessions(conn, user_id, item["sessions"])
+                if extract_each_session and "T3" in tests:
+                    for sid, sdate, raw_text in stored:
+                        facts = extract_facts(raw_text, sdate)
+                        if facts:
+                            store_facts(conn, user_id, sid, sdate, facts)
 
-    return {"processed": len(items), "by_test": by_test, "dataset": dataset}
+                # 각 테스트 실행
+                for test_name in tests:
+                    if test_name == "T1":
+                        messages = build_T1(item)
+                    elif test_name == "T2":
+                        messages = build_T2(item)
+                    elif test_name == "T3":
+                        messages = build_T3(item, conn, user_id, k=k, pool=pool)
+                    else:
+                        continue
+                    out = ask(messages)
+                    correct = judge(item["question"], item["answer"], out["answer"], item["question_type"])
+                    _log_result(
+                        conn,
+                        test_name=test_name, dataset=dataset, item=item, user_id=user_id,
+                        answer=out["answer"], correct=correct,
+                        prompt_tokens=out["prompt_tokens"], completion_tokens=out["completion_tokens"],
+                        latency=out["latency"],
+                    )
+                    by_test[test_name]["correct"] += correct
+                    by_test[test_name]["total"] += 1
+                    if verbose:
+                        print(f"   {test_name}  correct={correct}  tokens={out['prompt_tokens']}+{out['completion_tokens']}")
+            # with get_conn() 종료 시점에 트랜잭션 commit — 이 item의 결과가 DB에 보존됨
+            processed += 1
+        except RateLimitError as exc:
+            # quota/속도 한도 — 더 시도해도 같은 결과. 여기서 중단하고 진행분 보고.
+            print(f"   [중단] RateLimitError: {exc}")
+            skipped.append({"question_id": user_id, "reason": "rate_limit_or_quota", "detail": str(exc)})
+            break
+        except (APIStatusError, OpenAIError) as exc:
+            # 일시적 API 오류 — 해당 item만 건너뛰고 다음으로
+            print(f"   [skip] OpenAI 오류: {exc}")
+            skipped.append({"question_id": user_id, "reason": "openai_error", "detail": str(exc)})
+            continue
+        except Exception as exc:
+            print(f"   [skip] 예상치 못한 오류: {exc!r}")
+            skipped.append({"question_id": user_id, "reason": "other", "detail": repr(exc)})
+            continue
+
+    return {
+        "processed": processed,
+        "attempted": len(items),
+        "skipped": skipped,
+        "by_test": by_test,
+        "dataset": dataset,
+    }
 
 
 if __name__ == "__main__":
