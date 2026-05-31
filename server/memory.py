@@ -48,19 +48,32 @@ def embed(text: str) -> list[float]:
     return response.data[0].embedding
 
 
-EXTRACT_PROMPT = """다음 대화에서 장기적으로 기억할 가치가 있는 사실만 추출해라.
-일회성 잡담(날씨/배고픔 등)이나 단순 인사는 제외한다.
-반드시 아래 형태의 JSON 객체로만 출력한다: {"facts": [ {항목}, ... ]}
-기억할 사실이 없으면 {"facts": []}.
+# 추출 규칙(단일/일괄 공용). 사용자 본인의 지속적 사실에만 집중하고 과추출을 막는다.
+EXTRACT_RULES = """추출 규칙:
+- **사용자(user) 본인에 대한** 지속적 사실·선호·결정·상태·관계·습관만 추출한다.
+- 어시스턴트(assistant)가 계산·예시·가정·일반 설명으로 제시한 수치나 정보는 **제외**한다.
+  (예: "예상 클로징 비용은 $11,332~$20,322로 계산되었다", "30년 4% 가정 시 월 상환액은..."
+   같은 AI의 계산/가정값은 사용자 사실이 아니므로 버린다. 단 사용자가 직접 말한
+   "$325,000 집을 산다", "Wells Fargo에서 $350,000 사전승인 받았다"는 남긴다.)
+- 일회성 잡담(날씨/배고픔), 단순 인사, "내일 ~할 계획" 같은 그날 한정 다짐은 제외한다.
+  단, 확정된 미래 약속·마감(예: "6월 3일 발표")은 task로 남긴다.
+- **과추출 금지**: 한 주제는 핵심 1~2문장으로 합쳐서 적는다. 같은 사실을 잘게 쪼개지 않는다.
+- importance는 변별력 있게: 정체성·중요 결정·반복 선호는 4~5, 부수적·일시적인 것은 1~2.
+- event_time은 대화 날짜를 기준으로 계산한다("오늘"=그 날짜, "어제"=하루 전).
+  사용자가 명시한 과거 시점(예: "지난 3월에 ~했다")이 있으면 그 날짜를 쓴다.
 
 각 항목 스키마:
 {
-  "content": "문장 1개로 정리된 사실",
+  "content": "문장 1개로 정리된 사실(사용자 기준)",
   "memory_type": "preference|event|task|identity|relationship|routine|concern|knowledge 중 하나",
   "domain_tags": ["짧은 태그", ...],
   "importance": 1~5 정수,
-  "event_time": "YYYY-MM-DD 또는 null"
+  "event_time": "YYYY-MM-DD"
 }
+반드시 {"facts": [ {항목}, ... ]} JSON 객체로만 출력. 기억할 사실 없으면 {"facts": []}."""
+
+EXTRACT_PROMPT = """이 대화는 {SESSION_DATE}에 나눈 것이다.
+""" + EXTRACT_RULES + """
 
 대화:
 ---
@@ -68,19 +81,22 @@ EXTRACT_PROMPT = """다음 대화에서 장기적으로 기억할 가치가 있�
 ---
 JSON 객체만 출력. 다른 설명 금지."""
 
+EXTRACT_BULK_PROMPT = """아래는 한 사용자의 여러 날짜에 걸친 대화 전체다. 각 세션은 [YYYY-MM-DD] 머리말로 구분된다.
+전체를 한 번에 읽고, 사용자에 대해 장기적으로 기억할 사실을 추출해라.
+""" + EXTRACT_RULES + """
+event_time은 각 사실이 등장한 세션의 [YYYY-MM-DD] 날짜로 한다.
+정보가 시간에 따라 바뀌면(거주지·금액·상태 등) 가장 최신 값만 남기고 옛 값은 버린다.
 
-def extract_facts(raw_text: str, session_date: date | None = None) -> list[dict[str, Any]]:
-    """대화 원문에서 장기기억 사실 목록을 추출한다(LLM)."""
-    if not raw_text.strip():
-        return []
-    response = get_client().chat.completions.create(
-        model=MODEL_EXTRACTION,
-        messages=[{"role": "user", "content": EXTRACT_PROMPT.replace("{TEXT}", raw_text)}],
-        response_format={"type": "json_object"},
-    )
-    content = response.choices[0].message.content or ""
+대화 전체:
+---
+{TEXT}
+---
+JSON 객체만 출력. 다른 설명 금지."""
+
+
+def _parse_facts_response(content: str) -> list[dict[str, Any]]:
     try:
-        data = json.loads(content)
+        data = json.loads(content or "")
     except json.JSONDecodeError:
         return []
     if isinstance(data, dict):
@@ -90,6 +106,43 @@ def extract_facts(raw_text: str, session_date: date | None = None) -> list[dict[
     else:
         facts = []
     return [f for f in facts if isinstance(f, dict)]
+
+
+def extract_facts(raw_text: str, session_date: date | None = None) -> list[dict[str, Any]]:
+    """단일 세션 원문에서 장기기억 사실 목록을 추출한다(LLM 1회)."""
+    if not raw_text.strip():
+        return []
+    date_str = session_date.isoformat() if session_date else "날짜 미상"
+    prompt = EXTRACT_PROMPT.replace("{SESSION_DATE}", date_str).replace("{TEXT}", raw_text)
+    response = get_client().chat.completions.create(
+        model=MODEL_EXTRACTION,
+        messages=[{"role": "user", "content": prompt}],
+        response_format={"type": "json_object"},
+    )
+    return _parse_facts_response(response.choices[0].message.content or "")
+
+
+def extract_facts_bulk(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """여러 세션 전체를 한 번의 LLM 호출로 추출한다(비용 절감).
+
+    sessions: [{"session_date": date|str, "raw_text": str}, ...] (시간순 권장)
+    세션마다 [날짜] 머리말을 붙여 하나의 텍스트로 합쳐 LLM에 넘긴다.
+    """
+    blocks = []
+    for s in sessions:
+        d = s.get("session_date")
+        d = d.isoformat() if isinstance(d, date) else (str(d) if d else "날짜 미상")
+        blocks.append(f"[{d}]\n{s.get('raw_text','')}")
+    big_text = "\n\n".join(blocks)
+    if not big_text.strip():
+        return []
+    prompt = EXTRACT_BULK_PROMPT.replace("{TEXT}", big_text)
+    response = get_client().chat.completions.create(
+        model=MODEL_EXTRACTION,
+        messages=[{"role": "user", "content": prompt}],
+        response_format={"type": "json_object"},
+    )
+    return _parse_facts_response(response.choices[0].message.content or "")
 
 
 DECIDE_UPDATE_PROMPT = """다음 새 사실과 기존 유사 사실 후보를 비교해, 어떻게 처리할지 JSON 객체로만 답해라.
@@ -367,12 +420,82 @@ def reflect(
     return inserted
 
 
+CONSOLIDATE_PROMPT = """다음은 한 사용자에 대해 시간순으로 추출된 사실 목록이다. 아래 규칙으로 정리해 더 깔끔한 사실 목록을 만들어라.
+
+정리 규칙:
+- 중복: 같은 사실의 여러 버전이면 가장 최신(또는 가장 정확·구체적인) 것 하나만 남긴다.
+- 습관/반복: 비슷한 행동이 반복되면 하나의 일반화된 사실로 합친다.
+  (예: "매주 화요일 운동" + "매주 목요일 운동" → "사용자는 규칙적으로 운동한다")
+- 모순/갱신: 정보가 바뀌었으면(거주지·금액·상태 등) 가장 최신 event_time의 값을 채택하고 옛 값은 버린다.
+- 서로 독립적인 사실은 그대로 유지한다(억지로 합치지 않는다).
+- **숫자·금액·날짜·고유명사(이름/회사/지명)는 절대 바꾸거나 지어내지 않는다.**
+- 합쳐진 사실의 event_time은 관련 사실 중 가장 최신 날짜로 한다.
+
+반드시 아래 JSON 객체로만 출력한다:
+{"facts": [ {"content": "사실 1문장", "memory_type": "...", "importance": 1~5, "event_time": "YYYY-MM-DD"} ]}
+
+사실 목록:
+---
+{FACTS}
+---
+JSON 객체만 출력. 다른 설명 금지."""
+
+
+def consolidate_facts(
+    conn: psycopg.Connection, user_id: str
+) -> list[dict[str, Any]]:
+    """활성 facts 전체를 LLM으로 정리(중복→최신, 습관→일반화, 모순→최신)한다.
+
+    memory_facts 테이블은 변경하지 않는다(원본 보존). 정리된 사실 목록만 반환하며,
+    프롬프트 조립에만 사용한다. 사실이 2개 미만이면 원본을 그대로 반환.
+    """
+    rows = conn.execute(
+        """
+        SELECT content, memory_type, importance, event_time
+        FROM memory_facts
+        WHERE user_id = %s AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+        ORDER BY COALESCE(event_time, created_at::date), memory_id
+        """,
+        (user_id,),
+    ).fetchall()
+    if len(rows) < 2:
+        return [dict(r) for r in rows]
+
+    facts_text = "\n".join(
+        f"- [{r.get('event_time') or '-'}] (중요도{r.get('importance') or 3}, {r.get('memory_type') or '-'}) {r['content']}"
+        for r in rows
+    )
+    try:
+        response = get_client().chat.completions.create(
+            model=MODEL_EXTRACTION,
+            messages=[{"role": "user", "content": CONSOLIDATE_PROMPT.replace("{FACTS}", facts_text)}],
+            response_format={"type": "json_object"},
+        )
+        data = json.loads(response.choices[0].message.content or "{}")
+        consolidated = data.get("facts", []) if isinstance(data, dict) else []
+    except Exception:
+        return [dict(r) for r in rows]  # 실패 시 원본 유지
+
+    result: list[dict[str, Any]] = []
+    for f in consolidated:
+        if not isinstance(f, dict) or not (f.get("content") or "").strip():
+            continue
+        result.append({
+            "content": f["content"].strip(),
+            "memory_type": f.get("memory_type"),
+            "importance": _as_importance(f.get("importance")),
+            "event_time": _parse_date(f.get("event_time"), None),
+        })
+    return result or [dict(r) for r in rows]
+
+
 def build_memory_block(
     conn: psycopg.Connection,
     user_id: str,
     k_reflections: int = 5,
-    m_facts: int = 12,
+    m_facts: int | None = None,
     recent_split: float = 0.5,
+    consolidate: bool = False,
 ) -> dict[str, Any]:
     """세션 시작 시 Realtime `instructions`에 끼울 메모리 블록을 조립한다.
 
@@ -381,8 +504,11 @@ def build_memory_block(
     이 단계에선 **망각(`valid_until`) 필터를 적용하지 않는다** — 모든 fact 후보풀에 포함.
     세션 시작 시점에는 사용자 질문이 없어 코사인 relevance 신호를 못 쓰므로,
     `recency`(event_time 일별 지수감쇠)와 `importance`(/5)만 후보풀 안에서 min-max
-    정규화 후 가중합으로 상위 `m_facts`개를 뽑고, 그 안에서 `recency` 정규값이
-    `recent_split` 이상인 것을 Recent, 미만을 Background로 분리한다.
+    정규화 후 가중합으로 정렬하고, `recency` 정규값이 `recent_split` 이상이면 Recent,
+    미만이면 Background로 분리한다. `m_facts`가 None이면 개수 제한 없이 전부 포함한다.
+
+    consolidate=True면 facts를 그대로 나열하지 않고 LLM으로 먼저 정리
+    (중복→최신, 습관→일반화, 모순→최신)한 뒤 조립한다(LLM 1회 호출).
     """
     user = conn.execute(
         """
@@ -402,16 +528,21 @@ def build_memory_block(
         (user_id, k_reflections),
     ).fetchall()
 
-    fact_rows = conn.execute(
-        """
-        SELECT memory_id, content, importance, event_time, created_at
-        FROM memory_facts WHERE user_id = %s
-        """,
-        (user_id,),
-    ).fetchall()
+    if consolidate:
+        fact_rows = consolidate_facts(conn, user_id)
+    else:
+        fact_rows = conn.execute(
+            """
+            SELECT memory_id, content, importance, event_time, created_at
+            FROM memory_facts WHERE user_id = %s
+              AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+            """,
+            (user_id,),
+        ).fetchall()
 
     recent_facts: list[dict[str, Any]] = []
     background_facts: list[dict[str, Any]] = []
+    single_facts: list[dict[str, Any]] = []
     if fact_rows:
         now = datetime.now(timezone.utc)
         for row in fact_rows:
@@ -423,16 +554,33 @@ def build_memory_block(
             row["score"] = (
                 W_RECENCY * row["recency"] + W_IMPORTANCE * row["importance_score"]
             )
-        fact_rows.sort(key=lambda r: r["score"], reverse=True)
-        top = fact_rows[:m_facts]
-        recent_facts = [r for r in top if r["recency"] >= recent_split]
-        background_facts = [r for r in top if r["recency"] < recent_split]
+        if consolidate:
+            # consolidate 모드: 이미 LLM이 중복·습관을 정리했으므로 recency로 또 자르지
+            # 않고 전부 시간순(최신 먼저)으로 나열한다. m_facts가 있으면만 상한 적용.
+            single_facts = sorted(
+                fact_rows,
+                key=lambda r: (r.get("event_time") or date.min),
+                reverse=True,
+            )
+            if m_facts is not None:
+                single_facts = single_facts[:m_facts]
+        else:
+            fact_rows.sort(key=lambda r: r["score"], reverse=True)
+            top = fact_rows if m_facts is None else fact_rows[:m_facts]
+            recent_facts = [r for r in top if r["recency"] >= recent_split]
+            background_facts = [r for r in top if r["recency"] < recent_split]
 
     lines: list[str] = ["## Context", ""]
     if reflections:
         lines.append("### Current Insights")
         for ref in reflections:
             lines.append(f"- {ref['summary']}")
+        lines.append("")
+    if single_facts:
+        lines.append("### Memory")
+        for fact in single_facts:
+            evt = f" (출처: {fact['event_time']})" if fact.get("event_time") else ""
+            lines.append(f"- {fact['content']}{evt}")
         lines.append("")
     if recent_facts:
         lines.append("### Recent Memory")
@@ -467,6 +615,7 @@ def build_memory_block(
         "text": text,
         "counts": {
             "reflections": len(reflections),
+            "memory": len(single_facts),
             "recent": len(recent_facts),
             "background": len(background_facts),
             "facts_total": len(fact_rows),
@@ -479,17 +628,20 @@ def rebuild_and_store_memory_prompt(
     conn: psycopg.Connection,
     user_id: str,
     k_reflections: int = 5,
-    m_facts: int = 12,
+    m_facts: int | None = None,
     recent_split: float = 0.5,
+    consolidate: bool = False,
 ) -> dict[str, Any]:
     """build_memory_block으로 프롬프트를 재조립해 users.memory_prompt에 덮어쓴다.
 
     세션 종료(extract) 직후 호출해 "최종 메모리 프롬프트"를 항상 최신으로 유지한다.
+    consolidate=True면 facts를 LLM으로 정리(중복/습관 압축)한 뒤 조립한다(LLM 1회).
     반환: build_memory_block 결과({text, counts}) + updated_at.
     """
     block = build_memory_block(
         conn, user_id,
-        k_reflections=k_reflections, m_facts=m_facts, recent_split=recent_split,
+        k_reflections=k_reflections, m_facts=m_facts,
+        recent_split=recent_split, consolidate=consolidate,
     )
     row = conn.execute(
         """

@@ -18,6 +18,7 @@ from server.memory import (
     MemoryConfigError,
     build_memory_block,
     extract_facts,
+    extract_facts_bulk,
     rebuild_and_store_memory_prompt,
     reflect,
     retrieve,
@@ -364,6 +365,68 @@ def extract_session(
     return {"decisions": decisions, "counts": counts}
 
 
+@app.post(
+    "/users/{user_id}/extract-all",
+    tags=["memory"],
+    summary="전체 세션 일괄 추출 (저비용)",
+    description=(
+        "그 사용자의 모든 raw_sessions를 **한 번의 LLM 호출**로 통째로 추출해 memory_facts에 "
+        "적재합니다. 세션마다 호출하는 `/extract`(세션당 1회 + 중복판단)보다 OpenAI 비용이 훨씬 "
+        "적습니다. 시간 흐름에 따라 바뀐 정보는 LLM이 최신값만 남깁니다(세션 단위 ADD/UPDATE 판단은 "
+        "생략). 기본적으로 기존 facts를 비우고 새로 적재합니다(`reset=false`로 누적 가능). "
+        "`OPENAI_API_KEY`가 필요합니다."
+    ),
+    response_description="적재된 fact 수",
+    response_model=ExtractResult,
+)
+def extract_all_sessions(
+    user_id: str,
+    reset: bool = Query(default=True, description="True면 기존 facts/reflections를 비우고 새로 적재."),
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    with get_conn() as conn:
+        sessions = conn.execute(
+            """
+            SELECT session_id, session_date, raw_text FROM raw_sessions
+            WHERE user_id = %s ORDER BY session_date, session_id
+            """,
+            (user_id,),
+        ).fetchall()
+    if not sessions:
+        raise HTTPException(status_code=404, detail="No sessions to extract.")
+    try:
+        facts = extract_facts_bulk(
+            [{"session_date": s["session_date"], "raw_text": s["raw_text"]} for s in sessions]
+        )
+        with get_conn() as conn:
+            if reset:
+                conn.execute("DELETE FROM memory_facts WHERE user_id = %s", (user_id,))
+                conn.execute("DELETE FROM reflections WHERE user_id = %s", (user_id,))
+            # 일괄 모드는 중복판단 없이 그대로 ADD (LLM이 이미 전체를 보고 정리함)
+            results = store_facts(
+                conn, user_id, sessions[0]["session_id"], None, facts, enable_update=False
+            )
+            rebuild_and_store_memory_prompt(conn, user_id)
+    except MemoryConfigError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except OpenAIError as exc:
+        raise HTTPException(status_code=502, detail=f"OpenAI 호출 실패: {exc}") from exc
+
+    counts = {"ADD": len(results), "UPDATE": 0, "NOOP": 0, "CONFLICT": 0}
+    decisions = [
+        {
+            "action": "ADD",
+            "content": r["content"],
+            "fact": serialize_fact(r["fact"]) if r["fact"] else None,
+            "expired_id": None,
+            "reason": "bulk extract",
+        }
+        for r in results
+    ]
+    return {"decisions": decisions, "counts": counts}
+
+
 @app.get(
     "/users/{user_id}/facts/search",
     tags=["memory"],
@@ -510,10 +573,14 @@ def search_reflections(
 def get_memory_block(
     user_id: str,
     k_reflections: int = Query(default=5, ge=0, le=20, description="포함할 reflection 최대 수."),
-    m_facts: int = Query(default=12, ge=0, le=50, description="포함할 fact 최대 수."),
+    m_facts: int = Query(default=0, ge=0, le=500, description="포함할 fact 최대 수. 0이면 제한 없음(전부)."),
     recent_split: float = Query(
         default=0.5, ge=0.0, le=1.0,
         description="recency 정규값이 이 값 이상이면 Recent로, 미만이면 Background로 분류.",
+    ),
+    consolidate: bool = Query(
+        default=False,
+        description="True면 facts를 LLM으로 정리(중복→최신, 습관→일반화, 모순→최신)한 뒤 조립. LLM 1회 호출.",
     ),
     _: None = Depends(require_api_key),
 ) -> dict[str, Any]:
@@ -521,8 +588,8 @@ def get_memory_block(
     with get_conn() as conn:
         return build_memory_block(
             conn, user_id,
-            k_reflections=k_reflections, m_facts=m_facts,
-            recent_split=recent_split,
+            k_reflections=k_reflections, m_facts=(m_facts or None),
+            recent_split=recent_split, consolidate=consolidate,
         )
 
 
@@ -560,7 +627,8 @@ def get_memory_prompt(user_id: str, _: None = Depends(require_api_key)) -> dict[
     description=(
         "build_memory_block으로 메모리 프롬프트를 지금 즉시 재조립해 users.memory_prompt에 "
         "저장(덮어쓰기)합니다. 보통은 extract 때 자동 갱신되지만, 수동으로 강제 갱신할 때 사용합니다. "
-        "LLM 추가 호출 없이 DB의 facts/reflections만으로 조립합니다."
+        "`consolidate=false`(기본)면 DB의 facts/reflections를 LLM 없이 나열하고, "
+        "`consolidate=true`면 facts를 LLM으로 정리(중복→최신, 습관→일반화)한 뒤 조립합니다(LLM 1회)."
     ),
     response_description="재조립된 프롬프트 + 섹션별 카운트 + 갱신 시각",
     response_model=MemoryBlockResponse,
@@ -568,15 +636,20 @@ def get_memory_prompt(user_id: str, _: None = Depends(require_api_key)) -> dict[
 def rebuild_memory_prompt(
     user_id: str,
     k_reflections: int = Query(default=5, ge=0, le=20),
-    m_facts: int = Query(default=12, ge=0, le=50),
+    m_facts: int = Query(default=0, ge=0, le=500, description="0이면 제한 없음(전부)."),
     recent_split: float = Query(default=0.5, ge=0.0, le=1.0),
+    consolidate: bool = Query(
+        default=False,
+        description="True면 facts를 LLM으로 정리(중복→최신, 습관→일반화, 모순→최신)한 뒤 조립.",
+    ),
     _: None = Depends(require_api_key),
 ) -> dict[str, Any]:
     require_user_profile(user_id)
     with get_conn() as conn:
         return rebuild_and_store_memory_prompt(
             conn, user_id,
-            k_reflections=k_reflections, m_facts=m_facts, recent_split=recent_split,
+            k_reflections=k_reflections, m_facts=(m_facts or None),
+            recent_split=recent_split, consolidate=consolidate,
         )
 
 
