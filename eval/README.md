@@ -5,6 +5,9 @@
 - **T1**: 기억 OFF (system + 질문만)
 - **T2**: full-context (세션 turn 전부 펼침)
 - **T3**: 우리 시스템 — 가중 검색(`retrieve_ranked`)된 fact 블록 주입
+- **T4**: Realtime — `gpt-realtime-*` 모델에 T3의 fact 블록을 `instructions`로 주입.
+  1차 구현은 text-in/text-out(`eval/realtime_ask.py`). 음성 입출력 전체 루프와
+  전사 손실(3 vs 4 격차)을 측정하려면 후속 단계에서 audio 모달리티 추가.
 
 결과는 Postgres `eval_results` 테이블에 적립.
 
@@ -22,6 +25,9 @@ python -m eval.runner --limit 50 --variant s
 
 # 4) T3만 따로 (검색 품질 평가용)
 python -m eval.runner --limit 50 --tests T3
+
+# 5) T4(Realtime)까지 포함 — gpt-realtime-* 모델 필요(.env의 OPENAI_REALTIME_MODEL)
+python -m eval.runner --limit 10 --tests T1,T2,T3,T4 --variant oracle
 
 # 5) 집계
 python -m eval.report --dataset longmemeval_s

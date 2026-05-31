@@ -23,7 +23,8 @@ from eval.loaders import (
     load_longmemeval_oracle,
     load_longmemeval_s,
 )
-from eval.prompts import ask, build_T1, build_T2, build_T3
+from eval.prompts import ask, build_T1, build_T2, build_T3, build_T4_instructions
+from eval.realtime_ask import RealtimeAskError, ask_realtime
 from server.database import ensure_schema, get_conn
 from server.memory import extract_facts, store_facts
 
@@ -146,14 +147,18 @@ def run_longmemeval(
                 # 각 테스트 실행
                 for test_name in tests:
                     if test_name == "T1":
-                        messages = build_T1(item)
+                        out = ask(build_T1(item))
                     elif test_name == "T2":
-                        messages = build_T2(item)
+                        out = ask(build_T2(item))
                     elif test_name == "T3":
-                        messages = build_T3(item, conn, user_id, k=k, pool=pool)
+                        out = ask(build_T3(item, conn, user_id, k=k, pool=pool))
+                    elif test_name == "T4":
+                        instructions, question = build_T4_instructions(
+                            item, conn, user_id, k=k, pool=pool
+                        )
+                        out = ask_realtime(instructions, question)
                     else:
                         continue
-                    out = ask(messages)
                     correct = judge(item["question"], item["answer"], out["answer"], item["question_type"])
                     _log_result(
                         conn,

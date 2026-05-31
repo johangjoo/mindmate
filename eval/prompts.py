@@ -58,6 +58,26 @@ def build_T3(item: dict[str, Any], conn, user_id: str, k: int = 5, pool: int = 2
     ]
 
 
+def build_T4_instructions(
+    item: dict[str, Any], conn, user_id: str, k: int = 5, pool: int = 20
+) -> tuple[str, str]:
+    """T4 (Realtime) — Realtime 세션의 instructions 문자열과 질문 텍스트를 반환.
+
+    구조: EVAL_SYSTEM + ## Context > ### Recalled Memory (T3 식 fact 블록).
+    클라이언트가 session.update의 instructions에 그대로 사용하고, 별도로
+    conversation.item.create에 question을 보낸다.
+    """
+    rows = retrieve_ranked(conn, user_id, item["question"], k=k, pool=pool)
+    if rows:
+        block = "\n".join(
+            f"- {row['content']} (출처: {row.get('event_time') or '-'})" for row in rows
+        )
+    else:
+        block = "(관련 기억 없음)"
+    instructions = EVAL_SYSTEM + "\n\n## Context\n### Recalled Memory\n" + block
+    return instructions, item["question"]
+
+
 def ask(messages: list[dict[str, str]], model: str | None = None) -> dict[str, Any]:
     """LLM 호출 + 사용량/지연 측정. 반환: {answer, prompt_tokens, completion_tokens, latency}."""
     client = get_client()
