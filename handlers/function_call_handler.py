@@ -25,8 +25,6 @@ def handle_function_calls(event: dict) -> None:
     if not function_calls:
         return
 
-    print(f"[FUNC_CALL] Processing {len(function_calls)} function call(s)")
-
     # 로컬 도구 실행은 네트워크 응답보다 느릴 수 있으므로 WebSocket 콜백 스레드를 막지 않게 분리한다.
     threading.Thread(
         target=_process_function_calls,
@@ -56,7 +54,7 @@ def _process_single_function_call(fc: dict[str, Any]) -> None:
     try:
         arguments: dict[str, Any] = json.loads(raw_arguments)
     except json.JSONDecodeError as exc:
-        print(f"[FUNC_CALL] Failed to parse arguments: {exc}")
+        print(f"[도구 호출] 인자를 해석하지 못했습니다: {exc}")
         arguments = {}
 
     result = local_tools.execute(tool_name, arguments)

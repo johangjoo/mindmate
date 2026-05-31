@@ -1,4 +1,4 @@
-"""프로필, 장기 기억, 일정, 날씨 처리를 위한 로컬 도구 모음.
+﻿"""프로필, 장기 기억, 일정, 날씨 처리를 위한 로컬 도구 모음.
 
 이 파일은 Realtime 모델이 직접 호출할 수 있는 함수 목록을 정의한다.
 실제 데이터 저장과 조회는 DB helper 계층에 맡기고,
@@ -705,7 +705,7 @@ def create_user_profile(
         )
         return {"ok": True, "user": user}
     except Exception as exc:
-        print(f"[FUNC_CALL] create_user_profile error: {exc}")
+        print(f"[도구] create_user_profile error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -722,7 +722,7 @@ def list_user_profiles() -> dict[str, Any]:
         users = db_helper.list_user_profiles()
         return {"ok": True, "count": len(users), "users": users}
     except Exception as exc:
-        print(f"[FUNC_CALL] list_user_profiles error: {exc}")
+        print(f"[도구] list_user_profiles error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -738,7 +738,7 @@ def get_user_profile(user_id: str | None = None) -> dict[str, Any]:
         user = db_helper.get_user_profile(user_id)
         return {"ok": bool(user), "user": user}
     except Exception as exc:
-        print(f"[FUNC_CALL] get_user_profile error: {exc}")
+        print(f"[도구] get_user_profile error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -764,7 +764,7 @@ def search_memory_facts(
         )
         return {"ok": True, "count": len(facts), "facts": facts}
     except Exception as exc:
-        print(f"[FUNC_CALL] search_memory_facts error: {exc}")
+        print(f"[도구] search_memory_facts error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -787,7 +787,7 @@ def list_memory_facts(
         )
         return {"ok": True, "count": len(facts), "facts": facts}
     except Exception as exc:
-        print(f"[FUNC_CALL] list_memory_facts error: {exc}")
+        print(f"[도구] list_memory_facts error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -811,7 +811,7 @@ def get_memory_block(
         )
         return {"ok": True, "memory_block": memory_block}
     except Exception as exc:
-        print(f"[FUNC_CALL] get_memory_block error: {exc}")
+        print(f"[도구] get_memory_block error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -831,7 +831,7 @@ def create_memory_note(
         )
         return {"ok": True, **result}
     except Exception as exc:
-        print(f"[FUNC_CALL] create_memory_note error: {exc}")
+        print(f"[도구] create_memory_note error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -851,7 +851,7 @@ def ingest_text(
         )
         return {"ok": True, "interaction": interaction}
     except Exception as exc:
-        print(f"[FUNC_CALL] ingest_text error: {exc}")
+        print(f"[도구] ingest_text error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -875,7 +875,7 @@ def list_interactions(
         )
         return {"ok": True, "count": len(interactions), "interactions": interactions}
     except Exception as exc:
-        print(f"[FUNC_CALL] list_interactions error: {exc}")
+        print(f"[도구] list_interactions error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -895,7 +895,7 @@ def create_diary(
         )
         return {"ok": True, "diary": diary}
     except Exception as exc:
-        print(f"[FUNC_CALL] create_diary error: {exc}")
+        print(f"[도구] create_diary error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -918,7 +918,7 @@ def list_diaries(
         )
         return {"ok": True, "count": len(diaries), "diaries": diaries}
     except Exception as exc:
-        print(f"[FUNC_CALL] list_diaries error: {exc}")
+        print(f"[도구] list_diaries error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -938,7 +938,7 @@ def create_task(
         )
         return {"ok": True, "task": task}
     except Exception as exc:
-        print(f"[FUNC_CALL] create_task error: {exc}")
+        print(f"[도구] create_task error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -961,7 +961,7 @@ def list_tasks(
         )
         return {"ok": True, "count": len(tasks), "tasks": tasks}
     except Exception as exc:
-        print(f"[FUNC_CALL] list_tasks error: {exc}")
+        print(f"[도구] list_tasks error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -988,7 +988,7 @@ def get_user_context(
         )
         return {"ok": True, "context": context}
     except Exception as exc:
-        print(f"[FUNC_CALL] get_user_context error: {exc}")
+        print(f"[도구] get_user_context error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -1030,7 +1030,7 @@ def get_emotion_analysis(
             "emotion_analysis": analyses[0],
         }
     except Exception as exc:
-        print(f"[FUNC_CALL] get_emotion_analysis error: {exc}")
+        print(f"[도구] get_emotion_analysis error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -1073,7 +1073,7 @@ def create_calendar_event(
         )
         return {"ok": True, "event": event}
     except Exception as exc:
-        print(f"[FUNC_CALL] create_calendar_event error: {exc}")
+        print(f"[도구] create_calendar_event error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -1101,7 +1101,7 @@ def list_calendar_events(
         )
         return {"ok": True, **result}
     except Exception as exc:
-        print(f"[FUNC_CALL] list_calendar_events error: {exc}")
+        print(f"[도구] list_calendar_events error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -1133,7 +1133,7 @@ def update_calendar_event(
         )
         return {"ok": True, "event": event}
     except Exception as exc:
-        print(f"[FUNC_CALL] update_calendar_event error: {exc}")
+        print(f"[도구] update_calendar_event error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -1155,7 +1155,7 @@ def delete_calendar_event(
         )
         return {"ok": True, **result}
     except Exception as exc:
-        print(f"[FUNC_CALL] delete_calendar_event error: {exc}")
+        print(f"[도구] delete_calendar_event error: {exc}")
         return {"ok": False, "message": str(exc)}
 
 
@@ -1211,7 +1211,7 @@ def get_weather(location: str) -> dict[str, Any]:
             "source": "Open-Meteo",
         }
     except (ValueError, HTTPError, URLError) as exc:
-        print(f"[FUNC_CALL] get_weather error: {exc}")
+        print(f"[도구] get_weather error: {exc}")
         return {
             "ok": False,
             "location": location,
@@ -1279,7 +1279,7 @@ def get_daily_weather(
             "source": "Open-Meteo",
         }
     except (ValueError, HTTPError, URLError) as exc:
-        print(f"[FUNC_CALL] get_daily_weather error: {exc}")
+        print(f"[도구] get_daily_weather error: {exc}")
         return {
             "ok": False,
             "period": normalized_period,
@@ -1292,14 +1292,12 @@ def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """등록된 도구 이름을 찾아 실제 함수를 실행한다."""
     fn = _registry.get(name)
     if fn is None:
-        print(f"[FUNC_CALL] 알 수 없는 도구: {name}")
+        print(f"[도구] 알 수 없는 도구: {name}")
         return {"ok": False, "message": f"알 수 없는 도구입니다: {name}"}
 
     try:
-        print(f"[FUNC_CALL] Execute: {name}({arguments})")
         result = fn(**arguments)
-        print(f"[FUNC_CALL] Result: {result}")
         return result
     except Exception as exc:
-        print(f"[FUNC_CALL] 도구 실행 오류 ({name}): {exc}")
+        print(f"[도구] 도구 실행 오류 ({name}): {exc}")
         return {"ok": False, "message": f"도구 실행에 실패했습니다: {exc}"}

@@ -80,10 +80,6 @@ def persist_user_utterance_now(
             role="user",
         )
 
-        print(
-            f"[AUTO_SAVE] Stored user utterance from {source} "
-            f"(user={resolved_user_id}, date={resolved_date})"
-        )
         return {
             "ok": True,
             "user_id": resolved_user_id,
@@ -91,7 +87,7 @@ def persist_user_utterance_now(
             "result": save_result,
         }
     except Exception as exc:
-        print(f"[AUTO_SAVE] Failed to store user utterance from {source}: {exc}")
+        print(f"[자동 저장] 사용자 발화를 저장하지 못했습니다 ({source}): {exc}")
         return {
             "ok": False,
             "user_id": resolved_user_id,
@@ -157,10 +153,10 @@ def request_session_organize_now(
             transcript=normalized_transcript,
             session_date=interaction_date,
         )
-        print("[ORGANIZE] 세션 저장과 기억 추출 요청을 완료했습니다.")
+        print("[세션 정리] 대화 저장과 기억 정리를 완료했습니다.")
         return {"ok": True, "result": result}
     except Exception as exc:
-        print(f"[ORGANIZE] 세션 저장 요청을 건너뜁니다: {exc}")
+        print(f"[세션 정리] 대화 저장 요청을 건너뜁니다: {exc}")
         return {
             "ok": False,
             "user_id": resolved_user_id,

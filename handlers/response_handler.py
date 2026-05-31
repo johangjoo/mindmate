@@ -23,7 +23,6 @@ def handle_response_created(event: dict) -> None:
     session_state.accumulated_text.clear()
     session_state.accumulated_transcript.clear()
     session_state.accumulated_audio_chunks.clear()
-    print(f"\n[RESPONSE] Started: {session_state.current_response_id}")
 
 
 @on("response.output_text.delta")
@@ -87,12 +86,10 @@ def handle_response_done(event: dict) -> None:
     display = full_text or full_transcript
 
     if display:
+        # 스트리밍으로 이미 본문을 출력했으므로, 응답이 끝날 때는 줄만 정리한다.
         print()
-        preview = display[:200]
-        suffix = "..." if len(display) > 200 else ""
-        print(f"[RESPONSE] Done ({status}): {preview}{suffix}")
     else:
-        print(f"\n[RESPONSE] Done ({status}) - no text output")
+        print(f"\n[응답] 출력할 텍스트가 없습니다. 상태: {status}")
 
     session_state.reset_response()
 
@@ -102,7 +99,7 @@ def handle_user_transcription(event: dict) -> None:
     """사용자 음성 전사가 끝나면 콘솔에 보여주고 자동 저장도 예약한다."""
     transcript = str(event.get("transcript", "")).strip()
     if transcript:
-        print(f"[USER] {transcript}")
+        print(f"사용자 > {transcript}")
 
         # 사용자가 실제로 말한 내용이 확정된 시점이므로 메모리 저장 대상으로 삼는다.
         schedule_user_utterance_save(

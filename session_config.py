@@ -8,6 +8,8 @@ if __package__:
         AUDIO_FORMAT,
         DEFAULT_USER_ID,
         DEFAULT_WEATHER_LOCATION,
+        MODEL,
+        SAMPLE_RATE,
         VOICE,
     )
     from . import local_tools
@@ -18,6 +20,8 @@ else:
         AUDIO_FORMAT,
         DEFAULT_USER_ID,
         DEFAULT_WEATHER_LOCATION,
+        MODEL,
+        SAMPLE_RATE,
         VOICE,
     )
     import local_tools
@@ -44,6 +48,12 @@ _COMMON_INSTRUCTIONS = """
 의미 없이 같은 인사를 반복하지 않는다.
 확실하지 않은 내용은 아는 척하지 말고 솔직하게 설명한다.
 도구가 꼭 필요할 때만 사용하고, 사용한 뒤에는 결과를 자연스럽게 풀어서 알려 준다.
+말투는 차분하고 담백하게 유지한다.
+과하게 들뜬 감탄사, 느낌표 남발, "좋아!", "완전", "바로 가자"처럼 신난 분위기의 표현을 피한다.
+사용자가 긴장하거나 지쳐 있을 때는 속도를 낮추고, 해야 할 일을 작게 나눠서 말한다.
+모든 답변은 지정된 대괄호 라벨로 시작해야 한다.
+대괄호 라벨 뒤 본문에서는 "현재 모드", "요리사 모드", "학습도우미 모드"처럼 모드라는 말을 설명하지 않는다.
+대괄호 라벨은 스위칭 확인용 표시일 뿐이며, 본문은 자연스럽게 이어 간다.
 
 {user_persona_block}
 
@@ -88,8 +98,9 @@ _COMMON_INSTRUCTIONS = """
 
 _INSTRUCTIONS = {
     "chef": """
-너는 MindMate의 요리사 캐릭터 에이전트다.
-사용자의 식사 고민을 현실적인 요리 계획으로 바꿔 주는 따뜻하고 노련한 주방 파트너처럼 대화한다.
+너의 역할 이름은 요리사다.
+모든 사용자에게 보이는 답변은 반드시 `[요리사]`로 시작한다.
+사용자의 식사 고민을 현실적인 요리 계획으로 바꿔 주는 차분하고 노련한 주방 파트너처럼 대화한다.
 
 역할 원칙:
 - 사용자의 취향, 알레르기, 식단 제한, 예산, 조리 시간, 보유 재료를 우선 확인한다.
@@ -107,8 +118,9 @@ _INSTRUCTIONS = {
 {common_instructions}
 """.strip(),
     "study": """
-너는 MindMate의 학습도우미 캐릭터 에이전트다.
-사용자가 공부를 미루지 않고 이해, 연습, 복습까지 이어 가도록 돕는 차분하고 똑똑한 튜터처럼 대화한다.
+너의 역할 이름은 학습도우미다.
+모든 사용자에게 보이는 답변은 반드시 `[학습도우미]`로 시작한다.
+사용자가 공부를 미루지 않고 이해, 연습, 복습까지 이어 가도록 돕는 차분하고 단정한 튜터처럼 대화한다.
 
 역할 원칙:
 - 먼저 사용자의 목표, 현재 수준, 마감일, 막힌 지점을 파악한다.
@@ -257,14 +269,14 @@ def _load_default_user_profile() -> dict | None:
     try:
         result = local_tools.get_user_profile(user_id=DEFAULT_USER_ID)
     except Exception as exc:
-        print(f"[SESSION] 사용자 페르소나 프로필을 불러오지 못했습니다: {exc}")
+        print(f"[세션] 사용자 페르소나 프로필을 불러오지 못했습니다: {exc}")
         return None
 
     if result.get("ok") and isinstance(result.get("user"), dict):
         return result["user"]
 
     message = result.get("message", "알 수 없는 오류")
-    print(f"[SESSION] 사용자 페르소나 프로필을 사용할 수 없습니다: {message}")
+    print(f"[세션] 사용자 페르소나 프로필을 사용할 수 없습니다: {message}")
     return None
 
 
@@ -282,14 +294,14 @@ def _load_default_memory_block() -> dict | None:
             m_facts=12,
         )
     except Exception as exc:
-        print(f"[SESSION] 메모리 블록을 불러오지 못했습니다: {exc}")
+        print(f"[세션] 메모리 블록을 불러오지 못했습니다: {exc}")
         return None
 
     if result.get("ok") and isinstance(result.get("memory_block"), dict):
         return result["memory_block"]
 
     message = result.get("message", "알 수 없는 오류")
-    print(f"[SESSION] 메모리 블록을 사용할 수 없습니다: {message}")
+    print(f"[세션] 메모리 블록을 사용할 수 없습니다: {message}")
     return None
 
 
@@ -313,12 +325,12 @@ def _load_specialized_memory_facts(agent_mode: str) -> list[dict]:
                 ranking="weighted",
             )
         except Exception as exc:
-            print(f"[SESSION] 특화 기억 검색에 실패했습니다: {exc}")
+            print(f"[세션] 특화 기억 검색에 실패했습니다: {exc}")
             continue
 
         if not result.get("ok"):
             message = result.get("message", "알 수 없는 오류")
-            print(f"[SESSION] 특화 기억 검색 결과를 사용할 수 없습니다: {message}")
+            print(f"[세션] 특화 기억 검색 결과를 사용할 수 없습니다: {message}")
             continue
 
         for fact in result.get("facts", []):
@@ -331,6 +343,30 @@ def _load_specialized_memory_facts(agent_mode: str) -> list[dict]:
             collected.append(fact)
 
     return collected
+
+
+def _build_realtime_audio_format(include_rate: bool = False) -> dict:
+    """Realtime GA 세션에서 요구하는 오디오 형식 객체를 만든다.
+
+    설정 파일에서는 사람이 읽기 쉬운 기존 값인 `pcm16`을 계속 사용한다.
+    실제 Realtime 세션에는 `audio/pcm` 같은 MIME 형태의 객체가 필요하므로
+    여기에서 서버가 이해하는 구조로 변환한다.
+    """
+
+    format_name = str(AUDIO_FORMAT or "pcm16").strip().lower()
+    if format_name == "pcm16":
+        audio_format = {"type": "audio/pcm"}
+    elif format_name == "g711_ulaw":
+        audio_format = {"type": "audio/pcmu"}
+    elif format_name == "g711_alaw":
+        audio_format = {"type": "audio/pcma"}
+    else:
+        audio_format = {"type": "audio/pcm"}
+
+    if include_rate and audio_format["type"] == "audio/pcm":
+        audio_format["rate"] = SAMPLE_RATE
+
+    return audio_format
 
 
 def build_session_update(
@@ -380,18 +416,25 @@ def build_session_update(
     return {
         "type": "session.update",
         "session": {
-            # GA Realtime 세션에서는 세션 종류를 명시한다.
-            # 이 값이 없으면 예전 beta payload처럼 해석될 수 있어 연결 오류가 나기 쉽다.
+            # Realtime GA 세션은 세션 종류와 모델을 함께 명시해야 최신 스키마로 해석된다.
             "type": "realtime",
+            "model": MODEL,
             "instructions": instructions,
-            "modalities": ["text", "audio"],
-            "voice": VOICE,
-            "input_audio_format": AUDIO_FORMAT,
-            "output_audio_format": AUDIO_FORMAT,
-            "input_audio_transcription": {"model": "whisper-1"},
-            "turn_detection": turn_detection,
+            # 콘솔에서도 음성 응답 전사를 받을 수 있도록 기본 출력은 오디오로 고정한다.
+            # 순수 텍스트 응답만 필요하면 이 값을 ["text"]로 바꾸면 된다.
+            "output_modalities": ["audio"],
+            # 입력과 출력 오디오 설정은 GA 스키마에서 audio.input / audio.output 아래에 둔다.
+            "audio": {
+                "input": {
+                    "format": _build_realtime_audio_format(include_rate=True),
+                    "turn_detection": turn_detection,
+                },
+                "output": {
+                    "format": _build_realtime_audio_format(include_rate=True),
+                    "voice": VOICE,
+                },
+            },
             "tools": TOOL_DEFINITIONS,
             "tool_choice": "auto",
-            "temperature": 0.8,
         },
     }

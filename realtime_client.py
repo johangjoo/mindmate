@@ -80,12 +80,12 @@ class RealtimeClient:
         self._ws_thread.start()
 
         if not self._connected_event.wait(timeout=10):
-            raise TimeoutError("[CLIENT] Timed out waiting for WebSocket connection.")
+            raise TimeoutError("[연결] WebSocket 연결을 기다리다 시간이 초과되었습니다.")
 
     def send_event(self, event: dict) -> None:
         """이벤트 dict를 JSON으로 직렬화해서 서버로 보낸다."""
         if self._ws is None:
-            print("[CLIENT] Warning: WebSocket is not ready yet.")
+            print("[연결] WebSocket이 아직 준비되지 않았습니다.")
             return
 
         try:
@@ -93,18 +93,18 @@ class RealtimeClient:
                 # 연결이 끊긴 직후 늦게 도착한 이벤트는 무리해서 보내지 않고 건너뛴다.
                 if not self._is_socket_open():
                     event_type = event.get("type", "unknown")
-                    print(f"[CLIENT] Skipped send because socket is closed: {event_type}")
+                    print(f"[연결] 소켓이 닫혀 이벤트 전송을 건너뜁니다: {event_type}")
                     return
                 self._ws.send(json.dumps(event, ensure_ascii=False))
         except Exception as exc:
-            print(f"[CLIENT] Failed to send event: {exc}")
+            print(f"[연결] 이벤트 전송에 실패했습니다: {exc}")
 
     def close(self) -> None:
         """의도적으로 연결을 닫는다."""
         self._closing = True
         if self._ws:
             self._ws.close()
-            print("[CLIENT] Connection closed")
+            print("[연결] 연결을 닫았습니다.")
 
     def wait_connected(self, timeout: float = 10.0) -> bool:
         """정해진 시간 안에 연결되었는지 기다린다."""
@@ -112,7 +112,7 @@ class RealtimeClient:
 
     def _on_open(self, ws: websocket.WebSocketApp) -> None:
         """소켓이 열리면 session.update를 보내 초기 설정을 맞춘다."""
-        print(f"[CLIENT] WebSocket connected: {WS_URL}")
+        print(f"[연결] WebSocket 연결 완료: {WS_URL}")
         self._retry_count = 0
         self._connected_event.set()
         session_state.is_connected = True
@@ -129,9 +129,9 @@ class RealtimeClient:
             event = json.loads(message)
             router.route(event)
         except json.JSONDecodeError as exc:
-            print(f"[CLIENT] JSON 해석 오류: {exc}")
+            print(f"[연결] JSON 해석 오류: {exc}")
         except Exception as exc:
-            print(f"[CLIENT] 메시지 처리 오류: {exc}")
+            print(f"[연결] 메시지 처리 오류: {exc}")
 
     def _on_close(
         self,
@@ -144,7 +144,7 @@ class RealtimeClient:
         session_state.is_session_configured = False
         session_state.session_ready_event.clear()
         self._connected_event.clear()
-        print(f"[CLIENT] Connection closed (code={close_status_code}, msg={close_msg})")
+        print(f"[연결] 연결이 닫혔습니다. code={close_status_code}, msg={close_msg}")
 
         if self._closing:
             return
@@ -153,20 +153,20 @@ class RealtimeClient:
             self._retry_count += 1
             delay = RECONNECT_DELAY_SEC * self._retry_count
             print(
-                f"[CLIENT] Reconnecting in {delay:.1f}s "
+                f"[연결] {delay:.1f}초 뒤 재연결합니다. "
                 f"({self._retry_count}/{RECONNECT_MAX_RETRIES})"
             )
             time.sleep(delay)
             try:
                 self.connect()
             except Exception as exc:
-                print(f"[CLIENT] 재연결에 실패했습니다: {exc}")
+                print(f"[연결] 재연결에 실패했습니다: {exc}")
         else:
-            print("[CLIENT] 최대 재연결 횟수에 도달했습니다.")
+            print("[연결] 최대 재연결 횟수에 도달했습니다.")
 
     def _on_error(self, ws: websocket.WebSocketApp, error: Exception) -> None:
         """WebSocket 계층에서 발생한 오류를 로그로 남긴다."""
-        print(f"[CLIENT] WebSocket error: {error}")
+        print(f"[연결] WebSocket 오류: {error}")
 
     def _is_socket_open(self) -> bool:
         """현재 WebSocket 소켓이 실제로 연결된 상태인지 확인한다."""

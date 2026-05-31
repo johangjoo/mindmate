@@ -25,7 +25,7 @@ else:
 def _check_api_key() -> None:
     """필수 환경 변수인 OPENAI_API_KEY가 있는지 확인한다."""
     if not API_KEY:
-        print("[MAIN] OPENAI_API_KEY is not set.")
+        print("[실행] OPENAI_API_KEY가 설정되어 있지 않습니다.")
         sys.exit(1)
 
 
@@ -51,7 +51,7 @@ def _setup_signal_handler(client: RealtimeClient) -> None:
     """Ctrl+C가 들어오면 WebSocket을 정리하고 프로그램을 종료한다."""
 
     def _shutdown(sig, frame) -> None:
-        print("\n[MAIN] Shutting down...")
+        print("\n[실행] 종료합니다...")
         client.close()
         sys.exit(0)
 
@@ -102,9 +102,9 @@ def main() -> None:
     agent_mode = args.agent or AGENT_MODE
     _check_api_key()
 
-    print("[MAIN] Starting MindMate realtime client")
-    print(f"[MAIN] Agent mode: {agent_mode}")
-    print("[MAIN] Press Ctrl+C to exit")
+    print("[실행] MindMate 실시간 클라이언트를 시작합니다.")
+    print(f"[실행] 에이전트 모드: {agent_mode}")
+    print("[실행] 종료하려면 Ctrl+C를 누르세요.")
 
     client = RealtimeClient(use_vad=False, agent_mode=agent_mode)
     _setup_signal_handler(client)
@@ -113,9 +113,9 @@ def main() -> None:
     try:
         client.connect()
         if not session_state.session_ready_event.wait(timeout=10):
-            raise TimeoutError("[MAIN] Timed out waiting for session.updated")
+            raise TimeoutError("[실행] 세션 설정 완료 응답을 기다리다 시간이 초과되었습니다.")
 
-        print("[MAIN] Connected. Type a message, or enter 'q' to quit.")
+        print("[실행] 연결되었습니다. 메시지를 입력하세요. 종료하려면 q를 입력하세요.")
 
         while True:
             try:
@@ -142,19 +142,19 @@ def main() -> None:
             if session_state.end_session_requested:
                 # end_session 도구는 사용자가 대화를 끝내려 한다는 신호다.
                 # 모델이 마지막 인사를 마친 뒤 루프를 빠져나와 연결을 정리한다.
-                print("[MAIN] End session requested by model tool.")
+                print("[실행] 대화 종료 요청을 받았습니다.")
                 break
 
     except TimeoutError as exc:
-        print(f"[MAIN] 연결에 실패했습니다: {exc}")
+        print(f"[실행] 연결에 실패했습니다: {exc}")
     except Exception as exc:
-        print(f"[MAIN] Error: {exc}")
+        print(f"[실행] 오류가 발생했습니다: {exc}")
     finally:
         transcript = _build_session_transcript(session_user_inputs)
         if transcript:
             request_session_organize_now(transcript)
         client.close()
-        print("[MAIN] Closed")
+        print("[실행] 종료되었습니다.")
 
 
 if __name__ == "__main__":

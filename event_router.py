@@ -7,12 +7,14 @@ from typing import Callable, Dict, List
 
 _IGNORED_EVENT_TYPES = {
     # 정상 동작 중 매우 자주 오지만 별도 처리가 필요 없는 이벤트들이다.
+    "conversation.item.added",
     "conversation.item.created",
     "response.output_item.added",
     "response.output_item.done",
     "response.content_part.added",
     "response.content_part.done",
     "response.audio.done",
+    "response.output_audio.done",
     "response.function_call_arguments.delta",
     "response.function_call_arguments.done",
     "rate_limits.updated",
@@ -41,14 +43,14 @@ class EventRouter:
 
         if not handlers:
             if event_type not in _IGNORED_EVENT_TYPES:
-                print(f"[ROUTER] [unhandled] {event_type}")
+                print(f"[이벤트] 아직 처리하지 않는 이벤트입니다: {event_type}")
             return
 
         for handler in handlers:
             try:
                 handler(event)
             except Exception as exc:
-                print(f"[ROUTER] Handler error ({event_type} / {handler.__name__}): {exc}")
+                print(f"[이벤트] 처리 중 오류가 났습니다 ({event_type} / {handler.__name__}): {exc}")
 
     def registered_types(self) -> list[str]:
         """현재 등록된 이벤트 타입 목록을 반환한다."""

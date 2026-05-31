@@ -18,8 +18,8 @@ def handle_session_created(event: dict) -> None:
     session_state.is_connected = True
     session_state.is_session_configured = False
     session_state.session_ready_event.clear()
-    print(f"[SESSION] Connected: {session_state.session_id}")
-    print(f"[SESSION] Model: {session.get('model', 'unknown')}")
+    print(f"[세션] 연결됨: {session_state.session_id}")
+    print(f"[세션] 모델: {session.get('model', 'unknown')}")
 
 
 @on("session.updated")
@@ -35,12 +35,12 @@ def handle_session_updated(event: dict) -> None:
     session_state.is_session_configured = True
     session_state.session_ready_event.set()
 
-    print(f"[SESSION] Updated modalities: {modalities}")
-    print(f"[SESSION] Registered tools: {len(tools)}")
+    print(f"[세션] 출력 모드: {modalities}")
+    print(f"[세션] 등록된 도구 수: {len(tools)}")
     if turn_detection:
-        print(f"[SESSION] VAD: {turn_detection.get('type', 'unknown')}")
+        print(f"[세션] 음성 감지: {turn_detection.get('type', 'unknown')}")
     else:
-        print("[SESSION] VAD: disabled")
+        print("[세션] 음성 감지: 꺼짐")
 
 
 @on("error")
@@ -57,6 +57,6 @@ def handle_realtime_error(event: dict) -> None:
     message = error.get("message", "")
     event_id = error.get("event_id", "")
     print(
-        "[SESSION] Realtime 오류: "
+        "[세션] Realtime 오류: "
         f"type={error_type}, code={code}, event_id={event_id}, message={message}"
     )
