@@ -1,9 +1,8 @@
 """MindMate 전역 설정을 읽어 오는 모듈.
 
 이 파일은 앱 전체에서 같이 쓰는 값을 한곳에서 정리한다.
-특히 메모리 서버 설정은 JHJ 프로젝트의 FastAPI 서버 규칙에 맞춘다.
-JHJ 서버는 사용자별 API key를 `X-API-Key` 헤더로 받아야 하므로,
-서버 주소, 기본 사용자 ID, API key를 여기에서 항상 준비해 둔다.
+메모리 서버는 사용자별 API key를 `X-API-Key` 헤더로 받아야 하므로,
+서버 주소, 현재 사용자 ID, API key를 여기에서 항상 준비해 둔다.
 """
 
 from __future__ import annotations
@@ -91,7 +90,11 @@ MODEL: str = os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-mini").strip() or 
 
 WS_URL: str = f"wss://api.openai.com/v1/realtime?model={MODEL}"
 AUTH_HEADER: str = f"Authorization: Bearer {API_KEY}"
-BETA_HEADER: str = "OpenAI-Beta: realtime=v1"
+
+# Realtime API는 현재 GA 인터페이스를 사용한다.
+# 예전 beta 헤더(`OpenAI-Beta: realtime=v1`)를 보내면
+# `invalid_request_error.beta_api_shape_disabled` 오류로 연결이 닫힐 수 있다.
+REALTIME_HEADERS: list[str] = [AUTH_HEADER]
 
 SAMPLE_RATE: int = 24_000
 CHANNELS: int = 1
@@ -106,15 +109,26 @@ RECONNECT_DELAY_SEC: float = 2.0
 
 ROBOT_NAME: str = os.getenv("ROBOT_NAME", "MindMate").strip() or "MindMate"
 
-# JHJ 서버에 이미 만들어진 기본 사용자다.
-# 테스트 중 새 사용자를 만들지 않도록, 기본값을 행주가 알려준 `johangjoo`로 고정한다.
+# 세션 시작 시 사용할 기본 에이전트 모드다.
+# chef는 요리사 캐릭터, study는 학습도우미 캐릭터를 뜻한다.
+# 실행 옵션에서 별도로 지정하면 이 값보다 실행 옵션이 우선한다.
+AGENT_MODE: str = _env_value(
+    "MINDMATE_AGENT_MODE",
+    "MINDMATE_PERSONA",
+    default="study",
+)
+
+# 메모리 서버의 `users.user_id` 값이다.
+# 사용자 생성 응답으로 받은 user_id와 api_key를 그대로 .env에 저장해 사용한다.
+# 고정 기본값을 코드에 넣어 두면 서버 데이터가 바뀔 때 404가 나므로,
+# 반드시 `.env` 또는 운영체제 환경 변수에서 현재 사용자 값을 읽는다.
 DEFAULT_USER_ID: str = _env_value(
     "MINDMATE_USER_ID",
     "DEFAULT_USER_ID",
-    default="johangjoo",
+    default="",
 )
 
-# JHJ 서버 주소다.
+# 메모리 서버 주소다.
 # 끝의 슬래시는 helper에서 경로를 붙일 때 중복되지 않도록 제거한다.
 MEMORY_API_BASE_URL: str = _env_value(
     "MINDMATE_SERVER_URL",
@@ -122,9 +136,8 @@ MEMORY_API_BASE_URL: str = _env_value(
     default="https://mindmate.brewertranslator.cloud/",
 ).rstrip("/")
 
-# JHJ 서버가 보호된 사용자 API에서 요구하는 사용자별 API key다.
+# 메모리 서버가 보호된 사용자 API에서 요구하는 사용자별 API key다.
 # API key는 비밀값이므로 코드에 직접 고정하지 않고 .env에서만 읽는다.
-# 현재 프로젝트의 .env에는 행주가 알려준 johangjoo용 key를 넣어 두었다.
 MEMORY_API_KEY: str = _env_value(
     "MINDMATE_API_KEY",
     "MEMORY_API_KEY",
@@ -136,9 +149,12 @@ MEMORY_API_TIMEOUT_SECONDS: int = int(
 )
 
 # 사용자가 없을 때 자동으로 POST /users를 호출할지 여부다.
-# 현재 서버에는 이미 `johangjoo` 사용자가 있으므로 기본값은 꺼둔다.
-# 이 값을 켜면 테스트 중 user 테이블에 새 사용자가 계속 생길 수 있다.
+# 이 값을 켜면 user 테이블에 새 사용자가 계속 생길 수 있으므로 기본값은 꺼둔다.
 AUTO_CREATE_USER_PROFILE: bool = _env_bool("AUTO_CREATE_USER_PROFILE", False)
+
+# 콘솔 세션이 끝났을 때 원본 세션 저장과 기억 추출을 요청할지 여부다.
+# 이 값을 끄면 대화 중 단일 발화 자동 저장만 수행되고, 세션 단위 추출은 건너뛴다.
+AUTO_ORGANIZE_SESSION_ON_EXIT: bool = _env_bool("AUTO_ORGANIZE_SESSION_ON_EXIT", True)
 
 # 구글 캘린더 연동에 필요한 파일 경로와 기본 동작 값이다.
 GOOGLE_CALENDAR_CREDENTIALS_PATH: str = (

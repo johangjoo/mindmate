@@ -41,3 +41,22 @@ def handle_session_updated(event: dict) -> None:
         print(f"[SESSION] VAD: {turn_detection.get('type', 'unknown')}")
     else:
         print("[SESSION] VAD: disabled")
+
+
+@on("error")
+def handle_realtime_error(event: dict) -> None:
+    """Realtime 서버가 보낸 오류 이벤트를 사람이 읽기 좋게 출력한다.
+
+    이 핸들러가 없으면 라우터가 단순히 `[unhandled] error`만 출력해서
+    어떤 설정이 잘못됐는지 바로 알기 어렵다.
+    """
+
+    error = event.get("error", {})
+    error_type = error.get("type") or event.get("type", "error")
+    code = error.get("code", "")
+    message = error.get("message", "")
+    event_id = error.get("event_id", "")
+    print(
+        "[SESSION] Realtime 오류: "
+        f"type={error_type}, code={code}, event_id={event_id}, message={message}"
+    )

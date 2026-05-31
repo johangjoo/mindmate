@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import json
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -462,28 +461,3 @@ def delete_calendar_event(
         "event_id": normalized_event_id,
         "calendar_id": target_calendar_id,
     }
-
-
-def build_event_payload_for_debug(
-    summary: str,
-    start_time: str,
-    end_time: str | None = None,
-    description: str | None = None,
-    location: str | None = None,
-) -> str:
-    """디버그용으로 실제 전송될 일정 payload를 문자열로 만들어 돌려준다."""
-    resolved_start, resolved_end = _resolve_start_end(start_time, end_time)
-    payload = {
-        "summary": summary,
-        "description": description,
-        "location": location,
-        "start": {
-            "dateTime": resolved_start,
-            "timeZone": GOOGLE_CALENDAR_TIMEZONE,
-        },
-        "end": {
-            "dateTime": resolved_end,
-            "timeZone": GOOGLE_CALENDAR_TIMEZONE,
-        },
-    }
-    return json.dumps(payload, ensure_ascii=False, indent=2)

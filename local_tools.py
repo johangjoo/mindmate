@@ -1,4 +1,4 @@
-"""프로필, 대화 원문, diary, task 처리를 위한 로컬 도구 모음.
+"""프로필, 장기 기억, 일정, 날씨 처리를 위한 로컬 도구 모음.
 
 이 파일은 Realtime 모델이 직접 호출할 수 있는 함수 목록을 정의한다.
 실제 데이터 저장과 조회는 DB helper 계층에 맡기고,
@@ -33,20 +33,20 @@ def register(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
 
 _USER_ID_PROPERTY = {
     "type": "string",
-    "description": "앱에서 사용하는 사용자 ID다. 비워 두면 기본 사용자 ID를 사용한다.",
+    "description": "앱에서 사용하는 사용자 ID다. 비워 두면 .env에 설정된 현재 사용자 ID를 사용한다.",
 }
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
     {
         "type": "function",
         "name": "get_user_profile",
-        "description": "현재 기본 사용자 johangjoo의 프로필을 조회한다. 다른 사용자의 프로필 조회에는 사용하지 않는다.",
+        "description": "현재 .env에 연결된 사용자 프로필을 조회한다. 다른 사용자의 프로필 조회에는 사용하지 않는다.",
         "parameters": {
             "type": "object",
             "properties": {
                 "user_id": {
                     **_USER_ID_PROPERTY,
-                    "description": "비워 두거나 johangjoo를 사용한다. 다른 user_id는 서버에서 거절될 수 있다.",
+                    "description": "비워 두면 현재 사용자 ID를 사용한다. 다른 user_id는 서버에서 거절될 수 있다.",
                 },
             },
             "required": [],
@@ -54,215 +54,141 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "type": "function",
-        "name": "ingest_text",
+        "name": "search_memory_facts",
         "description": (
-            "하루치 대화 원문을 interactions에 누적 저장한다. "
-            "원격 메모리 API의 POST /users/{user_id}/ingest-text와 같은 입력을 사용한다."
+            "사용자 질문과 관련 높은 장기 기억을 검색한다. "
+            "과거의 취향, 사건, 해야 할 일, 관계, 반복 습관처럼 저장된 내용을 찾아야 할 때 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "user_id": {
                     **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
+                    "description": "비워 두면 현재 사용자 ID를 사용한다.",
                 },
-                "interaction_date": {
+                "query_text": {
                     "type": "string",
-                    "description": "대화 날짜다. 형식은 YYYY-MM-DD다.",
+                    "description": "검색할 질문이나 핵심 문장이다.",
                 },
-                "raw_text": {
+                "k": {
+                    "type": "integer",
+                    "description": "가져올 최대 기억 수다. 처음에는 3~5개처럼 작게 요청한다.",
+                    "default": 5,
+                },
+                "ranking": {
                     "type": "string",
-                    "description": "저장할 대화 원문이다.",
+                    "enum": ["weighted", "relevance"],
+                    "description": "weighted는 관련도, 최신성, 중요도를 함께 본다. relevance는 의미 유사도만 본다.",
                 },
             },
-            "required": ["user_id", "raw_text"],
+            "required": ["query_text"],
         },
     },
     {
         "type": "function",
-        "name": "list_interactions",
+        "name": "list_memory_facts",
         "description": (
-            "사용자의 날짜별 대화 원문 목록을 조회한다. "
-            "원격 메모리 API의 GET /users/{user_id}/interactions와 같은 의미다."
+            "저장된 장기 기억 목록을 최신 순서로 조회한다. "
+            "검색어가 뚜렷하지 않거나 전체적인 최근 기억을 훑어야 할 때만 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "user_id": {
                     **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
+                    "description": "비워 두면 현재 사용자 ID를 사용한다.",
                 },
                 "limit": {
                     "type": "integer",
-                    "description": "가져올 최대 문서 수다.",
-                    "default": 20,
+                    "description": "가져올 최대 기억 수다. 보통 5~10개면 충분하다.",
+                    "default": 10,
                 },
-                "interaction_date": {
+                "memory_type": {
                     "type": "string",
-                    "description": "특정 날짜만 보고 싶을 때 YYYY-MM-DD를 넣는다.",
+                    "description": "task, event, preference 같은 기억 유형으로 좁히고 싶을 때 사용한다.",
                 },
             },
-            "required": ["user_id"],
+            "required": [],
         },
     },
     {
         "type": "function",
-        "name": "create_diary",
+        "name": "get_memory_block",
         "description": (
-            "하루 diary를 저장한다. "
-            "원격 메모리 API의 POST /users/{user_id}/diaries와 같은 입력을 사용한다."
+            "프로필, 종합 통찰, 최근 기억을 한 번에 정리한 메모리 블록을 조회한다. "
+            "여러 종류의 맥락이 동시에 필요한 질문에만 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "user_id": {
                     **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
+                    "description": "비워 두면 현재 사용자 ID를 사용한다.",
                 },
-                "diary_date": {
-                    "type": "string",
-                    "description": "diary 날짜다. 형식은 YYYY-MM-DD다.",
+                "k_reflections": {
+                    "type": "integer",
+                    "description": "포함할 종합 통찰 최대 개수다.",
+                    "default": 5,
                 },
-                "diary_text": {
-                    "type": "string",
-                    "description": "저장할 diary 본문이다.",
+                "m_facts": {
+                    "type": "integer",
+                    "description": "포함할 장기 기억 최대 개수다.",
+                    "default": 12,
                 },
             },
-            "required": ["user_id", "diary_text"],
+            "required": [],
         },
     },
     {
         "type": "function",
-        "name": "list_diaries",
-        "description": "사용자의 diary 목록을 조회한다.",
+        "name": "create_memory_note",
+        "description": (
+            "사용자가 명시적으로 기억해 달라고 한 내용을 저장하고 장기 기억 추출을 요청한다. "
+            "대화 중 일반 발화는 자동 저장되므로, 사용자가 저장을 부탁한 경우에만 사용한다."
+        ),
         "parameters": {
             "type": "object",
             "properties": {
                 "user_id": {
                     **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
+                    "description": "비워 두면 현재 사용자 ID를 사용한다.",
                 },
-                "limit": {
-                    "type": "integer",
-                    "description": "가져올 최대 문서 수다.",
-                    "default": 20,
-                },
-                "diary_date": {
+                "text": {
                     "type": "string",
-                    "description": "특정 날짜 diary만 보고 싶을 때 YYYY-MM-DD를 넣는다.",
+                    "description": "저장할 메모 본문이다.",
+                },
+                "note_date": {
+                    "type": "string",
+                    "description": "메모 날짜다. 비우면 오늘 날짜를 사용한다. 형식은 YYYY-MM-DD다.",
                 },
             },
-            "required": ["user_id"],
+            "required": ["text"],
         },
     },
     {
         "type": "function",
         "name": "create_task",
-        "description": "하루 task를 저장한다.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "user_id": {
-                    **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
-                },
-                "task_date": {
-                    "type": "string",
-                    "description": "task 날짜다. 형식은 YYYY-MM-DD다.",
-                },
-                "task_text": {
-                    "type": "string",
-                    "description": "저장할 task 본문이다.",
-                },
-            },
-            "required": ["user_id", "task_text"],
-        },
-    },
-    {
-        "type": "function",
-        "name": "list_tasks",
-        "description": "사용자의 task 목록을 조회한다.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "user_id": {
-                    **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
-                },
-                "limit": {
-                    "type": "integer",
-                    "description": "가져올 최대 문서 수다.",
-                    "default": 20,
-                },
-                "task_date": {
-                    "type": "string",
-                    "description": "특정 날짜 task만 보고 싶을 때 YYYY-MM-DD를 넣는다.",
-                },
-            },
-            "required": ["user_id"],
-        },
-    },
-    {
-        "type": "function",
-        "name": "get_user_context",
-        "description": "사용자 프로필과 최근 interactions, diaries, tasks를 한 번에 조회한다.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "user_id": {
-                    **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
-                },
-                "interaction_limit": {
-                    "type": "integer",
-                    "description": "가져올 interaction 문서 수다.",
-                    "default": 10,
-                },
-                "diary_limit": {
-                    "type": "integer",
-                    "description": "가져올 diary 문서 수다.",
-                    "default": 10,
-                },
-                "task_limit": {
-                    "type": "integer",
-                    "description": "가져올 task 문서 수다.",
-                    "default": 10,
-                },
-                "emotion_limit": {
-                    "type": "integer",
-                    "description": "가져올 감정 분석 문서 수다.",
-                    "default": 10,
-                },
-            },
-            "required": ["user_id"],
-        },
-    },
-    {
-        "type": "function",
-        "name": "get_emotion_analysis",
         "description": (
-            "사용자의 감정 분석 결과를 조회한다. "
-            "주간 분석은 period_type='week', 일간 분석은 period_type='day'를 사용한다. "
-            "period_key를 비우면 해당 타입의 최신 결과를 가져온다."
+            "사용자가 할 일이나 일정성 메모를 저장해 달라고 명시했을 때 사용한다. "
+            "캘린더에 실제 일정을 넣어야 하는 경우에는 캘린더 도구를 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "user_id": {
                     **_USER_ID_PROPERTY,
-                    "description": "server user_id 또는 사용자 이름이다.",
+                    "description": "비워 두면 현재 사용자 ID를 사용한다.",
                 },
-                "period_type": {
+                "task_date": {
                     "type": "string",
-                    "enum": ["day", "week"],
-                    "description": "일간 분석은 day, 주간 분석은 week다.",
+                    "description": "할 일 또는 일정성 메모 날짜다. 형식은 YYYY-MM-DD다.",
                 },
-                "period_key": {
+                "task_text": {
                     "type": "string",
-                    "description": "조회할 기간이다. 예: 2026-04-12 또는 2026-W16. 비우면 최신 결과를 가져온다.",
+                    "description": "저장할 할 일 또는 일정성 메모 본문이다.",
                 },
             },
-            "required": ["user_id", "period_type"],
+            "required": ["task_text"],
         },
     },
     {
@@ -408,22 +334,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
     },
     {
         "type": "function",
-        "name": "get_sensor_data",
-        "description": "온도, 습도, 조도 같은 센서 값을 읽어 온다.",
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "sensor_type": {
-                    "type": "string",
-                    "enum": ["temperature", "humidity", "light", "all"],
-                    "description": "읽고 싶은 센서 종류다.",
-                },
-            },
-            "required": ["sensor_type"],
-        },
-    },
-    {
-        "type": "function",
         "name": "get_current_time",
         "description": "현재 날짜와 시간을 반환한다.",
         "parameters": {
@@ -507,14 +417,10 @@ _WEATHER_CODE_LABELS = {
 
 
 def _db() -> tuple[Any, str]:
-    """현재 설정에 맞는 DB 헬퍼와 기본 사용자 ID를 안전하게 불러온다.
+    """현재 설정에 맞는 DB 헬퍼와 사용자 ID를 안전하게 불러온다.
 
     패키지로 실행할 때와 단일 파일처럼 실행할 때 import 경로가 달라질 수 있어서
     두 경우를 모두 처리한다.
-
-    백엔드 선택 규칙
-    - sqlite: 기존 SQLite helper 사용
-    - remote_api: 외부 메모리 API용 helper 사용
     """
     try:
         from .config import DEFAULT_USER_ID
@@ -526,7 +432,7 @@ def _db() -> tuple[Any, str]:
 
 
 def _resolve_user_id(user_id: str | None, default_user_id: str) -> str:
-    """비어 있는 사용자 ID를 기본 사용자 ID로 치환한다."""
+    """비어 있는 사용자 ID를 현재 설정된 사용자 ID로 치환한다."""
     value = (user_id or "").strip()
     return value or default_user_id
 
@@ -805,11 +711,11 @@ def create_user_profile(
 
 @register("list_user_profiles")
 def list_user_profiles() -> dict[str, Any]:
-    """현재 기본 사용자만 반환한다.
+    """현재 설정된 사용자만 반환한다.
 
     이 함수는 예전 코드 호환을 위해 남겨 둔다.
     다만 전체 사용자 목록을 모델이나 클라이언트에 보여주지 않도록
-    DB helper에서 johangjoo 프로필 1건만 가져오게 했다.
+    DB helper에서 현재 .env에 연결된 사용자 프로필 1건만 가져오게 했다.
     """
     try:
         db_helper, _ = _db()
@@ -822,10 +728,10 @@ def list_user_profiles() -> dict[str, Any]:
 
 @register("get_user_profile")
 def get_user_profile(user_id: str | None = None) -> dict[str, Any]:
-    """현재 기본 사용자 프로필을 조회한다.
+    """현재 설정된 사용자 프로필을 조회한다.
 
-    `user_id`를 비워 두면 `johangjoo`를 사용한다.
-    다른 사용자의 user_id를 넣으면 JHJ 서버의 API key 검사가 거절한다.
+    `user_id`를 비워 두면 `.env`의 `MINDMATE_USER_ID`를 사용한다.
+    다른 사용자의 user_id를 넣으면 서버의 API key 검사가 거절할 수 있다.
     """
     try:
         db_helper, _ = _db()
@@ -836,13 +742,106 @@ def get_user_profile(user_id: str | None = None) -> dict[str, Any]:
         return {"ok": False, "message": str(exc)}
 
 
+@register("search_memory_facts")
+def search_memory_facts(
+    user_id: str | None = None,
+    query_text: str = "",
+    k: int = 5,
+    ranking: str = "weighted",
+) -> dict[str, Any]:
+    """질문과 관련 높은 장기 기억을 검색한다.
+
+    사용자가 과거 정보, 취향, 반복 습관, 할 일, 관계 맥락을 물을 때
+    가장 먼저 사용할 수 있는 가벼운 검색 도구다.
+    """
+    try:
+        db_helper, _ = _db()
+        facts = db_helper.search_memory_facts(
+            user_id=user_id,
+            query_text=query_text,
+            k=k,
+            ranking=ranking,
+        )
+        return {"ok": True, "count": len(facts), "facts": facts}
+    except Exception as exc:
+        print(f"[FUNC_CALL] search_memory_facts error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("list_memory_facts")
+def list_memory_facts(
+    user_id: str | None = None,
+    limit: int = 10,
+    memory_type: str | None = None,
+) -> dict[str, Any]:
+    """저장된 장기 기억 목록을 조회한다.
+
+    검색어가 애매하거나 최근 저장된 내용을 전체적으로 훑어야 할 때만 사용한다.
+    """
+    try:
+        db_helper, _ = _db()
+        facts = db_helper.list_memory_facts(
+            user_id=user_id,
+            limit=limit,
+            memory_type=memory_type,
+        )
+        return {"ok": True, "count": len(facts), "facts": facts}
+    except Exception as exc:
+        print(f"[FUNC_CALL] list_memory_facts error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("get_memory_block")
+def get_memory_block(
+    user_id: str | None = None,
+    k_reflections: int = 5,
+    m_facts: int = 12,
+) -> dict[str, Any]:
+    """세션 지시문에 넣기 좋은 메모리 블록을 조회한다.
+
+    여러 종류의 맥락이 함께 필요할 때 쓰는 종합 조회 도구다.
+    단순한 과거 정보 질문에는 `search_memory_facts`가 더 가볍다.
+    """
+    try:
+        db_helper, _ = _db()
+        memory_block = db_helper.get_memory_block(
+            user_id=user_id,
+            k_reflections=k_reflections,
+            m_facts=m_facts,
+        )
+        return {"ok": True, "memory_block": memory_block}
+    except Exception as exc:
+        print(f"[FUNC_CALL] get_memory_block error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
+@register("create_memory_note")
+def create_memory_note(
+    user_id: str | None = None,
+    text: str = "",
+    note_date: str | None = None,
+) -> dict[str, Any]:
+    """사용자가 명시적으로 저장을 부탁한 메모를 장기 기억 후보로 저장한다."""
+    try:
+        db_helper, _ = _db()
+        result = db_helper.create_memory_note(
+            user_id=user_id,
+            text=text,
+            note_date=note_date,
+        )
+        return {"ok": True, **result}
+    except Exception as exc:
+        print(f"[FUNC_CALL] create_memory_note error: {exc}")
+        return {"ok": False, "message": str(exc)}
+
+
 @register("ingest_text")
 def ingest_text(
-    user_id: str,
-    raw_text: str,
+    user_id: str | None = None,
+    raw_text: str = "",
     interaction_date: str | None = None,
 ) -> dict[str, Any]:
-    """대화 원문 한 줄을 interactions에 누적 저장한다."""
+    """호환용 도구: 대화 원문 한 줄을 단일 turn 세션으로 저장한다."""
     try:
         db_helper, _ = _db()
         interaction = db_helper.ingest_text(
@@ -858,11 +857,15 @@ def ingest_text(
 
 @register("list_interactions")
 def list_interactions(
-    user_id: str,
-    limit: int = 20,
+    user_id: str | None = None,
+    limit: int = 5,
     interaction_date: str | None = None,
 ) -> dict[str, Any]:
-    """사용자의 interactions 문서 목록을 조회한다."""
+    """사용자의 대화 원문을 조회한다.
+
+    대화 원문은 길어서 토큰을 많이 쓸 수 있다.
+    그래서 기본 조회 개수는 작게 두고, 사용자가 실제 발화 내용을 물을 때만 사용한다.
+    """
     try:
         db_helper, _ = _db()
         interactions = db_helper.list_interactions(
@@ -878,11 +881,11 @@ def list_interactions(
 
 @register("create_diary")
 def create_diary(
-    user_id: str,
-    diary_text: str,
+    user_id: str | None = None,
+    diary_text: str = "",
     diary_date: str | None = None,
 ) -> dict[str, Any]:
-    """하루 diary를 저장한다."""
+    """호환용 도구: 활동 메모를 장기 기억 후보로 저장한다."""
     try:
         db_helper, _ = _db()
         diary = db_helper.create_diary(
@@ -898,11 +901,14 @@ def create_diary(
 
 @register("list_diaries")
 def list_diaries(
-    user_id: str,
-    limit: int = 20,
+    user_id: str | None = None,
+    limit: int = 10,
     diary_date: str | None = None,
 ) -> dict[str, Any]:
-    """사용자의 diary 문서 목록을 조회한다."""
+    """호환용 도구: 활동 관련 장기 기억을 예전 요약 형태로 조회한다.
+
+    새 도구를 사용할 수 있는 경우에는 `search_memory_facts`를 우선 사용한다.
+    """
     try:
         db_helper, _ = _db()
         diaries = db_helper.list_diaries(
@@ -918,11 +924,11 @@ def list_diaries(
 
 @register("create_task")
 def create_task(
-    user_id: str,
-    task_text: str,
+    user_id: str | None = None,
+    task_text: str = "",
     task_date: str | None = None,
 ) -> dict[str, Any]:
-    """하루 task를 저장한다."""
+    """할 일이나 일정성 메모를 장기 기억 후보로 저장한다."""
     try:
         db_helper, _ = _db()
         task = db_helper.create_task(
@@ -938,11 +944,14 @@ def create_task(
 
 @register("list_tasks")
 def list_tasks(
-    user_id: str,
-    limit: int = 20,
+    user_id: str | None = None,
+    limit: int = 10,
     task_date: str | None = None,
 ) -> dict[str, Any]:
-    """사용자의 task 문서 목록을 조회한다."""
+    """호환용 도구: task 유형 장기 기억을 예전 할 일 형태로 조회한다.
+
+    새 도구를 사용할 수 있는 경우에는 `search_memory_facts`나 `list_memory_facts`를 우선 사용한다.
+    """
     try:
         db_helper, _ = _db()
         tasks = db_helper.list_tasks(
@@ -958,13 +967,16 @@ def list_tasks(
 
 @register("get_user_context")
 def get_user_context(
-    user_id: str,
-    interaction_limit: int = 10,
+    user_id: str | None = None,
+    interaction_limit: int = 3,
     diary_limit: int = 10,
     task_limit: int = 10,
     emotion_limit: int = 10,
 ) -> dict[str, Any]:
-    """한 사용자의 프로필, 대화, 일기, 할 일, 감정 분석 결과를 한 번에 가져온다."""
+    """호환용 도구: 프로필과 메모리 블록을 함께 가져온다.
+
+    새 도구를 사용할 수 있는 경우에는 `get_memory_block`을 우선 사용한다.
+    """
     try:
         db_helper, _ = _db()
         context = db_helper.get_user_context(
@@ -982,14 +994,14 @@ def get_user_context(
 
 @register("get_emotion_analysis")
 def get_emotion_analysis(
-    user_id: str,
-    period_type: str,
+    user_id: str | None = None,
+    period_type: str = "",
     period_key: str | None = None,
 ) -> dict[str, Any]:
-    """JHJ 서버에 저장된 감정 분석 결과를 조회한다.
+    """호환용 도구: 별도 감정 분석 결과를 조회한다.
 
-    `period_type`은 `day` 또는 `week`만 허용한다.
-    `period_key`가 없으면 서버에서 가장 최근 결과 1개를 가져온다.
+    현재 기본 메모리 API는 별도 감정 분석 목록을 제공하지 않으므로,
+    조회 결과가 없으면 사용자에게 준비되지 않은 기능이라고 안내한다.
     """
     normalized_period_type = (period_type or "").strip().lower()
     if normalized_period_type not in {"day", "week"}:
@@ -1147,22 +1159,6 @@ def delete_calendar_event(
         return {"ok": False, "message": str(exc)}
 
 
-@register("get_sensor_data")
-def get_sensor_data(sensor_type: str = "all") -> dict[str, Any]:
-    """실제 하드웨어 연결 전까지는 예시 센서 값을 돌려준다."""
-    mock_data = {
-        "temperature": 22.5,
-        "humidity": 55.0,
-        "light": 320,
-        "timestamp": datetime.now().isoformat(),
-    }
-    if sensor_type == "all":
-        return {"ok": True, "data": mock_data}
-    if sensor_type in mock_data:
-        return {"ok": True, "data": {sensor_type: mock_data[sensor_type]}}
-    return {"ok": False, "message": f"Unknown sensor type: {sensor_type}"}
-
-
 @register("get_current_time")
 def get_current_time() -> dict[str, Any]:
     """현재 날짜와 시간을 반환한다."""
@@ -1296,8 +1292,8 @@ def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """등록된 도구 이름을 찾아 실제 함수를 실행한다."""
     fn = _registry.get(name)
     if fn is None:
-        print(f"[FUNC_CALL] Unknown tool: {name}")
-        return {"ok": False, "message": f"Unknown tool: {name}"}
+        print(f"[FUNC_CALL] 알 수 없는 도구: {name}")
+        return {"ok": False, "message": f"알 수 없는 도구입니다: {name}"}
 
     try:
         print(f"[FUNC_CALL] Execute: {name}({arguments})")
@@ -1305,5 +1301,5 @@ def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
         print(f"[FUNC_CALL] Result: {result}")
         return result
     except Exception as exc:
-        print(f"[FUNC_CALL] Execution error ({name}): {exc}")
-        return {"ok": False, "message": f"Execution failed: {exc}"}
+        print(f"[FUNC_CALL] 도구 실행 오류 ({name}): {exc}")
+        return {"ok": False, "message": f"도구 실행에 실패했습니다: {exc}"}

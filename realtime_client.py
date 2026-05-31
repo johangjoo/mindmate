@@ -16,8 +16,7 @@ if __package__:
     from . import handlers  # noqa: F401
     from . import session_config
     from .config import (
-        AUTH_HEADER,
-        BETA_HEADER,
+        REALTIME_HEADERS,
         RECONNECT_DELAY_SEC,
         RECONNECT_MAX_RETRIES,
         WS_URL,
@@ -28,8 +27,7 @@ else:
     import handlers  # noqa: F401
     import session_config
     from config import (
-        AUTH_HEADER,
-        BETA_HEADER,
+        REALTIME_HEADERS,
         RECONNECT_DELAY_SEC,
         RECONNECT_MAX_RETRIES,
         WS_URL,
@@ -41,8 +39,9 @@ else:
 class RealtimeClient:
     """WebSocket 연결 생성, 이벤트 수신, 재연결을 맡는 클라이언트."""
 
-    def __init__(self, use_vad: bool = False) -> None:
+    def __init__(self, use_vad: bool = False, agent_mode: str | None = None) -> None:
         self._use_vad = use_vad
+        self._agent_mode = agent_mode
         self._ws: Optional[websocket.WebSocketApp] = None
         self._ws_thread: Optional[threading.Thread] = None
         self._connected_event = threading.Event()
@@ -62,7 +61,7 @@ class RealtimeClient:
         self._closing = False
         self._ws = websocket.WebSocketApp(
             WS_URL,
-            header=[AUTH_HEADER, BETA_HEADER],
+            header=REALTIME_HEADERS,
             on_open=self._on_open,
             on_message=self._on_message,
             on_close=self._on_close,
@@ -118,7 +117,10 @@ class RealtimeClient:
         self._connected_event.set()
         session_state.is_connected = True
 
-        update_event = session_config.build_session_update(use_vad=self._use_vad)
+        update_event = session_config.build_session_update(
+            use_vad=self._use_vad,
+            agent_mode=self._agent_mode,
+        )
         self.send_event(update_event)
 
     def _on_message(self, ws: websocket.WebSocketApp, message: str) -> None:
@@ -127,9 +129,9 @@ class RealtimeClient:
             event = json.loads(message)
             router.route(event)
         except json.JSONDecodeError as exc:
-            print(f"[CLIENT] JSON decode error: {exc}")
+            print(f"[CLIENT] JSON 해석 오류: {exc}")
         except Exception as exc:
-            print(f"[CLIENT] Message handling error: {exc}")
+            print(f"[CLIENT] 메시지 처리 오류: {exc}")
 
     def _on_close(
         self,
@@ -158,9 +160,9 @@ class RealtimeClient:
             try:
                 self.connect()
             except Exception as exc:
-                print(f"[CLIENT] Reconnect failed: {exc}")
+                print(f"[CLIENT] 재연결에 실패했습니다: {exc}")
         else:
-            print("[CLIENT] Maximum reconnect attempts reached.")
+            print("[CLIENT] 최대 재연결 횟수에 도달했습니다.")
 
     def _on_error(self, ws: websocket.WebSocketApp, error: Exception) -> None:
         """WebSocket 계층에서 발생한 오류를 로그로 남긴다."""

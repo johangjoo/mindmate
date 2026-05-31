@@ -5,8 +5,9 @@ MindMate는 OpenAI Realtime API와 로컬 도구를 연결해 대화, 메모리 
 ## 핵심 기능
 
 - OpenAI Realtime API를 통한 실시간 텍스트/오디오 응답
+- 요리사 캐릭터와 학습도우미 캐릭터 에이전트 전환
 - 사용자 발화 자동 저장
-- 메모리 API를 통한 프로필, 대화, 일기, 할 일 관리
+- 메모리 API를 통한 프로필, 원본 세션, 장기 기억 관리
 - 구글 캘린더 일정 생성, 조회, 수정, 삭제
 - 현재 날씨와 예보 조회
 
@@ -43,14 +44,16 @@ mindmate/
 ### 1. 앱 시작
 
 - `main.py`가 콘솔 입력 루프를 시작합니다.
+- 실행 옵션이나 환경 변수로 사용할 캐릭터 에이전트를 선택합니다.
 - `RealtimeClient`가 OpenAI Realtime API와 WebSocket 연결을 맺습니다.
 - 연결 직후 `session.update`를 보내 모델 지침과 tool 목록을 등록합니다.
 
 ### 2. 사용자 입력 처리
 
 - 사용자가 텍스트를 입력하면 `conversation.item.create` 이벤트로 서버에 전송합니다.
-- 같은 입력은 `auto_persistence.py`를 통해 백그라운드에서 메모리 API에 저장합니다.
+- 같은 입력은 `auto_persistence.py`를 통해 백그라운드에서 단일 turn 세션으로 저장합니다.
 - 이어서 `response.create`를 보내 모델 응답 생성을 요청합니다.
+- 콘솔 세션이 끝나면 전체 원문을 `/users/{user_id}/sessions`에 저장하고 `/users/{user_id}/sessions/{session_id}/extract`로 장기 기억 추출을 요청합니다.
 
 ### 3. 모델 응답 처리
 
@@ -83,6 +86,8 @@ mindmate/
 ### `session_config.py`
 
 - Realtime 세션에 보낼 모델 지침을 정의합니다.
+- 요리사 캐릭터와 학습도우미 캐릭터의 지침을 분리해 관리합니다.
+- 선택한 캐릭터에 맞는 장기 기억을 검색해 세션 시작 맥락에 포함합니다.
 - 현재 등록된 tool 목록을 세션에 포함합니다.
 
 ### `event_router.py`
@@ -97,7 +102,8 @@ mindmate/
 ### `auto_persistence.py`
 
 - 사용자 발화를 자동 저장합니다.
-- 필요한 경우 기본 사용자 프로필을 먼저 생성합니다.
+- 세션 종료 시 원본 세션 저장과 장기 기억 추출을 요청합니다.
+- 사용자 프로필은 자동 생성하지 않고 `.env`의 `MINDMATE_USER_ID`, `MINDMATE_API_KEY`가 맞는지 확인합니다.
 
 ### `local_tools.py`
 
@@ -115,24 +121,22 @@ mindmate/
 ### `db/remote_memory_helper.py`
 
 - 외부 메모리 API 서버와 HTTP로 통신합니다.
-- 사용자 프로필, 대화, 일기, 할 일, 컨텍스트 조회/저장을 담당합니다.
+- 사용자 프로필, 원본 세션, 장기 기억, 메모리 블록 조회/저장을 담당합니다.
 
 ## 현재 등록된 tool 목록
 
-현재 모델이 사용할 수 있는 tool은 총 `18개`입니다.
+현재 모델이 사용할 수 있는 tool은 총 `14개`입니다.
 
 ### 메모리/사용자 관련
 
-- `create_user_profile`
-- `list_user_profiles`
 - `get_user_profile`
-- `ingest_text`
-- `list_interactions`
-- `create_diary`
-- `list_diaries`
+- `search_memory_facts`
+- `list_memory_facts`
+- `get_memory_block`
+- `create_memory_note`
 - `create_task`
-- `list_tasks`
-- `get_user_context`
+
+프로필 생성, 예전 대화/일기/할 일 조회 함수, 감정 분석 조회/저장 함수는 내부 호환용으로 남아 있지만 세션 tool 목록에는 노출하지 않습니다.
 
 ### 구글 캘린더 관련
 
@@ -143,7 +147,6 @@ mindmate/
 
 ### 일반 도구
 
-- `get_sensor_data`
 - `get_current_time`
 - `get_weather`
 - `get_daily_weather`
@@ -182,10 +185,13 @@ mindmate/
 - `OPENAI_REALTIME_MODEL`
 - `OPENAI_VOICE`
 - `ROBOT_NAME`
-- `DEFAULT_USER_ID`
-- `MEMORY_API_BASE_URL`
+- `MINDMATE_AGENT_MODE`
+- `MINDMATE_SERVER_URL`
+- `MINDMATE_USER_ID`
+- `MINDMATE_API_KEY`
 - `MEMORY_API_TIMEOUT_SECONDS`
 - `AUTO_SAVE_USER_UTTERANCES`
+- `AUTO_ORGANIZE_SESSION_ON_EXIT`
 - `DEFAULT_WEATHER_LOCATION`
 
 ## 실행 방법
@@ -205,6 +211,20 @@ cd d:\Mind\mindmate
 python main.py
 ```
 
+### 캐릭터 선택 실행
+
+```powershell
+python main.py --agent chef
+python main.py --agent study
+```
+
+환경 변수로 기본 캐릭터를 고정할 수도 있습니다.
+
+```powershell
+$env:MINDMATE_AGENT_MODE="chef"
+python main.py
+```
+
 ### 모듈 실행
 
 ```powershell
@@ -216,8 +236,11 @@ python -m mindmate.main
 ### 메모리 API 확인
 
 - `GET /users`
-- `GET /users/{user_id}/interactions`
-- `GET /users/{user_id}/context`
+- `GET /users/{user_id}`
+- `POST /users/{user_id}/sessions`
+- `GET /users/{user_id}/facts`
+- `GET /users/{user_id}/facts/search`
+- `GET /users/{user_id}/memory-block`
 
 ### 구글 캘린더 확인
 

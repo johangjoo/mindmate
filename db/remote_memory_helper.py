@@ -1,13 +1,13 @@
-"""원격 메모리 API 엔드포인트를 직접 호출하는 헬퍼.
+"""원격 메모리 API와 통신하는 HTTP 헬퍼.
 
-이 모듈은 로컬 DB 파일 대신 외부 FastAPI 서버의 엔드포인트를 사용한다.
+이 모듈은 앱 내부 코드가 서버의 세부 URL을 직접 알지 않아도 되도록
+사용자 프로필, 원본 세션, 추출된 기억, 메모리 블록 조회 기능을 한곳에 모은다.
 
 중요한 원칙
-1. 함수 이름과 주요 인자는 원격 메모리 API의 의미와 맞춘다.
-2. 응답 형태도 가능한 한 서버 응답을 그대로 돌려준다.
-3. 클라이언트 편의를 위해 `user_id` 자리에 `user_name`을 넣어도
-   내부에서 사용자 목록을 조회해 실제 `user_id`로 해석해 준다.
-4. 서버에 없는 기능은 이 모듈에서 임의로 새 구조를 만들지 않는다.
+1. 서버에 실제로 존재하는 엔드포인트만 호출한다.
+2. 보호된 사용자 API에는 항상 `X-API-Key` 헤더를 붙인다.
+3. 응답 구조를 앱에서 쓰기 쉬운 딕셔너리와 리스트로 검증해 돌려준다.
+4. 예전 함수명은 호환용으로만 유지하고, 내부에서는 최신 세션/기억 API를 사용한다.
 """
 
 from __future__ import annotations
@@ -17,42 +17,72 @@ import re
 from datetime import date
 from typing import Any
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
+from urllib.parse import quote, urlencode
 from urllib.request import Request, urlopen
 
 if __package__ and "." in __package__:
     from ..config import (
         AUTO_CREATE_USER_PROFILE,
         DEFAULT_USER_ID,
-        MEMORY_API_KEY,
         MEMORY_API_BASE_URL,
+        MEMORY_API_KEY,
         MEMORY_API_TIMEOUT_SECONDS,
     )
 else:
     from config import (
         AUTO_CREATE_USER_PROFILE,
         DEFAULT_USER_ID,
-        MEMORY_API_KEY,
         MEMORY_API_BASE_URL,
+        MEMORY_API_KEY,
         MEMORY_API_TIMEOUT_SECONDS,
     )
 
 
-_OBJECT_ID_PATTERN = re.compile(r"^[0-9a-fA-F]{24}$")
 _SESSION_ID_DATE_PATTERN = re.compile(r"^sess_(\d{4})(\d{2})(\d{2})$")
 _DATE_COMPACT_PATTERN = re.compile(r"^(\d{4})(\d{2})(\d{2})$")
 _DATE_TEXT_PATTERN = re.compile(r"^(\d{4})-(\d{2})-(\d{2})$")
 
 
+class MemoryApiError(RuntimeError):
+    """원격 메모리 API의 HTTP 상태 코드와 응답 본문을 함께 보관하는 예외."""
+
+    def __init__(self, status_code: int, detail: str) -> None:
+        self.status_code = status_code
+        self.detail = detail
+        super().__init__(f"메모리 API 요청 실패: {status_code} {detail}")
+
+
 def _resolve_user_reference(user_id: str | None) -> str:
-    """비어 있는 사용자 참조는 기본 사용자 키로 치환한다."""
+    """비어 있는 사용자 ID를 현재 환경 설정의 사용자 ID로 채운다."""
 
     value = (user_id or "").strip()
     return value or DEFAULT_USER_ID
 
 
+def _require_configured_user_reference(user_id: str | None) -> str:
+    """API 호출에 사용할 사용자 ID가 비어 있지 않은지 확인한다."""
+
+    user_ref = _resolve_user_reference(user_id)
+    if not user_ref:
+        raise RuntimeError(
+            "MINDMATE_USER_ID가 설정되지 않았습니다. "
+            "사용자 생성 응답으로 받은 user_id를 .env에 넣어 주세요."
+        )
+    return user_ref
+
+
+def _require_memory_api_key() -> None:
+    """보호된 API를 호출하기 전에 사용자 API key 설정을 확인한다."""
+
+    if not MEMORY_API_KEY:
+        raise RuntimeError(
+            "MINDMATE_API_KEY가 설정되지 않았습니다. "
+            "사용자 생성 응답으로 받은 api_key를 .env에 넣어 주세요."
+        )
+
+
 def _resolve_date_text(date_text: str | None) -> str:
-    """입력 문자열에서 서버가 기대하는 YYYY-MM-DD 날짜를 만든다."""
+    """여러 날짜 표현을 서버가 받는 YYYY-MM-DD 문자열로 통일한다."""
 
     raw = (date_text or "").strip()
     if raw:
@@ -64,22 +94,26 @@ def _resolve_date_text(date_text: str | None) -> str:
     return date.today().isoformat()
 
 
+def _user_path(user_id: str, suffix: str = "") -> str:
+    """사용자 ID를 URL 경로 조각으로 안전하게 인코딩한다."""
+
+    return f"/users/{quote(user_id, safe='')}{suffix}"
+
+
 def _request_json(
     method: str,
     path: str,
     payload: dict[str, Any] | None = None,
     query: dict[str, Any] | None = None,
 ) -> Any:
-    """원격 메모리 API에 UTF-8 JSON 요청을 보내고 응답을 파싱한다.
-
-    JHJ 서버는 사용자별 데이터 API에서 `X-API-Key` 헤더를 요구한다.
-    그래서 모든 요청에 같은 헤더를 넣어 둔다.
-    공개 API인 `POST /users`, `GET /users`는 이 헤더가 있어도 문제없이 동작한다.
-    """
+    """UTF-8 JSON 요청을 보내고 JSON 응답을 파이썬 값으로 파싱한다."""
 
     url = f"{MEMORY_API_BASE_URL}{path}"
     if query:
-        query_text = urlencode(query, doseq=True)
+        query_text = urlencode(
+            {key: value for key, value in query.items() if value is not None},
+            doseq=True,
+        )
         if query_text:
             url = f"{url}?{query_text}"
 
@@ -95,19 +129,14 @@ def _request_json(
     if MEMORY_API_KEY:
         headers["X-API-Key"] = MEMORY_API_KEY
 
-    request = Request(
-        url=url,
-        data=request_data,
-        headers=headers,
-        method=method,
-    )
+    request = Request(url=url, data=request_data, headers=headers, method=method)
 
     try:
         with urlopen(request, timeout=MEMORY_API_TIMEOUT_SECONDS) as response:
             body = response.read().decode("utf-8")
     except HTTPError as exc:
         detail = exc.read().decode("utf-8", errors="replace")
-        raise RuntimeError(f"메모리 API 요청 실패: {exc.code} {detail}") from exc
+        raise MemoryApiError(exc.code, detail) from exc
     except URLError as exc:
         raise RuntimeError(f"메모리 API 접속 실패: {exc}") from exc
 
@@ -116,54 +145,90 @@ def _request_json(
     return json.loads(body)
 
 
-def list_user_profiles() -> list[dict[str, Any]]:
-    """현재 기본 사용자 프로필만 목록 형태로 돌려준다.
+def _require_dict(value: Any, label: str) -> dict[str, Any]:
+    """응답이 딕셔너리인지 확인하고 타입 힌트가 맞는 값으로 돌려준다."""
 
-    JHJ 서버의 `GET /users`는 전체 사용자 목록을 반환한다.
-    그 엔드포인트는 API key를 노출하지는 않지만, 이름과 나이 같은 공개 프로필은 보일 수 있다.
-    `mindmate`는 johangjoo 개인 클라이언트로 쓰는 것이 목적이므로,
-    전체 목록 조회는 사용하지 않고 현재 기본 사용자만 반환한다.
-    """
+    if not isinstance(value, dict):
+        raise RuntimeError(f"메모리 API {label} 응답 형식이 올바르지 않습니다.")
+    return value
 
-    result = _request_json("GET", f"/users/{DEFAULT_USER_ID}")
-    if not isinstance(result, dict):
-        raise RuntimeError("메모리 API 사용자 조회 응답 형식이 올바르지 않습니다.")
-    return [result]
+
+def _require_list(value: Any, label: str) -> list[dict[str, Any]]:
+    """응답이 딕셔너리 리스트인지 확인한다."""
+
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise RuntimeError(f"메모리 API {label} 응답 형식이 올바르지 않습니다.")
+    return value
+
+
+def _normalize_turn(role: str, text: str) -> dict[str, str]:
+    """세션 저장용 발화 한 건을 서버 스키마에 맞춘다."""
+
+    normalized_role = (role or "").strip().lower()
+    if normalized_role not in {"user", "assistant"}:
+        normalized_role = "user"
+
+    normalized_text = str(text or "").strip()
+    if not normalized_text:
+        raise ValueError("세션에 저장할 발화 내용이 비어 있습니다.")
+
+    return {"role": normalized_role, "text": normalized_text}
+
+
+def _parse_transcript_turns(transcript: str) -> list[dict[str, str]]:
+    """`USER:`와 `ASSISTANT:` 접두사가 붙은 원문을 turn 목록으로 바꾼다."""
+
+    turns: list[dict[str, str]] = []
+    fallback_lines: list[str] = []
+    for raw_line in str(transcript or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+
+        upper_line = line.upper()
+        if upper_line.startswith("USER:"):
+            turns.append(_normalize_turn("user", line.split(":", 1)[1]))
+        elif upper_line.startswith("ASSISTANT:"):
+            turns.append(_normalize_turn("assistant", line.split(":", 1)[1]))
+        else:
+            fallback_lines.append(line)
+
+    if turns:
+        if fallback_lines:
+            turns.append(_normalize_turn("user", "\n".join(fallback_lines)))
+        return turns
+    if fallback_lines:
+        return [_normalize_turn("user", "\n".join(fallback_lines))]
+    return []
 
 
 def _find_user_document(user_id: str | None) -> dict[str, Any]:
-    """요청받은 user_id를 서버에 직접 확인한다.
+    """현재 API key로 접근 가능한 사용자 프로필을 서버에서 직접 확인한다."""
 
-    보안을 위해 더 이상 `GET /users` 전체 목록으로 user_name을 역검색하지 않는다.
-    다른 사용자의 이름을 넣어도 목록에서 찾아주지 않으므로,
-    모델이 우연히 다른 사용자의 공개 프로필을 보게 되는 경로가 닫힌다.
-    """
+    _require_memory_api_key()
+    user_ref = _require_configured_user_reference(user_id)
 
-    user_ref = _resolve_user_reference(user_id)
-
-    # 기본 설정은 `johangjoo`처럼 사람이 읽는 user_id를 그대로 쓴다.
-    # 그래서 ObjectId처럼 보이는 값뿐 아니라 모든 값에 대해 먼저 직접 조회를 시도한다.
     try:
-        result = _request_json("GET", f"/users/{user_ref}")
-        if isinstance(result, dict):
-            return result
-    except RuntimeError:
-        return {}
-    return {}
+        return _require_dict(_request_json("GET", _user_path(user_ref)), "사용자 조회")
+    except MemoryApiError as exc:
+        if exc.status_code == 404:
+            return {}
+        raise
 
 
 def _require_user_id(user_id: str | None) -> str:
-    """엔드포인트 호출 전에 실제 user_id 문자열을 확보한다."""
+    """요청 전에 실제 사용자 ID를 검증해 반환한다."""
 
     found = _find_user_document(user_id)
     if not found:
         raise RuntimeError(
             "사용자를 찾지 못했습니다. "
-            "자동 사용자 생성은 꺼져 있으므로 MINDMATE_USER_ID와 MINDMATE_API_KEY를 확인하세요."
+            "MINDMATE_USER_ID와 MINDMATE_API_KEY가 현재 서버의 사용자 정보와 맞는지 확인하세요."
         )
+
     resolved_user_id = str(found.get("user_id", "")).strip()
     if not resolved_user_id:
-        raise RuntimeError("사용자 문서에 user_id가 없습니다.")
+        raise RuntimeError("사용자 프로필 응답에 user_id가 없습니다.")
     return resolved_user_id
 
 
@@ -178,17 +243,16 @@ def create_user_profile(
     location: str | None = None,
     habit: str | None = None,
 ) -> dict[str, Any]:
-    """원격 메모리 API의 `POST /users` 형식으로 새 사용자 프로필을 생성한다.
+    """새 사용자 프로필을 생성한다.
 
-    현재 운영 서버에는 기본 사용자 `johangjoo`가 이미 있다.
-    실수로 새 사용자를 계속 만들지 않도록 기본값에서는 생성 요청을 막는다.
-    정말 새 사용자를 만들어야 할 때만 `.env`에 `AUTO_CREATE_USER_PROFILE=true`를 넣는다.
+    생성 응답에 포함된 `user_id`와 `api_key`는 다시 볼 수 없는 비밀값이다.
+    실수로 사용자를 반복 생성하지 않도록 기본 설정에서는 이 기능을 막아 둔다.
     """
 
     if not AUTO_CREATE_USER_PROFILE:
         raise RuntimeError(
             "자동 사용자 생성이 꺼져 있습니다. "
-            "기존 사용자 johangjoo와 발급된 API key를 사용하세요."
+            "이미 발급된 user_id와 api_key를 .env에 설정해 주세요."
         )
 
     payload = {
@@ -202,22 +266,269 @@ def create_user_profile(
         "location": location,
         "habit": habit,
     }
-    return _request_json("POST", "/users", payload=payload)
+    return _require_dict(_request_json("POST", "/users", payload=payload), "사용자 생성")
+
+
+def list_user_profiles() -> list[dict[str, Any]]:
+    """현재 설정된 사용자 프로필만 목록 형태로 반환한다."""
+
+    return [get_user_profile(None)]
 
 
 def get_user_profile(user_id: str | None) -> dict[str, Any]:
-    """`GET /users/{user_id}`를 호출한다.
-
-    다른 사용자 목록을 뒤져서 user_name을 user_id로 바꾸는 동작은 하지 않는다.
-    현재 클라이언트는 기본 사용자 `johangjoo`의 API key만 가지고 있으므로,
-    다른 user_id를 넣으면 서버가 401로 거절한다.
-    """
+    """현재 사용자 프로필을 조회한다."""
 
     resolved_user_id = _require_user_id(user_id)
-    result = _request_json("GET", f"/users/{resolved_user_id}")
-    if not isinstance(result, dict):
-        raise RuntimeError("메모리 API 사용자 조회 응답 형식이 올바르지 않습니다.")
-    return result
+    return _require_dict(_request_json("GET", _user_path(resolved_user_id)), "사용자 조회")
+
+
+def create_session(
+    user_id: str | None,
+    turns: list[dict[str, Any]],
+    session_date: str | None = None,
+) -> dict[str, Any]:
+    """대화 turn 목록을 원본 세션으로 저장한다."""
+
+    resolved_user_id = _require_user_id(user_id)
+    normalized_turns = [
+        _normalize_turn(str(turn.get("role", "user")), str(turn.get("text", "")))
+        for turn in turns
+        if str(turn.get("text", "")).strip()
+    ]
+    if not normalized_turns:
+        raise ValueError("저장할 세션 발화가 없습니다.")
+
+    payload = {
+        "session_date": _resolve_date_text(session_date),
+        "turns": normalized_turns,
+    }
+    return _require_dict(
+        _request_json("POST", _user_path(resolved_user_id, "/sessions"), payload=payload),
+        "세션 저장",
+    )
+
+
+def create_session_from_text(
+    user_id: str | None,
+    text: str,
+    session_date: str | None = None,
+    role: str = "user",
+) -> dict[str, Any]:
+    """짧은 텍스트 한 덩어리를 단일 turn 세션으로 저장한다."""
+
+    return create_session(
+        user_id=user_id,
+        turns=[_normalize_turn(role, text)],
+        session_date=session_date,
+    )
+
+
+def create_session_from_transcript(
+    user_id: str | None,
+    transcript: str,
+    session_date: str | None = None,
+) -> dict[str, Any]:
+    """세션 원문 문자열을 turn 목록으로 바꿔 저장한다."""
+
+    turns = _parse_transcript_turns(transcript)
+    if not turns:
+        raise ValueError("저장할 세션 원문이 비어 있습니다.")
+    return create_session(user_id=user_id, turns=turns, session_date=session_date)
+
+
+def list_sessions(user_id: str | None, limit: int = 10) -> list[dict[str, Any]]:
+    """최근 원본 세션 목록을 조회한다."""
+
+    resolved_user_id = _require_user_id(user_id)
+    sessions = _require_list(
+        _request_json("GET", _user_path(resolved_user_id, "/sessions")),
+        "세션 목록",
+    )
+    return sessions[: max(1, limit)]
+
+
+def extract_session(user_id: str | None, session_id: str) -> dict[str, Any]:
+    """저장된 원본 세션에서 장기 기억 후보를 추출하도록 요청한다."""
+
+    normalized_session_id = str(session_id or "").strip()
+    if not normalized_session_id:
+        raise ValueError("session_id가 비어 있습니다.")
+
+    resolved_user_id = _require_user_id(user_id)
+    return _require_dict(
+        _request_json(
+            "POST",
+            _user_path(resolved_user_id, f"/sessions/{quote(normalized_session_id, safe='')}/extract"),
+        ),
+        "세션 추출",
+    )
+
+
+def save_transcript_and_extract(
+    user_id: str | None,
+    transcript: str,
+    session_date: str | None = None,
+) -> dict[str, Any]:
+    """세션 원문을 저장한 뒤 곧바로 장기 기억 추출을 요청한다."""
+
+    session = create_session_from_transcript(
+        user_id=user_id,
+        transcript=transcript,
+        session_date=session_date,
+    )
+    extraction = extract_session(user_id=user_id, session_id=str(session["session_id"]))
+    return {"session": session, "extraction": extraction}
+
+
+def list_memory_facts(
+    user_id: str | None,
+    include_expired: bool = False,
+    limit: int = 20,
+    memory_type: str | None = None,
+) -> list[dict[str, Any]]:
+    """저장된 장기 기억 사실을 조회한다."""
+
+    resolved_user_id = _require_user_id(user_id)
+    facts = _require_list(
+        _request_json(
+            "GET",
+            _user_path(resolved_user_id, "/facts"),
+            query={"include_expired": str(bool(include_expired)).lower()},
+        ),
+        "기억 목록",
+    )
+    normalized_type = (memory_type or "").strip().lower()
+    if normalized_type:
+        facts = [
+            fact
+            for fact in facts
+            if str(fact.get("memory_type", "")).strip().lower() == normalized_type
+        ]
+    return facts[: max(1, limit)]
+
+
+def search_memory_facts(
+    user_id: str | None,
+    query_text: str,
+    k: int = 5,
+    ranking: str = "weighted",
+    pool: int = 20,
+) -> list[dict[str, Any]]:
+    """질문과 관련 높은 장기 기억 사실을 검색한다."""
+
+    normalized_query = str(query_text or "").strip()
+    if not normalized_query:
+        raise ValueError("검색어가 비어 있습니다.")
+
+    normalized_ranking = (ranking or "weighted").strip().lower()
+    if normalized_ranking not in {"weighted", "relevance"}:
+        normalized_ranking = "weighted"
+
+    resolved_user_id = _require_user_id(user_id)
+    return _require_list(
+        _request_json(
+            "GET",
+            _user_path(resolved_user_id, "/facts/search"),
+            query={
+                "q": normalized_query,
+                "k": max(1, k),
+                "ranking": normalized_ranking,
+                "pool": max(1, pool),
+            },
+        ),
+        "기억 검색",
+    )
+
+
+def create_memory_note(
+    user_id: str | None,
+    text: str,
+    note_date: str | None = None,
+) -> dict[str, Any]:
+    """사용자가 직접 남긴 메모를 세션으로 저장하고 기억 추출까지 요청한다."""
+
+    normalized_text = str(text or "").strip()
+    if not normalized_text:
+        raise ValueError("저장할 메모가 비어 있습니다.")
+    transcript = f"USER: {normalized_text}"
+    return save_transcript_and_extract(user_id=user_id, transcript=transcript, session_date=note_date)
+
+
+def get_memory_block(
+    user_id: str | None,
+    k_reflections: int = 5,
+    m_facts: int = 12,
+    recent_split: float = 0.5,
+) -> dict[str, Any]:
+    """세션 지시문에 넣기 좋은 메모리 블록을 조회한다."""
+
+    resolved_user_id = _require_user_id(user_id)
+    return _require_dict(
+        _request_json(
+            "GET",
+            _user_path(resolved_user_id, "/memory-block"),
+            query={
+                "k_reflections": max(0, k_reflections),
+                "m_facts": max(0, m_facts),
+                "recent_split": min(1.0, max(0.0, recent_split)),
+            },
+        ),
+        "메모리 블록",
+    )
+
+
+def create_reflections(
+    user_id: str | None,
+    limit: int = 20,
+    max_reflections: int = 3,
+    since: str | None = None,
+) -> list[dict[str, Any]]:
+    """누적된 기억 사실에서 상위 통찰 생성을 요청한다."""
+
+    resolved_user_id = _require_user_id(user_id)
+    result = _request_json(
+        "POST",
+        _user_path(resolved_user_id, "/reflect"),
+        payload={
+            "limit": max(2, limit),
+            "max_reflections": max(1, max_reflections),
+            "since": _resolve_date_text(since) if since else None,
+        },
+    )
+    return _require_list(result, "통찰 생성")
+
+
+def list_reflections(user_id: str | None, limit: int = 10) -> list[dict[str, Any]]:
+    """저장된 상위 통찰 목록을 조회한다."""
+
+    resolved_user_id = _require_user_id(user_id)
+    reflections = _require_list(
+        _request_json("GET", _user_path(resolved_user_id, "/reflections")),
+        "통찰 목록",
+    )
+    return reflections[: max(1, limit)]
+
+
+def search_reflections(
+    user_id: str | None,
+    query_text: str,
+    k: int = 5,
+) -> list[dict[str, Any]]:
+    """질문과 관련 높은 상위 통찰을 검색한다."""
+
+    normalized_query = str(query_text or "").strip()
+    if not normalized_query:
+        raise ValueError("검색어가 비어 있습니다.")
+
+    resolved_user_id = _require_user_id(user_id)
+    return _require_list(
+        _request_json(
+            "GET",
+            _user_path(resolved_user_id, "/reflections/search"),
+            query={"q": normalized_query, "k": max(1, k)},
+        ),
+        "통찰 검색",
+    )
 
 
 def ingest_text(
@@ -225,31 +536,42 @@ def ingest_text(
     raw_text: str,
     interaction_date: str | None = None,
 ) -> dict[str, Any]:
-    """`POST /users/{user_id}/ingest-text` 스키마 그대로 호출한다."""
+    """호환용 함수: 발화 한 건을 단일 turn 세션으로 저장한다."""
 
-    resolved_user_id = _require_user_id(user_id)
-    payload = {
-        "interaction_date": _resolve_date_text(interaction_date),
-        "raw_text": raw_text,
-    }
-    return _request_json("POST", f"/users/{resolved_user_id}/ingest-text", payload=payload)
+    return create_session_from_text(
+        user_id=user_id,
+        text=raw_text,
+        session_date=interaction_date,
+        role="user",
+    )
 
 
 def list_interactions(
     user_id: str | None,
-    limit: int = 20,
+    limit: int = 5,
     interaction_date: str | None = None,
 ) -> list[dict[str, Any]]:
-    """`GET /users/{user_id}/interactions`를 호출한다."""
+    """호환용 함수: 원본 세션 목록을 예전 대화 기록 형태로 변환한다."""
 
-    resolved_user_id = _require_user_id(user_id)
-    query: dict[str, Any] = {"limit": max(1, limit)}
+    sessions = list_sessions(user_id=user_id, limit=limit)
     if interaction_date:
-        query["interaction_date"] = _resolve_date_text(interaction_date)
-    result = _request_json("GET", f"/users/{resolved_user_id}/interactions", query=query)
-    if not isinstance(result, list):
-        raise RuntimeError("메모리 API interactions 응답 형식이 올바르지 않습니다.")
-    return result
+        target_date = _resolve_date_text(interaction_date)
+        sessions = [
+            session for session in sessions if str(session.get("session_date", "")) == target_date
+        ]
+
+    items: list[dict[str, Any]] = []
+    for session in sessions:
+        items.append(
+            {
+                "session_id": session.get("session_id"),
+                "interaction_date": session.get("session_date"),
+                "conversation_text": session.get("raw_text", ""),
+                "raw_text": session.get("raw_text", ""),
+                "transcript": session.get("transcript", []),
+            }
+        )
+    return items
 
 
 def create_diary(
@@ -257,31 +579,39 @@ def create_diary(
     diary_text: str,
     diary_date: str | None = None,
 ) -> dict[str, Any]:
-    """`POST /users/{user_id}/diaries` 스키마 그대로 호출한다."""
+    """호환용 함수: 사용자가 남긴 활동 메모를 기억으로 저장한다."""
 
-    resolved_user_id = _require_user_id(user_id)
-    payload = {
-        "diary_date": _resolve_date_text(diary_date),
-        "diary_text": diary_text,
-    }
-    return _request_json("POST", f"/users/{resolved_user_id}/diaries", payload=payload)
+    return create_memory_note(user_id=user_id, text=diary_text, note_date=diary_date)
 
 
 def list_diaries(
     user_id: str | None,
-    limit: int = 20,
+    limit: int = 10,
     diary_date: str | None = None,
 ) -> list[dict[str, Any]]:
-    """`GET /users/{user_id}/diaries`를 호출한다."""
+    """호환용 함수: 활동 관련 기억 사실을 예전 요약 기록 형태로 변환한다."""
 
-    resolved_user_id = _require_user_id(user_id)
-    query: dict[str, Any] = {"limit": max(1, limit)}
+    facts = list_memory_facts(user_id=user_id, limit=limit * 3)
     if diary_date:
-        query["diary_date"] = _resolve_date_text(diary_date)
-    result = _request_json("GET", f"/users/{resolved_user_id}/diaries", query=query)
-    if not isinstance(result, list):
-        raise RuntimeError("메모리 API diaries 응답 형식이 올바르지 않습니다.")
-    return result
+        target_date = _resolve_date_text(diary_date)
+        facts = [
+            fact
+            for fact in facts
+            if str(fact.get("event_time") or fact.get("created_at", ""))[:10] == target_date
+        ]
+
+    items: list[dict[str, Any]] = []
+    for fact in facts[: max(1, limit)]:
+        items.append(
+            {
+                "memory_id": fact.get("memory_id"),
+                "diary_date": fact.get("event_time") or str(fact.get("created_at", ""))[:10],
+                "diary_text": fact.get("content", ""),
+                "memory_type": fact.get("memory_type"),
+                "importance": fact.get("importance"),
+            }
+        )
+    return items
 
 
 def create_task(
@@ -289,57 +619,86 @@ def create_task(
     task_text: str,
     task_date: str | None = None,
 ) -> dict[str, Any]:
-    """`POST /users/{user_id}/tasks` 스키마 그대로 호출한다."""
+    """호환용 함수: 할 일 메모를 저장하고 기억 추출을 요청한다."""
 
-    resolved_user_id = _require_user_id(user_id)
-    payload = {
-        "task_date": _resolve_date_text(task_date),
-        "task_text": task_text,
-    }
-    return _request_json("POST", f"/users/{resolved_user_id}/tasks", payload=payload)
+    text = f"할 일: {task_text.strip()}"
+    return create_memory_note(user_id=user_id, text=text, note_date=task_date)
 
 
 def list_tasks(
     user_id: str | None,
-    limit: int = 20,
+    limit: int = 10,
     task_date: str | None = None,
 ) -> list[dict[str, Any]]:
-    """`GET /users/{user_id}/tasks`를 호출한다."""
+    """호환용 함수: task 유형의 기억 사실을 예전 할 일 형태로 변환한다."""
 
-    resolved_user_id = _require_user_id(user_id)
-    query: dict[str, Any] = {"limit": max(1, limit)}
+    facts = list_memory_facts(user_id=user_id, limit=limit * 3, memory_type="task")
     if task_date:
-        query["task_date"] = _resolve_date_text(task_date)
-    result = _request_json("GET", f"/users/{resolved_user_id}/tasks", query=query)
-    if not isinstance(result, list):
-        raise RuntimeError("메모리 API tasks 응답 형식이 올바르지 않습니다.")
-    return result
+        target_date = _resolve_date_text(task_date)
+        facts = [
+            fact
+            for fact in facts
+            if str(fact.get("event_time") or fact.get("created_at", ""))[:10] == target_date
+        ]
+
+    items: list[dict[str, Any]] = []
+    for fact in facts[: max(1, limit)]:
+        items.append(
+            {
+                "memory_id": fact.get("memory_id"),
+                "task_date": fact.get("event_time") or str(fact.get("created_at", ""))[:10],
+                "task_text": fact.get("content", ""),
+                "importance": fact.get("importance"),
+            }
+        )
+    return items
 
 
 def get_user_context(
     user_id: str | None,
-    interaction_limit: int = 10,
+    interaction_limit: int = 3,
     diary_limit: int = 10,
     task_limit: int = 10,
     emotion_limit: int = 10,
 ) -> dict[str, Any]:
-    """`GET /users/{user_id}/context`를 호출한다.
+    """호환용 함수: 프로필과 최신 메모리 블록을 함께 반환한다."""
 
-    JHJ 서버의 최신 context 응답에는 최근 감정 분석 결과도 포함된다.
-    그래서 `emotion_limit`도 함께 넘겨서 서버 기능을 빠뜨리지 않는다.
-    """
-
-    resolved_user_id = _require_user_id(user_id)
-    query = {
-        "interaction_limit": max(1, interaction_limit),
-        "diary_limit": max(1, diary_limit),
-        "task_limit": max(1, task_limit),
-        "emotion_limit": max(1, emotion_limit),
+    user = get_user_profile(user_id)
+    memory_block = get_memory_block(
+        user_id=user_id,
+        k_reflections=min(5, max(0, emotion_limit)),
+        m_facts=max(1, diary_limit + task_limit),
+    )
+    return {
+        "user": user,
+        "memory_block": memory_block,
+        "recent_interactions": list_interactions(user_id, limit=interaction_limit),
+        "recent_diaries": list_diaries(user_id, limit=diary_limit),
+        "recent_tasks": list_tasks(user_id, limit=task_limit),
     }
-    result = _request_json("GET", f"/users/{resolved_user_id}/context", query=query)
-    if not isinstance(result, dict):
-        raise RuntimeError("메모리 API context 응답 형식이 올바르지 않습니다.")
-    return result
+
+
+def request_organize_now(
+    user_id: str | None,
+    transcript: str,
+    interaction_date: str | None = None,
+) -> dict[str, Any]:
+    """호환용 함수: 세션 원문을 저장하고 장기 기억 추출을 요청한다."""
+
+    normalized_transcript = str(transcript or "").strip()
+    if not normalized_transcript:
+        return {"accepted": False, "message": "저장할 세션 원문이 비어 있습니다."}
+
+    result = save_transcript_and_extract(
+        user_id=user_id,
+        transcript=normalized_transcript,
+        session_date=interaction_date,
+    )
+    return {
+        "accepted": True,
+        "message": "세션 저장과 기억 추출 요청을 완료했습니다.",
+        **result,
+    }
 
 
 def create_emotion_analysis(
@@ -350,24 +709,9 @@ def create_emotion_analysis(
     emotion_overview: str,
     actions: str | None = None,
 ) -> dict[str, Any]:
-    """`POST /users/{user_id}/emotion-analyses`를 호출한다.
+    """호환용 함수: 별도 감정 분석 저장 API가 없음을 명확히 알린다."""
 
-    감정 분석 저장은 CJS/JHJ 쪽 분석 파이프라인이 주로 사용할 기능이다.
-    그래도 helper에 맞춰 두면 Realtime tool이나 테스트 코드에서도 같은 서버 규칙을 사용할 수 있다.
-    """
-
-    resolved_user_id = _require_user_id(user_id)
-    payload = {
-        "period_type": period_type,
-        "period_key": period_key,
-        "summary": summary,
-        "emotion_overview": emotion_overview,
-        "actions": actions,
-    }
-    result = _request_json("POST", f"/users/{resolved_user_id}/emotion-analyses", payload=payload)
-    if not isinstance(result, dict):
-        raise RuntimeError("메모리 API emotion analysis 저장 응답 형식이 올바르지 않습니다.")
-    return result
+    raise RuntimeError("현재 메모리 API는 별도 감정 분석 저장 엔드포인트를 제공하지 않습니다.")
 
 
 def list_emotion_analyses(
@@ -376,19 +720,6 @@ def list_emotion_analyses(
     period_type: str | None = None,
     period_key: str | None = None,
 ) -> list[dict[str, Any]]:
-    """`GET /users/{user_id}/emotion-analyses`를 호출한다.
+    """호환용 함수: 별도 감정 분석 목록이 없으므로 빈 목록을 반환한다."""
 
-    `period_type`은 `day` 또는 `week`를 사용한다.
-    `period_key`를 비우면 해당 타입의 최신 결과부터 가져온다.
-    """
-
-    resolved_user_id = _require_user_id(user_id)
-    query: dict[str, Any] = {"limit": max(1, limit)}
-    if period_type:
-        query["period_type"] = period_type
-    if period_key:
-        query["period_key"] = period_key
-    result = _request_json("GET", f"/users/{resolved_user_id}/emotion-analyses", query=query)
-    if not isinstance(result, list):
-        raise RuntimeError("메모리 API emotion analyses 응답 형식이 올바르지 않습니다.")
-    return result
+    return []
