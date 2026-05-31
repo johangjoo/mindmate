@@ -79,16 +79,26 @@ def build_T4_instructions(
 
 
 def ask(messages: list[dict[str, str]], model: str | None = None) -> dict[str, Any]:
-    """LLM 호출 + 사용량/지연 측정. 반환: {answer, prompt_tokens, completion_tokens, latency}."""
+    """LLM 호출 + 사용량/지연 측정.
+
+    반환: {answer, prompt_tokens, cached_tokens, completion_tokens, latency}.
+    cached_tokens = 프롬프트 캐싱으로 할인된(이미 캐시된) 입력 토큰 수.
+    """
     client = get_client()
     started = time.time()
     response = client.chat.completions.create(
         model=model or MODEL_GENERATION,
         messages=messages,
     )
+    usage = response.usage
+    cached = 0
+    details = getattr(usage, "prompt_tokens_details", None)
+    if details is not None:
+        cached = getattr(details, "cached_tokens", 0) or 0
     return {
         "answer": response.choices[0].message.content or "",
-        "prompt_tokens": response.usage.prompt_tokens,
-        "completion_tokens": response.usage.completion_tokens,
+        "prompt_tokens": usage.prompt_tokens,
+        "cached_tokens": cached,
+        "completion_tokens": usage.completion_tokens,
         "latency": time.time() - started,
     }
