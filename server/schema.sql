@@ -16,9 +16,17 @@ CREATE TABLE IF NOT EXISTS users (
     location    TEXT,
     habit       TEXT,
     api_key     TEXT NOT NULL,
+    -- 세션 종료 시점마다 build_memory_block으로 재조립해 저장하는 "최종 메모리 프롬프트".
+    -- 세션 시작 시 즉석 조립 대신 이 값을 꺼내 쓴다.
+    memory_prompt            TEXT,
+    memory_prompt_updated_at TIMESTAMPTZ,
     created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_users_name ON users(user_name);
+
+-- 기존 users 테이블에 컬럼이 없으면 추가(멱등).
+ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_prompt TEXT;
+ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_prompt_updated_at TIMESTAMPTZ;
 
 -- L0: 원본 세션
 CREATE TABLE IF NOT EXISTS raw_sessions (

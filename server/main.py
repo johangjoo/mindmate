@@ -18,6 +18,7 @@ from server.memory import (
     MemoryConfigError,
     build_memory_block,
     extract_facts,
+    rebuild_and_store_memory_prompt,
     reflect,
     retrieve,
     retrieve_ranked,
@@ -34,6 +35,7 @@ from server.schemas import (
     ReflectRequest,
     SessionCreate,
     SessionResponse,
+    StoredPromptResponse,
     UserCreatedResponse,
     UserProfileCreate,
     UserProfileResponse,
@@ -341,6 +343,8 @@ def extract_session(
         facts = extract_facts(session["raw_text"], session["session_date"])
         with get_conn() as conn:
             results = store_facts(conn, user_id, session_id, session["session_date"], facts)
+            # 세션 종료 시점마다 "최종 메모리 프롬프트"를 재조립해 users.memory_prompt에 저장.
+            rebuild_and_store_memory_prompt(conn, user_id)
     except MemoryConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except OpenAIError as exc:
@@ -519,6 +523,60 @@ def get_memory_block(
             conn, user_id,
             k_reflections=k_reflections, m_facts=m_facts,
             recent_split=recent_split,
+        )
+
+
+@app.get(
+    "/users/{user_id}/memory-prompt",
+    tags=["realtime"],
+    summary="저장된 최종 메모리 프롬프트 꺼내기",
+    description=(
+        "users.memory_prompt에 저장된 '최종 메모리 프롬프트'를 그대로 반환합니다. "
+        "세션 종료(extract) 때마다 자동 갱신되므로, 세션 시작 시 즉석 조립 없이 이 값을 "
+        "바로 꺼내 Realtime instructions에 붙이면 됩니다. 아직 한 번도 만들어지지 않았으면 "
+        "`text`는 null입니다(`POST .../rebuild-prompt`로 생성 가능)."
+    ),
+    response_description="저장된 프롬프트 텍스트 + 갱신 시각",
+    response_model=StoredPromptResponse,
+)
+def get_memory_prompt(user_id: str, _: None = Depends(require_api_key)) -> dict[str, Any]:
+    with get_conn() as conn:
+        row = conn.execute(
+            "SELECT memory_prompt, memory_prompt_updated_at FROM users WHERE user_id = %s",
+            (user_id,),
+        ).fetchone()
+    if row is None:
+        raise HTTPException(status_code=404, detail="User not found.")
+    return {
+        "text": row["memory_prompt"],
+        "updated_at": _iso(row["memory_prompt_updated_at"]),
+    }
+
+
+@app.post(
+    "/users/{user_id}/rebuild-prompt",
+    tags=["realtime"],
+    summary="최종 메모리 프롬프트 수동 재조립",
+    description=(
+        "build_memory_block으로 메모리 프롬프트를 지금 즉시 재조립해 users.memory_prompt에 "
+        "저장(덮어쓰기)합니다. 보통은 extract 때 자동 갱신되지만, 수동으로 강제 갱신할 때 사용합니다. "
+        "LLM 추가 호출 없이 DB의 facts/reflections만으로 조립합니다."
+    ),
+    response_description="재조립된 프롬프트 + 섹션별 카운트 + 갱신 시각",
+    response_model=MemoryBlockResponse,
+)
+def rebuild_memory_prompt(
+    user_id: str,
+    k_reflections: int = Query(default=5, ge=0, le=20),
+    m_facts: int = Query(default=12, ge=0, le=50),
+    recent_split: float = Query(default=0.5, ge=0.0, le=1.0),
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    with get_conn() as conn:
+        return rebuild_and_store_memory_prompt(
+            conn, user_id,
+            k_reflections=k_reflections, m_facts=m_facts, recent_split=recent_split,
         )
 
 

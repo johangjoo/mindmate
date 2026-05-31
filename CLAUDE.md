@@ -96,7 +96,7 @@ Key client modules:
 **Tables (see `server/schema.sql`):**
 | Table | Layer | Purpose |
 |---|---|---|
-| `users` | — | user profile (`user_id` PK, persona, api_key, …) |
+| `users` | — | user profile (`user_id` PK, persona, api_key, `memory_prompt` 최종 메모리 프롬프트 캐시, …) |
 | `raw_sessions` | L0 | raw conversation sessions (`transcript` JSONB + `raw_text`) |
 | `memory_facts` | L1 | extracted facts with `embedding VECTOR(1536)`, `importance`, `valid_until`, HNSW index |
 | `reflections` | L3 | higher-level reflections (filled by a later phase) |

@@ -475,6 +475,37 @@ def build_memory_block(
     }
 
 
+def rebuild_and_store_memory_prompt(
+    conn: psycopg.Connection,
+    user_id: str,
+    k_reflections: int = 5,
+    m_facts: int = 12,
+    recent_split: float = 0.5,
+) -> dict[str, Any]:
+    """build_memory_block으로 프롬프트를 재조립해 users.memory_prompt에 덮어쓴다.
+
+    세션 종료(extract) 직후 호출해 "최종 메모리 프롬프트"를 항상 최신으로 유지한다.
+    반환: build_memory_block 결과({text, counts}) + updated_at.
+    """
+    block = build_memory_block(
+        conn, user_id,
+        k_reflections=k_reflections, m_facts=m_facts, recent_split=recent_split,
+    )
+    row = conn.execute(
+        """
+        UPDATE users
+        SET memory_prompt = %s, memory_prompt_updated_at = NOW()
+        WHERE user_id = %s
+        RETURNING memory_prompt_updated_at
+        """,
+        (block["text"], user_id),
+    ).fetchone()
+    block["updated_at"] = (
+        row["memory_prompt_updated_at"].isoformat() if row and row["memory_prompt_updated_at"] else None
+    )
+    return block
+
+
 def retrieve_reflections(
     conn: psycopg.Connection, user_id: str, query: str, k: int = 5
 ) -> list[dict[str, Any]]:

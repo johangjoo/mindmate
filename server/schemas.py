@@ -227,6 +227,23 @@ class MemoryBlockResponse(BaseModel):
     counts: dict[str, int | bool] = Field(
         description="섹션별 항목 수 + 프로필 존재 여부(디버깅용). (`counts`)"
     )
+    updated_at: str | None = Field(
+        default=None,
+        description="users.memory_prompt에 저장된 경우 갱신 시각(ISO 8601). 저장 안 한 조회는 null. (`updated_at`)",
+    )
+
+
+class StoredPromptResponse(BaseModel):
+    """users.memory_prompt에 저장된 최종 메모리 프롬프트."""
+
+    text: str | None = Field(
+        default=None,
+        description="저장된 프롬프트 텍스트. 아직 생성 전이면 null. (`text`)",
+    )
+    updated_at: str | None = Field(
+        default=None,
+        description="마지막 갱신 시각(ISO 8601). 아직 생성 전이면 null. (`updated_at`)",
+    )
 
 
 class ReflectRequest(BaseModel):
