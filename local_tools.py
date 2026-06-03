@@ -13,6 +13,11 @@ from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import urlopen
 
+if __package__:
+    from .agent_mode_router import normalize_agent_mode
+else:
+    from agent_mode_router import normalize_agent_mode
+
 # 도구 이름과 실제 파이썬 함수를 연결해 두는 간단한 등록표다.
 _registry: dict[str, Callable[..., Any]] = {}
 
@@ -202,6 +207,30 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {},
             "required": [],
+        },
+    },
+    {
+        "type": "function",
+        "name": "switch_agent_mode",
+        "description": (
+            "사용자 발화가 현재 캐릭터보다 다른 캐릭터에 더 적합할 때 먼저 호출한다. "
+            "요리, 식사, 재료, 레시피, 조리 관련 발화는 chef를 선택한다. "
+            "공부, 과제, 시험, 개념 설명, 문제 풀이 관련 발화는 study를 선택한다."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "mode": {
+                    "type": "string",
+                    "enum": ["chef", "study"],
+                    "description": "새로 시작할 에이전트 모드다.",
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "왜 모드를 바꿔야 하는지 짧게 적는다.",
+                },
+            },
+            "required": ["mode"],
         },
     },
     {
@@ -1044,6 +1073,23 @@ def end_session() -> dict[str, Any]:
         "ok": True,
         "action": "end_session",
         "message": "사용자가 대화 종료를 요청했습니다.",
+    }
+
+
+@register("switch_agent_mode")
+def switch_agent_mode(mode: str, reason: str | None = None) -> dict[str, Any]:
+    """모델이 판단한 새 캐릭터 모드를 메인 루프에 전달한다.
+
+    이 함수 자체는 WebSocket을 직접 닫지 않는다. 도구 실행은 별도 worker
+    thread에서 일어나므로, 실제 재연결은 입력 루프를 관리하는 main.py가 맡는다.
+    """
+    normalized_mode = normalize_agent_mode(mode)
+    return {
+        "ok": True,
+        "action": "switch_agent_mode",
+        "mode": normalized_mode,
+        "reason": str(reason or "").strip(),
+        "message": f"{normalized_mode} 모드로 새 Realtime 세션을 시작해야 합니다.",
     }
 
 

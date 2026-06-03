@@ -8,7 +8,7 @@ import time
 from argparse import ArgumentParser, Namespace
 
 if __package__:
-    from .agent_mode_router import detect_agent_mode, normalize_agent_mode
+    from .agent_mode_router import normalize_agent_mode
     from .auto_persistence import (
         request_session_organize_now,
         schedule_user_utterance_save,
@@ -17,7 +17,7 @@ if __package__:
     from .realtime_client import RealtimeClient
     from .state import send_event, session_state
 else:
-    from agent_mode_router import detect_agent_mode, normalize_agent_mode
+    from agent_mode_router import normalize_agent_mode
     from auto_persistence import request_session_organize_now, schedule_user_utterance_save
     from config import AGENT_MODE, API_KEY
     from realtime_client import RealtimeClient
@@ -60,7 +60,7 @@ def _setup_signal_handler(client: RealtimeClient) -> None:
     signal.signal(signal.SIGINT, _shutdown)
 
 
-def _submit_user_input(user_input: str) -> None:
+def _submit_user_input(user_input: str, save_utterance: bool = True) -> None:
     """사용자 텍스트 입력 한 건을 Realtime API로 보낸다.
 
     여기서 하는 일은 세 가지다.
@@ -80,7 +80,11 @@ def _submit_user_input(user_input: str) -> None:
     )
 
     # 메모리 저장은 응답 속도를 막지 않도록 백그라운드에서 처리한다.
-    schedule_user_utterance_save(user_input, source="text_input")
+    if save_utterance:
+        # 사용자가 실제로 입력한 첫 발화만 저장한다.
+        # 모드 전환 때문에 같은 발화를 새 세션에 다시 보낼 때까지 저장하면
+        # 장기 기억에 같은 문장이 두 번 남을 수 있으므로 재전송은 저장하지 않는다.
+        schedule_user_utterance_save(user_input, source="text_input")
 
     # 곧 응답이 시작될 예정이므로 상태를 먼저 응답 대기 상태로 바꾼다.
     session_state.is_responding = True
@@ -130,27 +134,46 @@ def main() -> None:
             if not user_input:
                 continue
 
-            # 사용자 메시지를 서버에 보내기 전에 주제를 먼저 판단한다.
-            # Realtime API는 현재 세션 지침을 기준으로 바로 응답을 만들기 때문에,
-            # 모드 전환이 필요하면 conversation.item.create보다 session.update가
-            # 먼저 도착해야 첫 응답부터 올바른 캐릭터로 말할 수 있다.
-            detected_agent_mode = detect_agent_mode(
-                user_input,
-                current_mode=session_state.current_agent_mode,
-            )
-            if detected_agent_mode != session_state.current_agent_mode:
-                client.update_agent_mode(detected_agent_mode)
-
+            # 주제 판단은 로컬 키워드가 아니라 Realtime 모델의 switch_agent_mode
+            # 도구 호출에 맡긴다. 모델이 다른 캐릭터가 맞다고 판단하면
+            # 아래 루프에서 세션을 새로 열고 같은 입력을 다시 보낸다.
             session_user_inputs.append(user_input)
-            _submit_user_input(user_input)
+            should_save_utterance = True
+            switch_attempts = 0
 
-            timeout = 15.0
-            elapsed = 0.0
+            while True:
+                _submit_user_input(user_input, save_utterance=should_save_utterance)
+                should_save_utterance = False
 
-            # 현재 응답이 끝날 때까지 잠깐 기다린 뒤 다음 입력을 받는다.
-            while session_state.is_responding and elapsed < timeout:
-                time.sleep(0.1)
-                elapsed += 0.1
+                timeout = 15.0
+                elapsed = 0.0
+
+                # 현재 응답이 끝날 때까지 잠깐 기다린 뒤 다음 입력을 받는다.
+                while session_state.is_responding and elapsed < timeout:
+                    time.sleep(0.1)
+                    elapsed += 0.1
+
+                if not session_state.agent_mode_switch_requested:
+                    break
+
+                switch_attempts += 1
+                requested_mode = session_state.requested_agent_mode
+                session_state.agent_mode_switch_requested = False
+                session_state.requested_agent_mode = None
+
+                if switch_attempts > 2:
+                    print("[세션] 모드 전환이 반복되어 이번 입력은 현재 세션에서 중단합니다.")
+                    break
+
+                if not requested_mode:
+                    print("[세션] 모드 전환 요청에 대상 모드가 없어 재시작하지 않습니다.")
+                    break
+
+                if client.restart_with_agent_mode(requested_mode):
+                    print("[세션] 새 캐릭터 세션에서 같은 입력을 다시 처리합니다.")
+                    continue
+
+                break
 
             if session_state.end_session_requested:
                 # end_session 도구는 사용자가 대화를 끝내려 한다는 신호다.

@@ -22,9 +22,14 @@ class SessionState:
     current_response_id: Optional[str] = None
 
     # 마지막으로 서버 세션에 반영된 에이전트 모드다.
-    # 사용자 입력을 받을 때 이 값과 새로 감지한 모드를 비교해서, 필요한 경우에만
-    # session.update를 다시 보내도록 한다.
+    # 모델이 모드 전환 도구를 호출했을 때 같은 모드로 불필요하게 재연결하지
+    # 않도록 이 값을 기준으로 비교한다.
     current_agent_mode: str = "study"
+
+    # 모델이 switch_agent_mode 도구를 호출하면 메인 입력 루프가 이 값을 읽고
+    # 현재 Realtime 연결을 끊은 뒤 요청된 캐릭터로 새 세션을 연다.
+    agent_mode_switch_requested: bool = False
+    requested_agent_mode: Optional[str] = None
 
     # 모델이 end_session 도구를 호출하면 True가 된다.
     # main.py는 이 값을 보고 사용자 입력 루프를 안전하게 종료한다.

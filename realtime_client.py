@@ -112,37 +112,35 @@ class RealtimeClient:
         """정해진 시간 안에 연결되었는지 기다린다."""
         return self._connected_event.wait(timeout=timeout)
 
-    def update_agent_mode(self, agent_mode: str, timeout: float = 5.0) -> bool:
-        """대화 주제가 바뀌었을 때 새 에이전트 지침을 Realtime 세션에 반영한다.
+    def restart_with_agent_mode(self, agent_mode: str, timeout: float = 10.0) -> bool:
+        """현재 연결을 끊고 요청된 에이전트 모드로 새 Realtime 세션을 연다.
 
-        반환값은 실제로 모드 전환을 시도해 성공했는지를 뜻한다. 이미 같은 모드면
-        아무 이벤트도 보내지 않고 False를 반환한다.
+        모델이 `switch_agent_mode` 도구를 호출하면 이전 세션의 맥락을 이어 쓰지
+        않기 위해 WebSocket을 닫고 새 세션을 만든다. 새 세션의 session.update가
+        반영될 때까지 기다린 뒤 True를 반환한다.
         """
         next_mode = normalize_agent_mode(agent_mode)
         current_mode = normalize_agent_mode(self._agent_mode)
         if next_mode == current_mode and session_state.current_agent_mode == next_mode:
             return False
 
-        if not self._is_socket_open():
-            print("[세션] 모드 전환을 건너뜁니다. WebSocket이 아직 열려 있지 않습니다.")
-            return False
-
-        print(f"[세션] 에이전트 모드 전환: {current_mode} -> {next_mode}")
-        # session.updated 응답을 새로 기다리기 위해 준비 완료 이벤트를 비운다.
-        # 이 확인이 끝난 뒤 사용자 메시지를 보내야, 같은 입력에 대한 응답이
-        # 이전 캐릭터 지침으로 생성되는 일을 줄일 수 있다.
-        session_state.session_ready_event.clear()
-        update_event = session_config.build_session_update(
-            use_vad=self._use_vad,
-            agent_mode=next_mode,
-        )
-        self.send_event(update_event)
-
-        if not session_state.session_ready_event.wait(timeout=timeout):
-            print("[세션] 모드 전환 확인 시간이 초과되었습니다. 기존 설정으로 계속합니다.")
-            return False
-
+        print(f"[세션] 에이전트 모드 재시작: {current_mode} -> {next_mode}")
         self._agent_mode = next_mode
+        self._closing = True
+        session_state.session_ready_event.clear()
+        session_state.is_session_configured = False
+
+        if self._ws is not None:
+            self._ws.close()
+
+        if self._ws_thread and self._ws_thread.is_alive():
+            self._ws_thread.join(timeout=2)
+
+        self.connect()
+        if not session_state.session_ready_event.wait(timeout=timeout):
+            print("[세션] 새 모드 세션 준비 시간이 초과되었습니다.")
+            return False
+
         session_state.current_agent_mode = next_mode
         return True
 
