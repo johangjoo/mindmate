@@ -8,6 +8,7 @@ import time
 from argparse import ArgumentParser, Namespace
 
 if __package__:
+    from .agent_mode_router import detect_agent_mode, normalize_agent_mode
     from .auto_persistence import (
         request_session_organize_now,
         schedule_user_utterance_save,
@@ -16,6 +17,7 @@ if __package__:
     from .realtime_client import RealtimeClient
     from .state import send_event, session_state
 else:
+    from agent_mode_router import detect_agent_mode, normalize_agent_mode
     from auto_persistence import request_session_organize_now, schedule_user_utterance_save
     from config import AGENT_MODE, API_KEY
     from realtime_client import RealtimeClient
@@ -99,7 +101,7 @@ def _build_session_transcript(user_inputs: list[str]) -> str:
 def main() -> None:
     """콘솔 입력 루프를 돌면서 Realtime 세션과 대화한다."""
     args = _parse_args()
-    agent_mode = args.agent or AGENT_MODE
+    agent_mode = normalize_agent_mode(args.agent or AGENT_MODE)
     _check_api_key()
 
     print("[실행] MindMate 실시간 클라이언트를 시작합니다.")
@@ -127,6 +129,17 @@ def main() -> None:
                 break
             if not user_input:
                 continue
+
+            # 사용자 메시지를 서버에 보내기 전에 주제를 먼저 판단한다.
+            # Realtime API는 현재 세션 지침을 기준으로 바로 응답을 만들기 때문에,
+            # 모드 전환이 필요하면 conversation.item.create보다 session.update가
+            # 먼저 도착해야 첫 응답부터 올바른 캐릭터로 말할 수 있다.
+            detected_agent_mode = detect_agent_mode(
+                user_input,
+                current_mode=session_state.current_agent_mode,
+            )
+            if detected_agent_mode != session_state.current_agent_mode:
+                client.update_agent_mode(detected_agent_mode)
 
             session_user_inputs.append(user_input)
             _submit_user_input(user_input)

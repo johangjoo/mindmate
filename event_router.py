@@ -9,6 +9,7 @@ _IGNORED_EVENT_TYPES = {
     # 정상 동작 중 매우 자주 오지만 별도 처리가 필요 없는 이벤트들이다.
     "conversation.item.added",
     "conversation.item.created",
+    "conversation.item.done",
     "response.output_item.added",
     "response.output_item.done",
     "response.content_part.added",

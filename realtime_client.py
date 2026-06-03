@@ -15,6 +15,7 @@ except ImportError:
 if __package__:
     from . import handlers  # noqa: F401
     from . import session_config
+    from .agent_mode_router import normalize_agent_mode
     from .config import (
         REALTIME_HEADERS,
         RECONNECT_DELAY_SEC,
@@ -26,6 +27,7 @@ if __package__:
 else:
     import handlers  # noqa: F401
     import session_config
+    from agent_mode_router import normalize_agent_mode
     from config import (
         REALTIME_HEADERS,
         RECONNECT_DELAY_SEC,
@@ -110,12 +112,47 @@ class RealtimeClient:
         """정해진 시간 안에 연결되었는지 기다린다."""
         return self._connected_event.wait(timeout=timeout)
 
+    def update_agent_mode(self, agent_mode: str, timeout: float = 5.0) -> bool:
+        """대화 주제가 바뀌었을 때 새 에이전트 지침을 Realtime 세션에 반영한다.
+
+        반환값은 실제로 모드 전환을 시도해 성공했는지를 뜻한다. 이미 같은 모드면
+        아무 이벤트도 보내지 않고 False를 반환한다.
+        """
+        next_mode = normalize_agent_mode(agent_mode)
+        current_mode = normalize_agent_mode(self._agent_mode)
+        if next_mode == current_mode and session_state.current_agent_mode == next_mode:
+            return False
+
+        if not self._is_socket_open():
+            print("[세션] 모드 전환을 건너뜁니다. WebSocket이 아직 열려 있지 않습니다.")
+            return False
+
+        print(f"[세션] 에이전트 모드 전환: {current_mode} -> {next_mode}")
+        # session.updated 응답을 새로 기다리기 위해 준비 완료 이벤트를 비운다.
+        # 이 확인이 끝난 뒤 사용자 메시지를 보내야, 같은 입력에 대한 응답이
+        # 이전 캐릭터 지침으로 생성되는 일을 줄일 수 있다.
+        session_state.session_ready_event.clear()
+        update_event = session_config.build_session_update(
+            use_vad=self._use_vad,
+            agent_mode=next_mode,
+        )
+        self.send_event(update_event)
+
+        if not session_state.session_ready_event.wait(timeout=timeout):
+            print("[세션] 모드 전환 확인 시간이 초과되었습니다. 기존 설정으로 계속합니다.")
+            return False
+
+        self._agent_mode = next_mode
+        session_state.current_agent_mode = next_mode
+        return True
+
     def _on_open(self, ws: websocket.WebSocketApp) -> None:
         """소켓이 열리면 session.update를 보내 초기 설정을 맞춘다."""
         print(f"[연결] WebSocket 연결 완료: {WS_URL}")
         self._retry_count = 0
         self._connected_event.set()
         session_state.is_connected = True
+        session_state.current_agent_mode = normalize_agent_mode(self._agent_mode)
 
         update_event = session_config.build_session_update(
             use_vad=self._use_vad,

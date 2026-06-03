@@ -21,6 +21,11 @@ class SessionState:
     is_responding: bool = False
     current_response_id: Optional[str] = None
 
+    # 마지막으로 서버 세션에 반영된 에이전트 모드다.
+    # 사용자 입력을 받을 때 이 값과 새로 감지한 모드를 비교해서, 필요한 경우에만
+    # session.update를 다시 보내도록 한다.
+    current_agent_mode: str = "study"
+
     # 모델이 end_session 도구를 호출하면 True가 된다.
     # main.py는 이 값을 보고 사용자 입력 루프를 안전하게 종료한다.
     end_session_requested: bool = False
