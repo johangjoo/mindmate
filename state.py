@@ -30,6 +30,8 @@ class SessionState:
     # 현재 Realtime 연결을 끊은 뒤 요청된 캐릭터로 새 세션을 연다.
     agent_mode_switch_requested: bool = False
     requested_agent_mode: Optional[str] = None
+    requested_agent_score: Optional[float] = None
+    requested_agent_reason: Optional[str] = None
 
     # 모델이 end_session 도구를 호출하면 True가 된다.
     # main.py는 이 값을 보고 사용자 입력 루프를 안전하게 종료한다.

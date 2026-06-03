@@ -229,8 +229,17 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                     "type": "string",
                     "description": "왜 모드를 바꿔야 하는지 짧게 적는다.",
                 },
+                "score": {
+                    "type": "number",
+                    "minimum": 0,
+                    "maximum": 10,
+                    "description": (
+                        "현재 사용자 발화가 새 모드의 주제에 얼마나 가까운지 모델이 매긴 0~10점 점수다. "
+                        "7점 이상일 때만 전환한다."
+                    ),
+                },
             },
-            "required": ["mode"],
+            "required": ["mode", "score"],
         },
     },
     {
@@ -1076,19 +1085,46 @@ def end_session() -> dict[str, Any]:
     }
 
 
+def _normalize_switch_score(score: Any) -> float:
+    """모델이 넘긴 전환 점수를 0~10 범위의 숫자로 안전하게 정리한다."""
+    try:
+        numeric_score = float(score)
+    except (TypeError, ValueError):
+        numeric_score = 0.0
+    return max(0.0, min(10.0, numeric_score))
+
+
 @register("switch_agent_mode")
-def switch_agent_mode(mode: str, reason: str | None = None) -> dict[str, Any]:
+def switch_agent_mode(
+    mode: str,
+    score: float | int | str,
+    reason: str | None = None,
+) -> dict[str, Any]:
     """모델이 판단한 새 캐릭터 모드를 메인 루프에 전달한다.
 
     이 함수 자체는 WebSocket을 직접 닫지 않는다. 도구 실행은 별도 worker
     thread에서 일어나므로, 실제 재연결은 입력 루프를 관리하는 main.py가 맡는다.
     """
     normalized_mode = normalize_agent_mode(mode)
+    normalized_score = _normalize_switch_score(score)
+    cleaned_reason = str(reason or "").strip()
+
+    if normalized_score < 7.0:
+        return {
+            "ok": True,
+            "action": "switch_agent_mode_skipped",
+            "mode": normalized_mode,
+            "score": normalized_score,
+            "reason": cleaned_reason,
+            "message": "전환 점수가 7점 미만이므로 현재 세션을 유지합니다.",
+        }
+
     return {
         "ok": True,
         "action": "switch_agent_mode",
         "mode": normalized_mode,
-        "reason": str(reason or "").strip(),
+        "score": normalized_score,
+        "reason": cleaned_reason,
         "message": f"{normalized_mode} 모드로 새 Realtime 세션을 시작해야 합니다.",
     }
 

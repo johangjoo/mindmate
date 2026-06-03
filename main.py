@@ -158,8 +158,12 @@ def main() -> None:
 
                 switch_attempts += 1
                 requested_mode = session_state.requested_agent_mode
+                requested_score = session_state.requested_agent_score
+                requested_reason = session_state.requested_agent_reason
                 session_state.agent_mode_switch_requested = False
                 session_state.requested_agent_mode = None
+                session_state.requested_agent_score = None
+                session_state.requested_agent_reason = None
 
                 if switch_attempts > 2:
                     print("[세션] 모드 전환이 반복되어 이번 입력은 현재 세션에서 중단합니다.")
@@ -168,6 +172,10 @@ def main() -> None:
                 if not requested_mode:
                     print("[세션] 모드 전환 요청에 대상 모드가 없어 재시작하지 않습니다.")
                     break
+
+                score_text = f"{requested_score:.1f}" if requested_score is not None else "?"
+                reason_text = f" 이유: {requested_reason}" if requested_reason else ""
+                print(f"[세션] 모델 전환 판단: {requested_mode} 관련도 {score_text}/10.{reason_text}")
 
                 if client.restart_with_agent_mode(requested_mode):
                     print("[세션] 새 캐릭터 세션에서 같은 입력을 다시 처리합니다.")

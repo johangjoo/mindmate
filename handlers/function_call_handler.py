@@ -88,6 +88,8 @@ def _process_single_function_call(fc: dict[str, Any]) -> dict[str, Any]:
         else:
             session_state.agent_mode_switch_requested = True
             session_state.requested_agent_mode = requested_mode
+            session_state.requested_agent_score = float(result.get("score") or 0.0)
+            session_state.requested_agent_reason = str(result.get("reason") or "").strip()
 
     send_event(
         {
