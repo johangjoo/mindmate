@@ -65,14 +65,29 @@ EXTRACT_RULES = """추출 규칙:
 각 항목 스키마:
 {
   "content": "문장 1개로 정리된 사실(사용자 기준)",
+  "summary_for_prompt": "프롬프트에 넣을 짧은 요약",
   "memory_type": "preference|event|task|identity|relationship|routine|concern|knowledge 중 하나",
+  "scope": "shared|character_private|blocked 중 하나",
+  "owner_character_id": "study|cooking|null",
   "domain_tags": ["짧은 태그", ...],
   "importance": 1~5 정수,
-  "event_time": "YYYY-MM-DD"
+  "event_time": "YYYY-MM-DD",
+  "confidence": 0.0~1.0,
+  "sensitivity": "low|normal|sensitive",
+  "conflict_group_id": "같은 주제의 갱신/충돌을 묶는 짧은 id",
+  "validity_status": "current|outdated|uncertain"
 }
+
+scope 분류:
+- 이름, 전공, 장기 목표, 안전상 중요한 정보처럼 모든 캐릭터가 알아도 되는 사실은 shared.
+- 공부 방식, 발표 불안, 시험 준비처럼 study 역할에만 직접 유용하면 character_private + owner_character_id="study".
+- 요리 취향, 재료, 식단, 조리 실력처럼 cooking 역할에만 직접 유용하면 character_private + owner_character_id="cooking".
+- 현재 active character가 있고 그 캐릭터 역할에만 유용한 사실이면 해당 캐릭터 private로 둔다.
+- 모호하면 shared로 두되 confidence를 낮춘다.
 반드시 {"facts": [ {항목}, ... ]} JSON 객체로만 출력. 기억할 사실 없으면 {"facts": []}."""
 
 EXTRACT_PROMPT = """이 대화는 {SESSION_DATE}에 나눈 것이다.
+현재 active character: {ACTIVE_CHARACTER}
 """ + EXTRACT_RULES + """
 
 대화:
@@ -81,7 +96,7 @@ EXTRACT_PROMPT = """이 대화는 {SESSION_DATE}에 나눈 것이다.
 ---
 JSON 객체만 출력. 다른 설명 금지."""
 
-EXTRACT_BULK_PROMPT = """아래는 한 사용자의 여러 날짜에 걸친 대화 전체다. 각 세션은 [YYYY-MM-DD] 머리말로 구분된다.
+EXTRACT_BULK_PROMPT = """아래는 한 사용자의 여러 날짜에 걸친 대화 전체다. 각 세션은 [YYYY-MM-DD]와 character 머리말로 구분될 수 있다.
 전체를 한 번에 읽고, 사용자에 대해 장기적으로 기억할 사실을 추출해라.
 """ + EXTRACT_RULES + """
 event_time은 각 사실이 등장한 세션의 [YYYY-MM-DD] 날짜로 한다.
@@ -108,12 +123,21 @@ def _parse_facts_response(content: str) -> list[dict[str, Any]]:
     return [f for f in facts if isinstance(f, dict)]
 
 
-def extract_facts(raw_text: str, session_date: date | None = None) -> list[dict[str, Any]]:
+def extract_facts(
+    raw_text: str,
+    session_date: date | None = None,
+    active_character_id: str | None = None,
+) -> list[dict[str, Any]]:
     """단일 세션 원문에서 장기기억 사실 목록을 추출한다(LLM 1회)."""
     if not raw_text.strip():
         return []
     date_str = session_date.isoformat() if session_date else "날짜 미상"
-    prompt = EXTRACT_PROMPT.replace("{SESSION_DATE}", date_str).replace("{TEXT}", raw_text)
+    prompt = (
+        EXTRACT_PROMPT
+        .replace("{SESSION_DATE}", date_str)
+        .replace("{ACTIVE_CHARACTER}", active_character_id or "unknown")
+        .replace("{TEXT}", raw_text)
+    )
     response = get_client().chat.completions.create(
         model=MODEL_EXTRACTION,
         messages=[{"role": "user", "content": prompt}],
@@ -132,7 +156,8 @@ def extract_facts_bulk(sessions: list[dict[str, Any]]) -> list[dict[str, Any]]:
     for s in sessions:
         d = s.get("session_date")
         d = d.isoformat() if isinstance(d, date) else (str(d) if d else "날짜 미상")
-        blocks.append(f"[{d}]\n{s.get('raw_text','')}")
+        character = s.get("character_id") or "unknown"
+        blocks.append(f"[{d}] character={character}\n{s.get('raw_text','')}")
     big_text = "\n\n".join(blocks)
     if not big_text.strip():
         return []
@@ -220,6 +245,7 @@ def store_facts(
     facts: list[dict[str, Any]],
     *,
     enable_update: bool = True,
+    active_character_id: str | None = None,
 ) -> list[dict[str, Any]]:
     """추출된 사실을 임베딩해 memory_facts에 적재한다.
 
@@ -275,21 +301,39 @@ def store_facts(
                 expired_id = row["memory_id"]
 
         if action != "NOOP":
+            scope = _as_scope(fact.get("scope"))
+            owner_character_id = fact.get("owner_character_id") or (
+                active_character_id if scope == "character_private" else None
+            )
             new_row = conn.execute(
                 """
-                INSERT INTO memory_facts (user_id, content, memory_type, domain_tags,
-                                          importance, event_time, source_session_id, embedding)
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
-                RETURNING memory_id, user_id, content, memory_type, domain_tags, importance,
-                          event_time, valid_until, source_session_id, created_at
+                INSERT INTO memory_facts (
+                    user_id, external_id, content, summary_for_prompt, memory_type,
+                    scope, owner_character_id, domain_tags, importance, event_time,
+                    validity_status, confidence, sensitivity, conflict_group_id,
+                    source_session_id, embedding
+                )
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                RETURNING memory_id, external_id, user_id, content, summary_for_prompt,
+                          memory_type, scope, owner_character_id, domain_tags, importance,
+                          event_time, valid_until, validity_status, confidence, sensitivity,
+                          conflict_group_id, source_session_id, created_at
                 """,
                 (
                     user_id,
+                    fact.get("external_id"),
                     content,
+                    fact.get("summary_for_prompt") or content,
                     fact.get("memory_type"),
+                    scope,
+                    owner_character_id,
                     fact.get("domain_tags") or [],
                     _as_importance(fact.get("importance")),
                     _parse_date(fact.get("event_time"), session_date),
+                    _as_validity_status(fact.get("validity_status")),
+                    _as_confidence(fact.get("confidence")),
+                    _as_sensitivity(fact.get("sensitivity")),
+                    fact.get("conflict_group_id"),
                     session_id,
                     vector,
                 ),
@@ -312,8 +356,10 @@ def retrieve(
     qvec = np.asarray(embed(query), dtype=np.float32)
     return conn.execute(
         """
-        SELECT memory_id, user_id, content, memory_type, domain_tags, importance,
-               event_time, valid_until, source_session_id, created_at,
+        SELECT memory_id, external_id, user_id, content, summary_for_prompt,
+               memory_type, scope, owner_character_id, domain_tags, importance,
+               event_time, valid_until, validity_status, confidence, sensitivity,
+               conflict_group_id, source_session_id, created_at,
                1 - (embedding <=> %s) AS score
         FROM memory_facts
         WHERE user_id = %s AND embedding IS NOT NULL
@@ -501,7 +547,8 @@ def build_memory_block(
 
     구조는 OpenAI 공식 Realtime 프롬프팅 가이드의 권장 패턴을 따른다:
     `Context` 하위에 `Current Insights / Recent Memory / Background / User Profile`.
-    이 단계에선 **망각(`valid_until`) 필터를 적용하지 않는다** — 모든 fact 후보풀에 포함.
+    이 단계에서도 **망각(`valid_until`) 필터를 적용한다**. 만료된 fact는 Realtime
+    memory block에 넣지 않는다.
     세션 시작 시점에는 사용자 질문이 없어 코사인 relevance 신호를 못 쓰므로,
     `recency`(event_time 일별 지수감쇠)와 `importance`(/5)만 후보풀 안에서 min-max
     정규화 후 가중합으로 정렬하고, `recency` 정규값이 `recent_split` 이상이면 Recent,
@@ -694,8 +741,10 @@ def retrieve_ranked(
     qvec = np.asarray(embed(query), dtype=np.float32)
     rows = conn.execute(
         """
-        SELECT memory_id, user_id, content, memory_type, domain_tags, importance,
-               event_time, valid_until, source_session_id, created_at,
+        SELECT memory_id, external_id, user_id, content, summary_for_prompt,
+               memory_type, scope, owner_character_id, domain_tags, importance,
+               event_time, valid_until, validity_status, confidence, sensitivity,
+               conflict_group_id, source_session_id, created_at,
                1 - (embedding <=> %s) AS relevance_raw
         FROM memory_facts
         WHERE user_id = %s AND embedding IS NOT NULL
@@ -753,6 +802,29 @@ def _as_importance(value: Any) -> int:
     except (TypeError, ValueError):
         return 3
     return min(5, max(1, n))
+
+
+def _as_scope(value: Any) -> str:
+    text = str(value or "shared").strip()
+    return text if text in {"shared", "character_private", "blocked"} else "shared"
+
+
+def _as_sensitivity(value: Any) -> str:
+    text = str(value or "normal").strip()
+    return text if text in {"low", "normal", "sensitive"} else "normal"
+
+
+def _as_validity_status(value: Any) -> str:
+    text = str(value or "current").strip()
+    return text if text in {"current", "outdated", "uncertain"} else "current"
+
+
+def _as_confidence(value: Any) -> float:
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return 1.0
+    return min(1.0, max(0.0, n))
 
 
 def _parse_date(value: Any, fallback: date | None) -> date | None:

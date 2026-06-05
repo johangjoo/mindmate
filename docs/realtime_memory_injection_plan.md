@@ -183,11 +183,11 @@ def build_memory_block(
 
 ### 9-2. 클라이언트 측 — 음성 클라이언트 재배선
 
-현재 `src/memory_server_client.py`는 옛 Mongo 엔드포인트(`/ingest-text`·`/context`·`/organize-now`)를 호출 — **동작 안 함**.
+현재 `src/memory_server_client.py`는 새 character-aware 경로(`/characters/{character_id}/memory-pack`, `/sessions`)를 사용한다.
 
 작업:
-1. `MemoryServerClient`를 새 엔드포인트(`/sessions`, `/memory-block`, 추후 `/extract`)에 맞춰 다시 작성.
-2. `src/console_session.py`에서 세션 시작 시 `/memory-block`을 호출 → 받은 문자열을 `RealtimeClientOptions.instructions`에 끼워 넣음(기존 페르소나 지시문 뒤에 append).
+1. `MemoryServerClient`는 세션 시작 직전에 active character의 `/memory-pack`을 호출한다.
+2. `src/console_session.py`에서 받은 문자열을 `RealtimeClientOptions.instructions`에 끼워 넣음(기존 페르소나 지시문 뒤에 append).
 3. 세션 종료 시 transcript를 `POST /sessions` → 백그라운드로 `extract` 트리거(다음 작업 항목).
 
 ---

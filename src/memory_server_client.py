@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime
 from urllib.error import HTTPError, URLError
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 
@@ -19,6 +20,7 @@ class MemoryServerClient:
     base_url: str
     user_id: str
     api_key: str = ""
+    character_id: str = "study"
     timeout_seconds: int = 10
 
     @property
@@ -38,6 +40,64 @@ class MemoryServerClient:
         except RuntimeError:
             return False
 
+    async def get_memory_pack(
+        self,
+        character_id: str | None = None,
+        *,
+        shared_limit: int = 8,
+        private_limit: int = 8,
+        reflection_limit: int = 4,
+    ) -> dict[str, object] | None:
+        """Fetch the compact memory pack for the active character."""
+        if not self.enabled:
+            return None
+        active_character_id = character_id or self.character_id
+        params = urlencode({
+            "shared_limit": shared_limit,
+            "private_limit": private_limit,
+            "reflection_limit": reflection_limit,
+        })
+        return await asyncio.to_thread(
+            self._get_json,
+            (
+                f"{self.base_url}/users/{self.user_id}/characters/"
+                f"{active_character_id}/memory-pack?{params}"
+            ),
+        )
+
+    async def save_session(
+        self,
+        transcript: str | list[dict[str, str]],
+        *,
+        character_id: str | None = None,
+        extract: bool = False,
+    ) -> dict[str, object] | None:
+        """Store a raw session and optionally trigger fact extraction."""
+        if not self.enabled:
+            return None
+        turns = normalize_turns(transcript)
+        if not turns:
+            return None
+        payload = {
+            "session_date": datetime.now().date().isoformat(),
+            "character_id": character_id or self.character_id,
+            "turns": turns,
+        }
+        session = await asyncio.to_thread(
+            self._post_json,
+            f"{self.base_url}/users/{self.user_id}/sessions",
+            payload,
+        )
+        if extract:
+            session_id = str(session.get("session_id") or "")
+            if session_id:
+                session["extract_result"] = await asyncio.to_thread(
+                    self._post_json,
+                    f"{self.base_url}/users/{self.user_id}/sessions/{session_id}/extract",
+                    {},
+                )
+        return session
+
     async def get_context(
         self,
         interaction_limit: int | None = None,
@@ -49,22 +109,8 @@ class MemoryServerClient:
 
         limit 인자를 비워두면 user_id 필터에 매칭되는 모든 문서를 받아온다.
         """
-        if not self.enabled:
-            return None
-        params: list[str] = []
-        if interaction_limit is not None:
-            params.append(f"interaction_limit={interaction_limit}")
-        if diary_limit is not None:
-            params.append(f"diary_limit={diary_limit}")
-        if task_limit is not None:
-            params.append(f"task_limit={task_limit}")
-        if emotion_limit is not None:
-            params.append(f"emotion_limit={emotion_limit}")
-        query = ("?" + "&".join(params)) if params else ""
-        return await asyncio.to_thread(
-            self._get_json,
-            f"{self.base_url}/users/{self.user_id}/context{query}",
-        )
+        _ = (interaction_limit, diary_limit, task_limit, emotion_limit)
+        return await self.get_memory_pack()
 
     async def request_organize_now(
         self,
@@ -76,33 +122,12 @@ class MemoryServerClient:
         서버가 BackgroundTasks로 처리하므로 호출은 즉시 반환된다.
         Pi는 응답을 받자마자 셧다운해도 안전하다.
         """
-        if not self.enabled:
-            return None
-        if not transcript.strip():
-            return None
-        payload = {
-            "interaction_date": interaction_date,
-            "transcript": transcript,
-        }
-        return await asyncio.to_thread(
-            self._post_json,
-            f"{self.base_url}/users/{self.user_id}/organize-now",
-            payload,
-        )
+        _ = interaction_date
+        return await self.save_session(transcript, extract=True)
 
     async def ingest_text(self, raw_text: str) -> dict[str, object] | None:
         """사용자 발화 원문을 날짜별 interactions에 누적 저장한다."""
-        if not self.enabled:
-            return None
-        payload = {
-            "interaction_date": datetime.now().date().isoformat(),
-            "raw_text": raw_text,
-        }
-        return await asyncio.to_thread(
-            self._post_json,
-            f"{self.base_url}/users/{self.user_id}/ingest-text",
-            payload,
-        )
+        return await self.save_session(raw_text, extract=False)
 
     def _get_json(self, url: str) -> dict[str, object]:
         request = Request(
@@ -154,3 +179,18 @@ class MemoryServerClient:
         if not isinstance(result, dict):
             raise RuntimeError("Memory server returned a non-object JSON response.")
         return result
+
+
+def normalize_turns(transcript: str | list[dict[str, str]]) -> list[dict[str, str]]:
+    if isinstance(transcript, str):
+        text = transcript.strip()
+        return [{"role": "user", "text": text}] if text else []
+
+    turns: list[dict[str, str]] = []
+    for turn in transcript:
+        role = str(turn.get("role") or "").strip()
+        text = str(turn.get("text") or "").strip()
+        if role not in {"user", "assistant"} or not text:
+            continue
+        turns.append({"role": role, "text": text})
+    return turns

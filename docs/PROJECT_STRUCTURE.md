@@ -1,43 +1,71 @@
 # Project Structure
 
-## Top-level folders
+MindMate는 Realtime voice client와 PostgreSQL 기반 memory server가 분리된 구조입니다.
 
-- `src/`
-  - 음성 클라이언트 코드
-  - wakeword, 오디오 입력, Realtime 연결 담당
-- `server/`
-  - MongoDB 기반 FastAPI 서버
-  - `users`, `interactions`, `diaries`, `tasks` 관리
-- `settings/`
-  - 실행 설정 파일
-- `scripts/`
-  - 보조 실행 스크립트
-- `docs/`
-  - 프로젝트 문서
-- `models/`
-  - 로컬 모델 파일
-- `outputs/`
-  - 실행 산출물
-- `outputs_live/`
-  - 실시간 실행 산출물
+## Top-level Folders
 
-## Runtime split
+| Path | Role |
+|---|---|
+| `src/` | wakeword, microphone/speaker I/O, OpenAI Realtime client |
+| `server/` | FastAPI long-term memory server |
+| `eval/` | 장기기억 정확도, token, cost, latency 평가 |
+| `docs/` | 설계 문서, 발표 자료, 분석 자료 |
+| `settings/` | PC/Pi 실행 profile JSON |
+| `tools/` | seed, model download, wakeword test utilities |
+| `models/` | local ASR/wakeword model assets |
+| `outputs/` | generated reports and outputs |
 
-1. 음성 클라이언트
-   - 시작점: `src/main.py`
-   - 역할: wakeword 감지, 마이크 입력, Realtime 세션 처리
+## Runtime Split
 
-2. 메모리 서버
-   - 시작점: `server/main.py`
-   - 역할: 사용자 정보 저장, 날짜별 원문 저장, 날짜별 task 저장
+```text
+src/main.py
+  -> load .env/settings
+  -> wait for wakeword
+  -> create OpenAI Realtime session
+  -> send/receive audio
+  -> save session to memory server
 
-## Data collections
+server/main.py
+  -> create/read users
+  -> store raw sessions
+  -> extract memory facts
+  -> retrieve memory facts/reflections
+  -> build Realtime memory block
+```
 
-- `users`
-  - 사용자 기본 정보
-- `interactions`
-  - `user_id + interaction_date` 기준 하루 원문 저장
-- `diaries`
-  - `user_id + diary_date` 기준 하루 diary 저장
-- `tasks`
-  - `user_id + task_date` 기준 하루 task 저장
+## Server Data Tables
+
+| Table | Purpose |
+|---|---|
+| `users` | user profile and API key |
+| `raw_sessions` | original conversation session, transcript, active `character_id` |
+| `characters` | study/cooking character definitions |
+| `memory_facts` | extracted long-term memory with pgvector embedding |
+| `reflections` | higher-level insights |
+| `policy_decisions` | MAP and character routing decision logs |
+| `eval_results` | experiment results for reports |
+
+## Character-aware Memory Direction
+
+The project now frames memory as a routing problem, not just a storage problem.
+
+- `shared` memories are available to every character.
+- `character_private` memories are attached to one owner such as `study` or `cooking`.
+- `blocked` memories can be excluded from prompt injection.
+- Character prompts live in `characters.system_prompt`; switch behavior lives in `characters.switch_rules`.
+- `valid_until` excludes outdated facts.
+- `confidence`, `sensitivity`, and `conflict_group_id` support defensible evaluation and update handling.
+
+## Important Files
+
+| Path | Description |
+|---|---|
+| `codex3.md` | research direction, evaluation plan, implementation priorities |
+| `next.md` | execution checklist |
+| `server/schema.sql` | current database schema |
+| `server/memory.py` | extraction/retrieval/memory block logic |
+| `server/character_memory.py` | character-aware memory pack builder |
+| `server/memory_policy.py` | deterministic MAP allow/block policy |
+| `server/fixtures/character_memory_seed.json` | study/cooking seed dataset |
+| `tools/seed_character_memory.py` | seed loader |
+| `eval/build_result1_docx.py` | presentation document generator |

@@ -44,10 +44,13 @@ class AssistantProfile:
 class AppConfig:
     api_key: str
     model: str
+    reasoning_effort: str
+    transcribe_model: str
     picovoice_access_key: str
     memory_server_url: str
     memory_user_id: str
     memory_api_key: str
+    memory_character_id: str
     profile_name: str
     profile_path: Path
     profile: AssistantProfile
@@ -69,11 +72,14 @@ def load_config() -> AppConfig:
 
     return AppConfig(
         api_key=api_key,
-        model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-mini").strip(),
+        model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-2").strip(),
+        reasoning_effort=os.getenv("OPENAI_REALTIME_REASONING_EFFORT", "low").strip(),
+        transcribe_model=os.getenv("OPENAI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe").strip(),
         picovoice_access_key=picovoice_access_key,
         memory_server_url=os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/"),
         memory_user_id=os.getenv("MINDMATE_USER_ID", "").strip(),
         memory_api_key=os.getenv("MINDMATE_API_KEY", "").strip(),
+        memory_character_id=os.getenv("MINDMATE_CHARACTER_ID", "study").strip() or "study",
         profile_name=profile_name,
         profile_path=profile_path,
         profile=profile,

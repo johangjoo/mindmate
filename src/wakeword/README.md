@@ -40,7 +40,7 @@ OpenAI Realtime API 세션 시작
   sherpa-onnx 상시 대기
   마이크 → 호출어 감지  ──감지 시──→  OpenAI Realtime API (WebSocket)
                                       ↕
-                                      메모리 서버 (FastAPI + MongoDB)
+                                      메모리 서버 (FastAPI + PostgreSQL + pgvector)
 ```
 
 - 웨이크워드 감지는 **로컬**에서 처리 → 서버 미연결 상태에서도 항상 대기 가능

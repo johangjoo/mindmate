@@ -15,19 +15,26 @@ from wakeword.factory import create_wakeword_detector
 async def _main() -> None:
     config = load_config()
     barge_in_enabled = config.profile.aec_enabled and config.profile.barge_in_enabled
+    current_character_id = config.memory_character_id
+    pending_text: str | None = None
     memory_server_client = MemoryServerClient(
         base_url=config.memory_server_url,
         user_id=config.memory_user_id,
         api_key=config.memory_api_key,
+        character_id=current_character_id,
     )
     set_memory_server_config(
         base_url=config.memory_server_url,
         user_id=config.memory_user_id,
         api_key=config.memory_api_key,
+        character_id=current_character_id,
     )
     print(f"[profile] {config.profile_name} ({config.profile_path})")
     if memory_server_client.enabled:
-        print(f"[memory] connecting -> {config.memory_server_url} (user_id={config.memory_user_id})")
+        print(
+            f"[memory] connecting -> {config.memory_server_url} "
+            f"(user_id={config.memory_user_id}, character={current_character_id})"
+        )
         if await memory_server_client.verify():
             print("[memory] user verified OK")
         else:
@@ -44,16 +51,32 @@ async def _main() -> None:
     )
 
     while True:
-        detected_phrase = await wake_detector.wait_for_wake_phrase()
-        print(f"[wakeword] {detected_phrase}")
+        if pending_text:
+            print(f"[character] continuing with {current_character_id}")
+        else:
+            detected_phrase = await wake_detector.wait_for_wake_phrase()
+            print(f"[wakeword] {detected_phrase}")
 
-        # 세션 시작 전에 사용자 컨텍스트를 가져와 instructions를 동적으로 생성한다.
+        memory_server_client = MemoryServerClient(
+            base_url=config.memory_server_url,
+            user_id=config.memory_user_id,
+            api_key=config.memory_api_key,
+            character_id=current_character_id,
+        )
+        set_memory_server_config(
+            base_url=config.memory_server_url,
+            user_id=config.memory_user_id,
+            api_key=config.memory_api_key,
+            character_id=current_character_id,
+        )
+
+        # 세션 시작 전에 active character memory pack을 가져와 instructions를 동적으로 생성한다.
         context = None
         if memory_server_client.enabled:
             try:
-                context = await memory_server_client.get_context()
+                context = await memory_server_client.get_memory_pack()
             except Exception as exc:
-                print(f"[memory] context fetch failed, using fallback instructions: {exc}")
+                print(f"[memory] memory pack fetch failed, using fallback instructions: {exc}")
 
         instructions, user_location = build_instructions(
             context,
@@ -72,6 +95,8 @@ async def _main() -> None:
                 language=config.profile.language,
                 transcription_prompt=config.profile.transcription_prompt,
                 barge_in_enabled=barge_in_enabled,
+                transcribe_model=config.transcribe_model,
+                reasoning_effort=config.reasoning_effort,
                 tools=tuple(TOOL_DEFINITIONS),
             )
         )
@@ -82,24 +107,29 @@ async def _main() -> None:
             output_device=config.profile.output_device,
         )
 
-        reason, transcript = await run_console_session(
+        reason, transcript, requested_character_id, replay_text = await run_console_session(
             client,
             audio_io,
             idle_timeout_seconds=config.profile.awake_idle_seconds,
             barge_in_enabled=barge_in_enabled,
             memory_server_client=memory_server_client,
+            initial_text=pending_text,
         )
+        pending_text = None
+
+        if reason == "switch" and requested_character_id:
+            current_character_id = requested_character_id
+            pending_text = replay_text or turns_to_text(transcript)
+            print(f"[character] switched -> {current_character_id}")
+            await asyncio.sleep(0.2)
+            continue
 
         if memory_server_client.enabled and transcript:
-            from datetime import date
             try:
-                await memory_server_client.request_organize_now(
-                    transcript=transcript,
-                    interaction_date=date.today().isoformat(),
-                )
-                print("[organizer] 분석 요청 완료 — 서버가 백그라운드로 처리")
+                await memory_server_client.save_session(transcript, extract=True)
+                print("[memory] session saved and extraction requested")
             except Exception as exc:
-                print(f"[organizer] 분석 요청 실패: {exc}")
+                print(f"[memory] session save/extract failed: {exc}")
 
         if reason == "exit":
             break
@@ -110,6 +140,14 @@ async def _main() -> None:
             f"[idle] waiting for {config.profile.wake_engine}: "
             f"{', '.join(config.profile.wake_phrases)}"
         )
+
+
+def turns_to_text(turns: list[dict[str, str]]) -> str:
+    return "\n".join(
+        f"{turn.get('role', 'user')}: {turn.get('text', '')}"
+        for turn in turns
+        if turn.get("text")
+    )
 
 
 if __name__ == "__main__":

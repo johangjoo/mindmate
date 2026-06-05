@@ -43,6 +43,12 @@ def build_instructions(
     if not context:
         return fallback_instructions, None
 
+    pack_text = str(context.get("text") or "").strip()
+    if pack_text:
+        user_for_pack: dict[str, Any] = context.get("user") or {}
+        location_for_pack = str(user_for_pack.get("location") or "").strip() or None
+        return f"{fallback_instructions}\n\n{pack_text}", location_for_pack
+
     user: dict[str, Any] = context.get("user") or {}
 
     user_name = str(user.get("user_name") or "사용자").strip()

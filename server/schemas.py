@@ -113,6 +113,14 @@ class SessionCreate(BaseModel):
         ),
         examples=["2026-05-26"],
     )
+    character_id: str | None = Field(
+        default=None,
+        description=(
+            "이 세션의 active character ID. 예: `study`, `cooking`. "
+            "없으면 캐릭터 미지정 세션으로 저장됩니다. (`character_id`)"
+        ),
+        examples=["study"],
+    )
     turns: list[Turn] = Field(
         description="대화 turn 목록. 최소 1개. (`turns`)",
         min_length=1,
@@ -122,6 +130,7 @@ class SessionCreate(BaseModel):
         "json_schema_extra": {
             "example": {
                 "session_date": "2026-05-26",
+                "character_id": "study",
                 "turns": [
                     {"role": "user", "text": "오늘은 TD learning 공부했어. bootstrapping이 핵심이더라"},
                     {"role": "assistant", "text": "맞아요. 다음 추정값으로 현재 추정값을 업데이트하는 게 TD의 핵심입니다."},
@@ -167,6 +176,7 @@ class SessionResponse(BaseModel):
 
     session_id: str = Field(description="세션 고유 ID. (`session_id`)")
     user_id: str = Field(description="사용자 ID. (`user_id`)")
+    character_id: str | None = Field(default=None, description="세션의 active character ID. (`character_id`)")
     session_date: str | None = Field(default=None, description="세션 날짜. YYYY-MM-DD. (`session_date`)")
     transcript: list[dict[str, Any]] = Field(description="대화 turn 목록(JSONB 원본). (`transcript`)")
     raw_text: str = Field(description="turn을 `role: text` 줄바꿈으로 결합한 원문. (`raw_text`)")
@@ -176,13 +186,30 @@ class FactResponse(BaseModel):
     """추출된 사실(memory_facts) 응답. embedding은 제외합니다."""
 
     memory_id: int = Field(description="사실 고유 ID. (`memory_id`)")
+    external_id: str | None = Field(default=None, description="시드/평가용 외부 ID. (`external_id`)")
     user_id: str = Field(description="사용자 ID. (`user_id`)")
     content: str = Field(description="문장 1개로 정리된 사실. (`content`)")
+    summary_for_prompt: str | None = Field(default=None, description="프롬프트 삽입용 짧은 요약. (`summary_for_prompt`)")
     memory_type: str | None = Field(default=None, description="사실 유형. (`memory_type`)")
+    scope: Literal["shared", "character_private", "blocked"] = Field(
+        default="shared",
+        description="메모리 접근 범위. (`scope`)",
+    )
+    owner_character_id: str | None = Field(default=None, description="character_private memory의 소유 캐릭터. (`owner_character_id`)")
     domain_tags: list[str] | None = Field(default=None, description="도메인 태그. (`domain_tags`)")
     importance: int | None = Field(default=None, description="중요도 1~5. (`importance`)")
     event_time: str | None = Field(default=None, description="사실의 발생 시점. YYYY-MM-DD. (`event_time`)")
     valid_until: str | None = Field(default=None, description="유효 만료일(망각축). YYYY-MM-DD. (`valid_until`)")
+    validity_status: Literal["current", "outdated", "uncertain"] = Field(
+        default="current",
+        description="현재/오래됨/불확실 상태. (`validity_status`)",
+    )
+    confidence: float | None = Field(default=None, description="추출 신뢰도 0.0~1.0. (`confidence`)")
+    sensitivity: Literal["low", "normal", "sensitive"] = Field(
+        default="normal",
+        description="민감도. (`sensitivity`)",
+    )
+    conflict_group_id: str | None = Field(default=None, description="갱신/충돌 그룹 ID. (`conflict_group_id`)")
     source_session_id: str | None = Field(default=None, description="출처 세션 ID. (`source_session_id`)")
     created_at: str = Field(description="생성 시각. ISO 8601. (`created_at`)")
 
@@ -211,6 +238,14 @@ class ExtractResult(BaseModel):
     decisions: list[ExtractDecision] = Field(description="사실별 처리 결과 목록. (`decisions`)")
     counts: dict[str, int] = Field(
         description="action별 카운트(ADD/UPDATE/NOOP/CONFLICT). (`counts`)"
+    )
+    updated_memory_sections: list[str] = Field(
+        default_factory=list,
+        description="추출 후 갱신된 user_memory_sections 목록. (`updated_memory_sections`)",
+    )
+    updated_prompt_caches: list[str] = Field(
+        default_factory=list,
+        description="호환용 필드. 현재는 updated_memory_sections와 같은 값입니다. (`updated_prompt_caches`)",
     )
 
 
@@ -246,6 +281,21 @@ class StoredPromptResponse(BaseModel):
     )
 
 
+class CharacterMemoryPackResponse(BaseModel):
+    """active character 기준으로 필터링된 Realtime memory pack."""
+
+    text: str = Field(description="Realtime instructions 뒤에 붙일 memory pack text. (`text`)")
+    user: dict[str, Any] = Field(description="memory pack 생성에 사용한 user profile. (`user`)")
+    character: dict[str, Any] = Field(description="active character metadata. (`character`)")
+    counts: dict[str, int] = Field(description="candidate/included/blocked/section별 개수. (`counts`)")
+    included_memory_ids: list[int] = Field(description="pack에 허용된 memory_id 목록. (`included_memory_ids`)")
+    blocked_memory_ids: list[int] = Field(description="MAP에서 차단한 memory_id 목록. (`blocked_memory_ids`)")
+    cache: dict[str, Any] | None = Field(
+        default=None,
+        description="캐시 hit 여부와 갱신 정보. (`cache`)",
+    )
+
+
 class ReflectRequest(BaseModel):
     """Reflection 합성 요청."""
 
@@ -263,11 +313,31 @@ class ReflectRequest(BaseModel):
     )
 
 
+class RecallDetailRequest(BaseModel):
+    """Realtime function calling에서 쓰는 2단계 상세 기억 검색 요청."""
+
+    query: str = Field(description="검색할 질문 또는 기억 단서. (`query`)")
+    active_character_id: str = Field(default="study", description="현재 active character ID. (`active_character_id`)")
+    k: int = Field(default=5, ge=1, le=20, description="반환할 memory 최대 개수. (`k`)")
+    pool: int = Field(default=30, ge=1, le=200, description="vector 후보 pool 크기. (`pool`)")
+    log_decisions: bool = Field(default=False, description="MAP allow/block 결정을 policy_decisions에 기록할지 여부.")
+
+
+class RecallDetailResponse(BaseModel):
+    """MAP 필터를 통과한 상세 기억 검색 결과."""
+
+    query: str = Field(description="입력 query. (`query`)")
+    active_character_id: str = Field(description="적용한 active character ID. (`active_character_id`)")
+    results: list[dict[str, Any]] = Field(description="MAP 필터를 통과한 검색 결과. (`results`)")
+    counts: dict[str, int] = Field(description="retrieved/allowed/returned/blocked 개수. (`counts`)")
+
+
 class ReflectionResponse(BaseModel):
     """저장된 reflection."""
 
     reflection_id: int = Field(description="reflection 고유 ID. (`reflection_id`)")
     user_id: str = Field(description="사용자 ID. (`user_id`)")
+    character_id: str | None = Field(default=None, description="캐릭터 조건부 통찰이면 해당 character ID. (`character_id`)")
     summary: str = Field(description="합성된 한 문장 통찰. (`summary`)")
     source_memory_ids: list[int] = Field(
         description="이 통찰의 근거가 된 memory_facts.memory_id 목록. (`source_memory_ids`)"

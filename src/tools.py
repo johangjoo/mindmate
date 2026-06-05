@@ -7,8 +7,8 @@ DB 저장은 별도 경로(MemoryServerClient)로 처리하고,
 - get_weather       : 현재 날씨 (open-meteo)
 - get_daily_weather : 내일/주간 예보 (open-meteo)
 - get_user_profile  : 사용자 프로필 조회
-- list_diaries      : 일기 조회 (날짜별 필터)
-- list_tasks        : 할 일 조회 (날짜별 필터)
+- list_diaries      : 최근 사건/감정 기억 조회
+- list_tasks        : 장기기억에 저장된 할 일 조회
 - end_session       : 사용자 요청으로 세션 종료
 """
 
@@ -60,6 +60,52 @@ def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
 def end_session() -> dict[str, Any]:
     """사용자가 대화 종료를 요청했을 때 호출한다."""
     return {"action": "end_session"}
+
+
+def normalize_character_id(character_id: str | None) -> str:
+    normalized = str(character_id or "").strip().lower()
+    if normalized in {"cook", "cooking", "chef", "요리", "요리사"}:
+        return "cooking"
+    if normalized in {"study", "learning", "tutor", "학습", "공부", "학습도우미"}:
+        return "study"
+    return "study"
+
+
+def _normalize_switch_score(score: float | int | str | None) -> float:
+    try:
+        numeric_score = float(score)
+    except (TypeError, ValueError):
+        numeric_score = 10.0
+    return max(0.0, min(10.0, numeric_score))
+
+
+@_register("switch_character")
+def switch_character(
+    character_id: str,
+    score: float | int | str | None = None,
+    reason: str | None = None,
+) -> dict[str, Any]:
+    """모델이 판단한 새 캐릭터를 메인 루프에 전달한다."""
+    normalized = normalize_character_id(character_id)
+    normalized_score = _normalize_switch_score(score)
+    cleaned_reason = str(reason or "").strip()
+    if normalized_score < 7.0:
+        return {
+            "ok": True,
+            "action": "switch_character_skipped",
+            "character_id": normalized,
+            "score": normalized_score,
+            "reason": cleaned_reason,
+            "message": "전환 점수가 7점 미만이므로 현재 세션을 유지합니다.",
+        }
+    return {
+        "ok": True,
+        "action": "switch_character",
+        "character_id": normalized,
+        "score": normalized_score,
+        "reason": cleaned_reason,
+        "message": f"{normalized} 캐릭터로 새 Realtime 세션을 시작해야 합니다.",
+    }
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
@@ -118,17 +164,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "name": "list_diaries",
         "description": (
-            "사용자의 일기를 조회한다. "
-            "특정 날짜의 일기를 보고 싶으면 diary_date='YYYY-MM-DD' 형식으로 지정한다. "
-            "'어제 뭐했지', '4월 23일에 뭐했더라' 같은 질문에 사용한다. "
-            "날짜를 생략하면 사용자에게 저장된 모든 일기를 반환한다."
+            "사용자의 최근 사건, 감정, 일상 기억을 장기기억에서 검색한다. "
+            "특정 날짜가 있으면 diary_date='YYYY-MM-DD' 형식으로 지정할 수 있다. "
+            "'어제 뭐했지', '최근에 어떤 일 있었지' 같은 질문에 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "diary_date": {
                     "type": "string",
-                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 모든 날짜를 가져온다.",
+                    "description": "검색 단서로 쓸 날짜다. YYYY-MM-DD 형식이다.",
                 },
             },
             "required": [],
@@ -138,17 +183,16 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "name": "list_tasks",
         "description": (
-            "사용자의 할 일을 조회한다. "
+            "장기기억에 task 타입으로 저장된 사용자의 할 일이나 예정 작업을 조회한다. "
             "특정 날짜의 할 일을 보고 싶으면 task_date='YYYY-MM-DD' 형식으로 지정한다. "
-            "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다. "
-            "날짜를 생략하면 사용자에게 저장된 모든 할 일을 반환한다."
+            "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다."
         ),
         "parameters": {
             "type": "object",
             "properties": {
                 "task_date": {
                     "type": "string",
-                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 모든 날짜를 가져온다.",
+                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 최근 task 기억을 가져온다.",
                 },
             },
             "required": [],
@@ -166,6 +210,57 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {},
             "required": [],
+        },
+    },
+    {
+        "type": "function",
+        "name": "switch_character",
+        "description": (
+            "사용자 발화가 현재 캐릭터보다 다른 캐릭터에 더 적합할 때 먼저 호출한다. "
+            "새 캐릭터 주제와의 관련도를 0~10점으로 평가하고, 7점 이상일 때만 전환한다. "
+            "요리, 식사, 재료, 레시피, 조리 관련 발화는 cooking을 선택한다. "
+            "공부, 과제, 시험, 개념 설명, 문제 풀이 관련 발화는 study를 선택한다."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "character_id": {
+                    "type": "string",
+                    "enum": ["cooking", "study"],
+                    "description": "새로 시작할 캐릭터 ID.",
+                },
+                "reason": {
+                    "type": "string",
+                    "description": "왜 캐릭터를 바꿔야 하는지 짧게 적는다.",
+                },
+                "score": {
+                    "type": "number",
+                    "description": "새 캐릭터 주제와의 관련도. 0은 무관, 5는 애매함, 10은 매우 분명함. 7 이상일 때 전환한다.",
+                },
+            },
+            "required": ["character_id", "score"],
+        },
+    },
+    {
+        "type": "function",
+        "name": "recall_memory",
+        "description": (
+            "대화 중 더 자세한 과거 기억이 필요할 때 장기기억 서버에서 관련 fact를 검색한다. "
+            "현재 prompt의 memory pack만으로 답하기 부족할 때 사용한다."
+        ),
+        "parameters": {
+            "type": "object",
+            "properties": {
+                "query": {
+                    "type": "string",
+                    "description": "검색할 질문 또는 기억 단서.",
+                },
+                "k": {
+                    "type": "integer",
+                    "description": "가져올 기억 개수. 기본값은 5.",
+                },
+            },
+            "required": ["query"],
         },
     },
     {
@@ -200,6 +295,7 @@ _DEFAULT_LOCATION = "Seoul"
 _MEMORY_SERVER_URL = ""
 _MEMORY_USER_ID = ""
 _MEMORY_API_KEY = ""
+_MEMORY_CHARACTER_ID = "study"
 
 
 def set_default_location(location: str) -> None:
@@ -208,12 +304,18 @@ def set_default_location(location: str) -> None:
     _DEFAULT_LOCATION = location.strip() or "Seoul"
 
 
-def set_memory_server_config(base_url: str, user_id: str, api_key: str) -> None:
+def set_memory_server_config(
+    base_url: str,
+    user_id: str,
+    api_key: str,
+    character_id: str = "study",
+) -> None:
     """메모리 서버 접근 정보를 주입한다. 세션 시작 전에 호출해야 한다."""
-    global _MEMORY_SERVER_URL, _MEMORY_USER_ID, _MEMORY_API_KEY
+    global _MEMORY_SERVER_URL, _MEMORY_USER_ID, _MEMORY_API_KEY, _MEMORY_CHARACTER_ID
     _MEMORY_SERVER_URL = base_url.rstrip("/")
     _MEMORY_USER_ID = user_id
     _MEMORY_API_KEY = api_key
+    _MEMORY_CHARACTER_ID = character_id or "study"
 
 _WEATHER_CODE_LABELS: dict[int, str] = {
     0: "맑음", 1: "대체로 맑음", 2: "부분적으로 흐림", 3: "흐림",
@@ -345,58 +447,89 @@ def _memory_get(path: str, params: dict[str, Any]) -> Any:
         return json.loads(resp.read().decode("utf-8"))
 
 
-@_register("list_diaries")
-def list_diaries(diary_date: str | None = None) -> dict[str, Any]:
+def _memory_post(path: str, payload: dict[str, Any]) -> Any:
+    """메모리 서버 POST 요청 공통 처리."""
+    url = f"{_MEMORY_SERVER_URL}{path}"
+    data = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+    req = Request(
+        url,
+        data=data,
+        headers={
+            "Content-Type": "application/json",
+            "Accept": "application/json",
+            "X-API-Key": _MEMORY_API_KEY,
+            "User-Agent": "MindmateRaspberryPi/1.0",
+        },
+        method="POST",
+    )
+    with urlopen(req, timeout=10) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+@_register("recall_memory")
+def recall_memory(query: str, k: int = 5) -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
-        return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
-    params: dict[str, Any] = {}
-    if diary_date:
-        params["diary_date"] = diary_date
+        return {"ok": False, "message": "memory server is not configured"}
     try:
-        results: list[dict[str, Any]] = _memory_get(
-            f"/users/{_MEMORY_USER_ID}/diaries", params
-        )
-        if not results:
-            return {"ok": False, "message": f"{diary_date or '전체'} 일기 기록이 없습니다."}
-        diaries = [
+        response: dict[str, Any] = _memory_post(
+            f"/users/{_MEMORY_USER_ID}/recall-detail",
             {
-                "diary_date": item.get("diary_date"),
-                "diary_text": item.get("diary_text"),
+                "query": query,
+                "active_character_id": _MEMORY_CHARACTER_ID,
+                "k": max(1, min(int(k or 5), 10)),
+                "pool": 30,
+            },
+        )
+        results: list[dict[str, Any]] = response.get("results") or []
+        memories = [
+            {
+                "content": item.get("summary_for_prompt") or item.get("content"),
+                "memory_type": item.get("memory_type"),
+                "scope": item.get("scope"),
+                "owner_character_id": item.get("owner_character_id"),
+                "event_time": item.get("event_time"),
+                "score": item.get("score"),
             }
             for item in results
         ]
-        return {"ok": True, "count": len(diaries), "diaries": diaries}
+        return {"ok": True, "count": len(memories), "memories": memories}
     except HTTPError as exc:
-        return {"ok": False, "message": f"서버 오류: {exc.code}"}
+        return {"ok": False, "message": f"server error: {exc.code}"}
     except URLError as exc:
-        return {"ok": False, "message": f"서버 연결 실패: {exc}"}
+        return {"ok": False, "message": f"server connection failed: {exc}"}
+    except Exception as exc:
+        return {"ok": False, "message": str(exc)}
+
+
+@_register("list_diaries")
+def list_diaries(diary_date: str | None = None) -> dict[str, Any]:
+    query = f"{diary_date} 사용자의 최근 사건과 감정 기억" if diary_date else "사용자의 최근 사건과 감정 기억"
+    return recall_memory(query=query, k=5)
 
 
 @_register("list_tasks")
 def list_tasks(task_date: str | None = None) -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
-        return {"ok": False, "message": "메모리 서버가 설정되지 않았습니다."}
-    params: dict[str, Any] = {}
-    if task_date:
-        params["task_date"] = task_date
+        return {"ok": False, "message": "memory server is not configured"}
     try:
-        results: list[dict[str, Any]] = _memory_get(
-            f"/users/{_MEMORY_USER_ID}/tasks", params
+        facts: list[dict[str, Any]] = _memory_get(
+            f"/users/{_MEMORY_USER_ID}/facts",
+            {"include_expired": "false"},
         )
-        if not results:
-            return {"ok": False, "message": f"{task_date or '전체'} 할 일 기록이 없습니다."}
         tasks = [
             {
-                "task_date": item.get("task_date"),
-                "task_text": item.get("task_text"),
+                "event_time": item.get("event_time"),
+                "content": item.get("summary_for_prompt") or item.get("content"),
             }
-            for item in results
+            for item in facts
+            if item.get("memory_type") == "task"
+            and (not task_date or item.get("event_time") == task_date)
         ]
-        return {"ok": True, "count": len(tasks), "tasks": tasks}
+        return {"ok": True, "count": len(tasks), "tasks": tasks[:10]}
     except HTTPError as exc:
-        return {"ok": False, "message": f"서버 오류: {exc.code}"}
+        return {"ok": False, "message": f"server error: {exc.code}"}
     except URLError as exc:
-        return {"ok": False, "message": f"서버 연결 실패: {exc}"}
+        return {"ok": False, "message": f"server connection failed: {exc}"}
 
 
 @_register("get_weather")

@@ -13,7 +13,7 @@ from realtime_client import RealtimeClient
 import tools as local_tools
 
 
-SessionExitReason = Literal["sleep", "exit"]
+SessionExitReason = Literal["sleep", "exit", "switch"]
 
 
 async def run_console_session(
@@ -22,7 +22,8 @@ async def run_console_session(
     idle_timeout_seconds: int,
     barge_in_enabled: bool,
     memory_server_client: MemoryServerClient | None = None,
-) -> tuple[SessionExitReason, str]:
+    initial_text: str | None = None,
+) -> tuple[SessionExitReason, list[dict[str, str]], str | None, str | None]:
     print("Connecting to OpenAI Realtime API...")
     await client.connect()
 
@@ -44,9 +45,11 @@ async def run_console_session(
     current_assistant_content_index = 0
     response_requested_for_transcript = ""
     last_activity_at = time.monotonic()
-    session_transcripts: list[str] = []
+    session_turns: list[dict[str, str]] = []
     end_session_event = asyncio.Event()
     should_end_session = False
+    requested_character_id: str | None = None
+    switch_replay_text: str | None = None
 
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
@@ -58,6 +61,8 @@ async def run_console_session(
         nonlocal current_assistant_content_index
         nonlocal response_requested_for_transcript
         nonlocal should_end_session
+        nonlocal requested_character_id
+        nonlocal switch_replay_text
 
         event_type = str(event.get("type", ""))
 
@@ -92,7 +97,7 @@ async def run_console_session(
                 last_user_text = transcript
                 last_activity_at = time.monotonic()
                 print(f"\nuser> {transcript}")
-                session_transcripts.append(transcript)
+                session_turns.append({"role": "user", "text": transcript})
                 if _is_farewell(transcript):
                     should_end_session = True
             if transcript and transcript != response_requested_for_transcript:
@@ -136,6 +141,8 @@ async def run_console_session(
                 print(f"\nassistant> {transcript}")
             elif assistant_audio_line_open:
                 print("", flush=True)
+            if transcript:
+                session_turns.append({"role": "assistant", "text": transcript})
             assistant_audio_line_open = False
             last_activity_at = time.monotonic()
             return
@@ -156,6 +163,8 @@ async def run_console_session(
                 print(f"\nassistant> {text}")
             elif assistant_text_line_open:
                 print("", flush=True)
+            if text:
+                session_turns.append({"role": "assistant", "text": text})
             assistant_text_line_open = False
             last_activity_at = time.monotonic()
             return
@@ -179,6 +188,7 @@ async def run_console_session(
             outputs: list[dict[str, Any]] = event.get("response", {}).get("output", [])
             function_calls = [item for item in outputs if item.get("type") == "function_call"]
             if function_calls:
+                should_create_followup_response = True
                 for fc in function_calls:
                     tool_name = str(fc.get("name", ""))
                     call_id = str(fc.get("call_id", ""))
@@ -189,6 +199,13 @@ async def run_console_session(
                     result = await asyncio.to_thread(local_tools.execute, tool_name, arguments)
                     if result.get("action") == "end_session":
                         should_end_session = True
+                    elif result.get("action") == "switch_character":
+                        candidate = str(result.get("character_id") or "").strip()
+                        if candidate:
+                            requested_character_id = candidate
+                            switch_replay_text = last_user_text or latest_user_turn_text(session_turns)
+                            should_create_followup_response = False
+                            end_session_event.set()
                     await client.send_event({
                         "type": "conversation.item.create",
                         "item": {
@@ -198,7 +215,8 @@ async def run_console_session(
                         },
                     })
                 last_activity_at = time.monotonic()
-                await client.create_response()
+                if should_create_followup_response:
+                    await client.create_response()
             elif should_end_session:
                 end_session_event.set()
             return
@@ -219,6 +237,22 @@ async def run_console_session(
         )
     )
 
+    if initial_text and initial_text.strip():
+        text = initial_text.strip()
+        last_user_text = text
+        response_requested_for_transcript = text
+        session_turns.append({"role": "user", "text": text})
+        print(f"\nuser> {text}")
+        await client.send_event({
+            "type": "conversation.item.create",
+            "item": {
+                "type": "message",
+                "role": "user",
+                "content": [{"type": "input_text", "text": text}],
+            },
+        })
+        await client.create_response()
+
     exit_reason: SessionExitReason = "sleep"
     # input() 스레드는 루프당 하나만 유지한다. shield로 재사용해 좀비 스레드 누적을 방지.
     input_task: asyncio.Task[str] = asyncio.create_task(
@@ -227,6 +261,10 @@ async def run_console_session(
     try:
         while True:
             if end_session_event.is_set():
+                if requested_character_id:
+                    print(f"\n[character switch] {requested_character_id} 캐릭터로 세션을 다시 시작합니다.")
+                    exit_reason = "switch"
+                    break
                 print("\n[session end] 사용자 요청으로 세션 종료.")
                 # 작별 인사 오디오가 끝날 때까지 대기 (최대 5초)
                 deadline = time.monotonic() + 5.0
@@ -267,15 +305,13 @@ async def run_console_session(
         await audio_io.stop()
         await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
         await client.close()
-        combined = "\n".join(session_transcripts)
-        if combined and memory_server_client is not None and memory_server_client.enabled:
-            try:
-                await asyncio.shield(memory_server_client.ingest_text(combined))
-                print(f"[memory] {len(session_transcripts)}개 발화 저장 완료")
-            except Exception as exc:
-                print(f"[memory] 세션 저장 실패: {exc}")
 
-    return exit_reason, combined if session_transcripts else ""
+    return (
+        exit_reason,
+        session_turns,
+        requested_character_id,
+        switch_replay_text,
+    )
 
 
 async def stream_microphone_audio(
@@ -299,6 +335,13 @@ _FAREWELL_KEYWORDS = (
 
 def _is_farewell(transcript: str) -> bool:
     return any(kw in transcript for kw in _FAREWELL_KEYWORDS)
+
+
+def latest_user_turn_text(turns: list[dict[str, str]]) -> str | None:
+    for turn in reversed(turns):
+        if turn.get("role") == "user" and turn.get("text"):
+            return turn["text"]
+    return None
 
 
 def should_ignore_transcript(transcript: str) -> bool:

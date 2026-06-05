@@ -13,6 +13,13 @@ from openai import OpenAIError
 from psycopg.types.json import Jsonb
 from pydantic import ValidationError
 
+from server.character_memory import (
+    CharacterNotFound,
+    UserNotFound,
+    get_or_build_character_memory_pack,
+    rebuild_all_memory_sections,
+    refresh_memory_sections_after_fact_update,
+)
 from server.database import ensure_schema, get_conn, ping_database, pool
 from server.memory import (
     MemoryConfigError,
@@ -26,11 +33,15 @@ from server.memory import (
     retrieve_reflections,
     store_facts,
 )
+from server.memory_policy import apply_memory_policy
 from server.schemas import (
     ExtractResult,
     FactResponse,
     FactSearchResult,
+    CharacterMemoryPackResponse,
     MemoryBlockResponse,
+    RecallDetailRequest,
+    RecallDetailResponse,
     ReflectionResponse,
     ReflectionSearchResult,
     ReflectRequest,
@@ -247,11 +258,11 @@ def create_session(
     with get_conn() as conn:
         row = conn.execute(
             """
-            INSERT INTO raw_sessions (session_id, user_id, session_date, transcript, raw_text)
-            VALUES (%s, %s, %s, %s, %s)
-            RETURNING session_id, user_id, session_date, transcript, raw_text
+            INSERT INTO raw_sessions (session_id, user_id, character_id, session_date, transcript, raw_text)
+            VALUES (%s, %s, %s, %s, %s, %s)
+            RETURNING session_id, user_id, character_id, session_date, transcript, raw_text
             """,
-            (uuid4().hex, user_id, session_date, Jsonb(turns), raw_text),
+            (uuid4().hex, user_id, payload.character_id, session_date, Jsonb(turns), raw_text),
         ).fetchone()
     return serialize_session(row)
 
@@ -269,7 +280,7 @@ def list_sessions(user_id: str, _: None = Depends(require_api_key)) -> list[dict
     with get_conn() as conn:
         rows = conn.execute(
             """
-            SELECT session_id, user_id, session_date, transcript, raw_text
+            SELECT session_id, user_id, character_id, session_date, transcript, raw_text
             FROM raw_sessions WHERE user_id = %s
             ORDER BY session_date DESC, session_id
             """,
@@ -303,8 +314,10 @@ def list_facts(
     with get_conn() as conn:
         rows = conn.execute(
             f"""
-            SELECT memory_id, user_id, content, memory_type, domain_tags, importance,
-                   event_time, valid_until, source_session_id, created_at
+            SELECT memory_id, external_id, user_id, content, summary_for_prompt,
+                   memory_type, scope, owner_character_id, domain_tags, importance,
+                   event_time, valid_until, validity_status, confidence, sensitivity,
+                   conflict_group_id, source_session_id, created_at
             FROM memory_facts {where}
             ORDER BY memory_id
             """,
@@ -333,7 +346,7 @@ def extract_session(
     with get_conn() as conn:
         session = conn.execute(
             """
-            SELECT session_id, session_date, raw_text
+            SELECT session_id, character_id, session_date, raw_text
             FROM raw_sessions WHERE session_id = %s AND user_id = %s
             """,
             (session_id, user_id),
@@ -341,11 +354,27 @@ def extract_session(
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found.")
     try:
-        facts = extract_facts(session["raw_text"], session["session_date"])
+        facts = extract_facts(
+            session["raw_text"],
+            session["session_date"],
+            active_character_id=session.get("character_id"),
+        )
         with get_conn() as conn:
-            results = store_facts(conn, user_id, session_id, session["session_date"], facts)
-            # 세션 종료 시점마다 "최종 메모리 프롬프트"를 재조립해 users.memory_prompt에 저장.
-            rebuild_and_store_memory_prompt(conn, user_id)
+            results = store_facts(
+                conn,
+                user_id,
+                session_id,
+                session["session_date"],
+                facts,
+                active_character_id=session.get("character_id"),
+            )
+            updated_memory_sections = refresh_memory_sections_after_fact_update(
+                conn,
+                user_id=user_id,
+                results=results,
+                active_character_id=session.get("character_id"),
+                session_id=session_id,
+            )
     except MemoryConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except OpenAIError as exc:
@@ -362,7 +391,12 @@ def extract_session(
             "expired_id": result["expired_id"],
             "reason": result["reason"],
         })
-    return {"decisions": decisions, "counts": counts}
+    return {
+        "decisions": decisions,
+        "counts": counts,
+        "updated_memory_sections": updated_memory_sections,
+        "updated_prompt_caches": updated_memory_sections,
+    }
 
 
 @app.post(
@@ -388,7 +422,7 @@ def extract_all_sessions(
     with get_conn() as conn:
         sessions = conn.execute(
             """
-            SELECT session_id, session_date, raw_text FROM raw_sessions
+            SELECT session_id, character_id, session_date, raw_text FROM raw_sessions
             WHERE user_id = %s ORDER BY session_date, session_id
             """,
             (user_id,),
@@ -397,7 +431,14 @@ def extract_all_sessions(
         raise HTTPException(status_code=404, detail="No sessions to extract.")
     try:
         facts = extract_facts_bulk(
-            [{"session_date": s["session_date"], "raw_text": s["raw_text"]} for s in sessions]
+            [
+                {
+                    "session_date": s["session_date"],
+                    "character_id": s.get("character_id"),
+                    "raw_text": s["raw_text"],
+                }
+                for s in sessions
+            ]
         )
         with get_conn() as conn:
             if reset:
@@ -407,7 +448,11 @@ def extract_all_sessions(
             results = store_facts(
                 conn, user_id, sessions[0]["session_id"], None, facts, enable_update=False
             )
-            rebuild_and_store_memory_prompt(conn, user_id)
+            updated_memory_sections = rebuild_all_memory_sections(
+                conn,
+                user_id=user_id,
+                session_id=sessions[-1]["session_id"],
+            )
     except MemoryConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except OpenAIError as exc:
@@ -424,7 +469,12 @@ def extract_all_sessions(
         }
         for r in results
     ]
-    return {"decisions": decisions, "counts": counts}
+    return {
+        "decisions": decisions,
+        "counts": counts,
+        "updated_memory_sections": updated_memory_sections,
+        "updated_prompt_caches": updated_memory_sections,
+    }
 
 
 @app.get(
@@ -464,6 +514,73 @@ def search_facts(
     except OpenAIError as exc:
         raise HTTPException(status_code=502, detail=f"OpenAI 호출 실패: {exc}") from exc
     return [serialize_fact(row, include_score=True) for row in rows]
+
+
+@app.post(
+    "/users/{user_id}/recall-detail",
+    tags=["memory"],
+    summary="MAP 필터를 적용한 2단계 상세 기억 검색",
+    description=(
+        "Realtime function calling에서 쓰는 저비용 2단계 recall 경로입니다. "
+        "vector 후보를 먼저 가져온 뒤 active character 기준 MAP을 적용해 다른 character private memory를 제외합니다."
+    ),
+    response_description="MAP을 통과한 상세 기억 검색 결과",
+    response_model=RecallDetailResponse,
+)
+def recall_detail(
+    user_id: str,
+    payload: RecallDetailRequest,
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    with get_conn() as conn:
+        character = conn.execute(
+            """
+            SELECT character_id, name, description, allowed_domains, blocked_domains, tone
+            FROM characters WHERE character_id = %s
+            """,
+            (payload.active_character_id,),
+        ).fetchone()
+        if character is None:
+            raise HTTPException(
+                status_code=404,
+                detail=f"Character not found: {payload.active_character_id}",
+            )
+        try:
+            rows = retrieve_ranked(conn, user_id, payload.query, payload.pool, payload.pool)
+        except MemoryConfigError as exc:
+            raise HTTPException(status_code=503, detail=str(exc)) from exc
+        except OpenAIError as exc:
+            raise HTTPException(status_code=502, detail=f"OpenAI 호출 실패: {exc}") from exc
+
+        allowed = apply_memory_policy(
+            conn,
+            user_id=user_id,
+            active_character_id=payload.active_character_id,
+            memories=rows,
+            character=character,
+            query=payload.query,
+            log_decisions=payload.log_decisions,
+        )
+
+    returned = allowed[: payload.k]
+    results: list[dict[str, Any]] = []
+    for row in returned:
+        item = serialize_fact(row, include_score=True)
+        item["policy_score"] = float(row.get("policy_score") or 0.0)
+        item["policy_reason"] = row.get("policy_reason")
+        results.append(item)
+    return {
+        "query": payload.query,
+        "active_character_id": payload.active_character_id,
+        "results": results,
+        "counts": {
+            "retrieved": len(rows),
+            "allowed": len(allowed),
+            "returned": len(returned),
+            "blocked": len(rows) - len(allowed),
+        },
+    }
 
 
 @app.post(
@@ -554,6 +671,49 @@ def search_reflections(
 
 
 @app.get(
+    "/users/{user_id}/characters/{character_id}/memory-pack",
+    tags=["realtime"],
+    summary="Active character용 Realtime memory pack 생성",
+    description=(
+        "study/cooking 같은 active character 기준으로 shared memory와 해당 character private memory만 "
+        "선택해 Realtime instructions에 붙일 compact memory pack을 만듭니다. 다른 character private memory, "
+        "blocked/outdated/sensitive memory는 제외됩니다."
+    ),
+    response_description="캐릭터별 memory pack + MAP 필터링 count",
+    response_model=CharacterMemoryPackResponse,
+)
+def get_character_memory_pack(
+    user_id: str,
+    character_id: str,
+    shared_limit: int = Query(default=8, ge=0, le=50, description="포함할 shared memory 최대 개수."),
+    private_limit: int = Query(default=8, ge=0, le=50, description="포함할 character_private memory 최대 개수."),
+    reflection_limit: int = Query(default=4, ge=0, le=20, description="포함할 reflection 최대 개수."),
+    max_prompt_chars: int = Query(default=5000, ge=1000, le=20000, description="memory pack 최대 문자 수."),
+    refresh_cache: bool = Query(default=False, description="True면 캐시를 무시하고 다시 조립해 저장."),
+    log_decisions: bool = Query(default=False, description="True면 MAP allow/block 결정을 policy_decisions에 기록."),
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    try:
+        with get_conn() as conn:
+            return get_or_build_character_memory_pack(
+                conn,
+                user_id=user_id,
+                character_id=character_id,
+                shared_limit=shared_limit,
+                private_limit=private_limit,
+                reflection_limit=reflection_limit,
+                max_prompt_chars=max_prompt_chars,
+                refresh_cache=refresh_cache,
+                log_decisions=log_decisions,
+            )
+    except CharacterNotFound as exc:
+        raise HTTPException(status_code=404, detail=f"Character not found: {character_id}") from exc
+    except UserNotFound as exc:
+        raise HTTPException(status_code=404, detail=f"User not found: {user_id}") from exc
+
+
+@app.get(
     "/users/{user_id}/memory-block",
     tags=["realtime"],
     summary="Realtime instructions용 메모리 블록 생성",
@@ -565,7 +725,7 @@ def search_reflections(
         "- 세션 시작 시점에는 사용자 질문이 없어 코사인 relevance를 쓰지 않고, "
         "recency·importance만 후보풀에서 min-max 정규화 후 가중합으로 top-`m_facts`를 뽑습니다.\n"
         "- 그 안에서 recency 정규값 ≥ `recent_split`은 Recent, 미만은 Background로 분리.\n"
-        "- 망각(`valid_until`) 필터는 이 경로에선 적용하지 않습니다."
+        "- 만료된 사실(`valid_until` ≤ 오늘)은 이 경로에서도 제외합니다."
     ),
     response_description="조립된 메모리 블록 + 섹션별 카운트",
     response_model=MemoryBlockResponse,
@@ -692,6 +852,7 @@ def serialize_session(row: dict[str, Any]) -> dict[str, Any]:
     return {
         "session_id": row["session_id"],
         "user_id": row["user_id"],
+        "character_id": row.get("character_id"),
         "session_date": _iso(row["session_date"]),
         "transcript": row["transcript"] or [],
         "raw_text": row["raw_text"] or "",
@@ -702,6 +863,7 @@ def serialize_reflection(row: dict[str, Any], include_score: bool = False) -> di
     result = {
         "reflection_id": row["reflection_id"],
         "user_id": row["user_id"],
+        "character_id": row.get("character_id"),
         "summary": row["summary"],
         "source_memory_ids": list(row["source_memory_ids"] or []),
         "created_at": _iso(row["created_at"]),
@@ -714,13 +876,21 @@ def serialize_reflection(row: dict[str, Any], include_score: bool = False) -> di
 def serialize_fact(row: dict[str, Any], include_score: bool = False) -> dict[str, Any]:
     result = {
         "memory_id": row["memory_id"],
+        "external_id": row.get("external_id"),
         "user_id": row["user_id"],
         "content": row["content"],
+        "summary_for_prompt": row.get("summary_for_prompt"),
         "memory_type": row["memory_type"],
+        "scope": row.get("scope", "shared"),
+        "owner_character_id": row.get("owner_character_id"),
         "domain_tags": row["domain_tags"],
         "importance": row["importance"],
         "event_time": _iso(row["event_time"]),
         "valid_until": _iso(row["valid_until"]),
+        "validity_status": row.get("validity_status", "current"),
+        "confidence": row.get("confidence"),
+        "sensitivity": row.get("sensitivity", "normal"),
+        "conflict_group_id": row.get("conflict_group_id"),
         "source_session_id": row["source_session_id"],
         "created_at": _iso(row["created_at"]),
     }

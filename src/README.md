@@ -13,7 +13,7 @@ main.py 시작
   ├── memory_server_client.verify()  →  사용자 존재 확인
   └── wakeword 대기 루프
         ↓ 호출어 감지
-        memory_server_client.get_context()  →  DB에서 사용자 컨텍스트 조회
+        memory_server_client.get_memory_pack()  →  active character memory pack 조회
         build_instructions()  →  동적 세션 프롬프트 생성
         set_default_location()  →  날씨 도구 기본 위치 설정
         RealtimeClient.connect()  →  OpenAI Realtime WebSocket 연결
@@ -61,14 +61,15 @@ Realtime API 세션에 등록되는 함수 도구입니다.
 
 ## 세션 프롬프트 동적 생성 (`session_prompt.py`)
 
-DB `users` 컬렉션의 값을 읽어 아래 항목을 프롬프트에 삽입합니다.
+memory server의 character memory pack을 읽어 아래 항목을 프롬프트에 삽입합니다.
 
 - `robot_name`: 로봇 호출명
 - `user_name`: 사용자 이름
 - `persona`: 말투·성격 지시문
 - `age`, `job`, `living_info`: 사용자 배경 정보
 - `location`: 날씨 도구 기본 위치
-- 최근 interactions·diaries·tasks 요약 (각 1건)
+- active character `system_prompt`와 `switch_rules`
+- shared memory, character-private memory, reflection 요약
 
 ---
 
@@ -77,8 +78,11 @@ DB `users` 컬렉션의 값을 읽어 아래 항목을 프롬프트에 삽입합
 | 변수 | 설명 |
 |------|------|
 | `OPENAI_API_KEY` | OpenAI API 키 (필수) |
-| `OPENAI_REALTIME_MODEL` | 사용할 Realtime 모델 ID |
+| `OPENAI_REALTIME_MODEL` | 사용할 Realtime 모델 ID (기본 `gpt-realtime-2`) |
+| `OPENAI_REALTIME_REASONING_EFFORT` | 추론 강도 `minimal`/`low`/`medium`/`high`/`xhigh` (기본 `low`) |
+| `OPENAI_TRANSCRIBE_MODEL` | 트랜스크립션(STT) 모델 ID (기본 `gpt-4o-mini-transcribe`) |
 | `MINDMATE_PROFILE` | 프로필 이름 (`pc` 또는 `pi`) |
-| `MINDMATE_USER_ID` | MongoDB `users.user_id` 값 (예: `johangjoo`) |
+| `MINDMATE_USER_ID` | memory server `users.user_id` 값 (예: `user_default`) |
 | `MINDMATE_SERVER_URL` | FastAPI 서버 URL (예: `http://localhost:8000`) |
+| `MINDMATE_CHARACTER_ID` | active character ID (기본 `study`, 예: `study` 또는 `cooking`) |
 | `PICOVOICE_ACCESS_KEY` | Porcupine 엔진 사용 시에만 필요 |

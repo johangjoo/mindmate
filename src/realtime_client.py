@@ -23,6 +23,9 @@ class RealtimeClientOptions:
     transcription_prompt: str
     instructions: str
     barge_in_enabled: bool
+    transcribe_model: str = "gpt-4o-mini-transcribe"
+    # gpt-realtime-2 추론 강도: minimal | low | medium | high | xhigh (빈 문자열이면 미전송)
+    reasoning_effort: str = "low"
     tools: tuple[dict[str, Any], ...] = field(default_factory=tuple)
 
 
@@ -47,7 +50,7 @@ class RealtimeClient:
         )
 
         transcription_config: dict[str, Any] = {
-            "model": "gpt-4o-mini-transcribe",
+            "model": self._options.transcribe_model,
             "language": self._options.language,
         }
         if self._options.transcription_prompt:
@@ -55,6 +58,7 @@ class RealtimeClient:
 
         session: dict[str, Any] = {
             "type": "realtime",
+            "model": self._options.model,
             "instructions": self._options.instructions,
             "output_modalities": ["audio"],
             "audio": {
@@ -81,6 +85,9 @@ class RealtimeClient:
                 },
             },
         }
+
+        if self._options.reasoning_effort:
+            session["reasoning"] = {"effort": self._options.reasoning_effort}
 
         if self._options.tools:
             session["tools"] = list(self._options.tools)
