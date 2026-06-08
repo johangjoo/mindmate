@@ -101,9 +101,10 @@ def main() -> int:
                     conn,
                     user_id=args.user_id,
                     character_id=character_id,
-                    shared_limit=8,
-                    private_limit=8,
-                    reflection_limit=4,
+                    shared_limit=0,
+                    private_limit=0,
+                    reflection_limit=0,
+                    max_prompt_chars=12000,
                 )
             except Exception as exc:
                 failures.append(f"{character_id} memory pack failed: {exc}")

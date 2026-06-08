@@ -1,6 +1,9 @@
 from __future__ import annotations
 
 import asyncio
+import os
+from datetime import datetime
+from pathlib import Path
 
 from audio.sounddevice_io import SoundDeviceAudioIO
 from config import load_config
@@ -82,6 +85,17 @@ async def _main() -> None:
             context,
             fallback_instructions=config.profile.instructions,
         )
+        prompt_log_path = write_realtime_prompt_log(
+            profile_name=config.profile_name,
+            model=config.model,
+            voice=config.profile.voice,
+            user_id=config.memory_user_id,
+            character_id=current_character_id,
+            server_url=config.memory_server_url,
+            instructions=instructions,
+        )
+        if prompt_log_path:
+            print(f"[prompt] saved -> {prompt_log_path}")
 
         if user_location:
             set_default_location(user_location)
@@ -95,6 +109,9 @@ async def _main() -> None:
                 language=config.profile.language,
                 transcription_prompt=config.profile.transcription_prompt,
                 barge_in_enabled=barge_in_enabled,
+                vad_threshold=config.profile.vad_threshold,
+                vad_prefix_padding_ms=config.profile.vad_prefix_padding_ms,
+                vad_silence_duration_ms=config.profile.vad_silence_duration_ms,
                 transcribe_model=config.transcribe_model,
                 reasoning_effort=config.reasoning_effort,
                 tools=tuple(TOOL_DEFINITIONS),
@@ -117,19 +134,19 @@ async def _main() -> None:
         )
         pending_text = None
 
-        if reason == "switch" and requested_character_id:
-            current_character_id = requested_character_id
-            pending_text = replay_text or turns_to_text(transcript)
-            print(f"[character] switched -> {current_character_id}")
-            await asyncio.sleep(0.2)
-            continue
-
         if memory_server_client.enabled and transcript:
             try:
                 await memory_server_client.save_session(transcript, extract=True)
                 print("[memory] session saved and extraction requested")
             except Exception as exc:
                 print(f"[memory] session save/extract failed: {exc}")
+
+        if reason == "switch" and requested_character_id:
+            current_character_id = requested_character_id
+            pending_text = replay_text or turns_to_text(transcript)
+            print(f"[character] switched -> {current_character_id}")
+            await asyncio.sleep(0.2)
+            continue
 
         if reason == "exit":
             break
@@ -148,6 +165,52 @@ def turns_to_text(turns: list[dict[str, str]]) -> str:
         for turn in turns
         if turn.get("text")
     )
+
+
+def write_realtime_prompt_log(
+    *,
+    profile_name: str,
+    model: str,
+    voice: str,
+    user_id: str,
+    character_id: str,
+    server_url: str,
+    instructions: str,
+) -> Path | None:
+    log_dir_value = os.getenv("MINDMATE_PROMPT_LOG_DIR", "logs/realtime_prompts").strip()
+    if log_dir_value.lower() in {"0", "false", "off", "none", "no"}:
+        return None
+
+    project_root = Path(__file__).resolve().parents[1]
+    log_dir = Path(log_dir_value)
+    if not log_dir.is_absolute():
+        log_dir = project_root / log_dir
+    log_dir.mkdir(parents=True, exist_ok=True)
+
+    timestamp = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+    safe_character_id = "".join(ch if ch.isalnum() or ch in {"-", "_"} else "_" for ch in character_id)
+    path = log_dir / f"{timestamp}_{profile_name}_{safe_character_id}.md"
+    content = "\n".join(
+        [
+            "# Realtime Prompt Log",
+            "",
+            f"- generated_at: {datetime.now().isoformat(timespec='seconds')}",
+            f"- profile: {profile_name}",
+            f"- model: {model}",
+            f"- voice: {voice}",
+            f"- user_id: {user_id}",
+            f"- character_id: {character_id}",
+            f"- memory_server_url: {server_url}",
+            f"- instructions_chars: {len(instructions)}",
+            "",
+            "## Instructions",
+            "",
+            instructions,
+            "",
+        ]
+    )
+    path.write_text(content, encoding="utf-8")
+    return path
 
 
 if __name__ == "__main__":

@@ -12,7 +12,7 @@
 
 ```
 [1단] 압축 메모리 프롬프트 (항상 깔아둠, ~3,300자 / ~1,900 토큰)
-       users.memory_prompt — 맥락·통찰·상태·최신값
+       user_memory_sections — shared/study/cooking 실행용 압축 섹션
        → 대화의 대부분(상태 파악, 먼저 챙기기, 자연스러운 흐름)은 이걸로 충분
                     │
                     │  지엽적 디테일이 필요하다고 판단되면(온디맨드)
@@ -31,7 +31,7 @@
 
 | 단 | 구현 | 상태 |
 |---|---|---|
-| 1단 압축 프롬프트 | `build_memory_block` → `users.memory_prompt` | ✅ 있음 |
+| 1단 압축 프롬프트 | `user_memory_sections` | ✅ 있음 |
 | 2단 온디맨드 검색 | `GET /users/{id}/facts/search` (relevance·weighted) | ✅ 있음 |
 | **둘의 연결** | (아래) | ⬜ 미구현 |
 

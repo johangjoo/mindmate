@@ -8,12 +8,15 @@ from __future__ import annotations
 
 import json
 import os
+import re
 from datetime import date, datetime, timezone
 from typing import Any
 
 import numpy as np
 import psycopg
 from openai import OpenAI
+
+from server.memory_lifecycle import derive_valid_until, is_past_time_bound_memory, server_today
 
 
 MODEL_EXTRACTION = os.getenv("MINDMATE_EXTRACTION_MODEL", "gpt-5.5")
@@ -24,7 +27,15 @@ EMBED_DIM = 1536  # text-embedding-3-small 차원. 바꾸면 schema의 VECTOR(15
 W_RELEVANCE = float(os.getenv("MINDMATE_W_RELEVANCE", "1.0"))
 W_RECENCY = float(os.getenv("MINDMATE_W_RECENCY", "1.0"))
 W_IMPORTANCE = float(os.getenv("MINDMATE_W_IMPORTANCE", "1.0"))
+W_LEXICAL = float(os.getenv("MINDMATE_W_LEXICAL", "1.0"))
 RECENCY_DECAY_PER_DAY = float(os.getenv("MINDMATE_RECENCY_DECAY", "0.99"))
+RECALL_MIN_POOL = int(os.getenv("MINDMATE_RECALL_MIN_POOL", "50"))
+LEXICAL_CANDIDATE_LIMIT = int(os.getenv("MINDMATE_LEXICAL_CANDIDATE_LIMIT", "50"))
+
+_TOKEN_RE = re.compile(r"\d{4}-\d{2}-\d{2}|\d{2}-\d{2}|[0-9A-Za-z가-힣]+")
+_KOREAN_DATE_RE = re.compile(r"(\d{4})\s*년\s*(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+_KOREAN_MONTH_DAY_RE = re.compile(r"(?<!년\s)(\d{1,2})\s*월\s*(\d{1,2})\s*일")
+_ISO_DATE_RE = re.compile(r"(\d{4})-(\d{2})-(\d{2})")
 
 _client: OpenAI | None = None
 
@@ -57,21 +68,34 @@ EXTRACT_RULES = """추출 규칙:
    "$325,000 집을 산다", "Wells Fargo에서 $350,000 사전승인 받았다"는 남긴다.)
 - 일회성 잡담(날씨/배고픔), 단순 인사, "내일 ~할 계획" 같은 그날 한정 다짐은 제외한다.
   단, 확정된 미래 약속·마감(예: "6월 3일 발표")은 task로 남긴다.
+- "~까지 해야 한다", "약속했다", "마감", "일정 압박"처럼 기한이 붙은 일은 감정 표현이 섞여도 task로 분류한다.
+- 과거 기한이 지났다는 이유만으로 validity_status를 outdated로 두지 않는다. fact 자체는 current로 두고,
+  현재 실행 프롬프트에서 제외할지는 서버 현재 날짜 기준 후처리가 담당한다.
 - **과추출 금지**: 한 주제는 핵심 1~2문장으로 합쳐서 적는다. 같은 사실을 잘게 쪼개지 않는다.
 - importance는 변별력 있게: 정체성·중요 결정·반복 선호는 4~5, 부수적·일시적인 것은 1~2.
 - event_time은 대화 날짜를 기준으로 계산한다("오늘"=그 날짜, "어제"=하루 전).
   사용자가 명시한 과거 시점(예: "지난 3월에 ~했다")이 있으면 그 날짜를 쓴다.
 
+도메인별 추가 규칙:
+- active character가 study이면, 어시스턴트가 설명한 프로그래밍 정의 자체는 저장하지 않는다. 대신 사용자가 무엇을 공부했는지, 무엇을 질문했는지, 어디까지 진행했는지, 무엇을 헷갈려 했는지, 어떤 학습 방식을 선호하는지를 기억한다.
+- study 세션에서는 최근 7일 이내 학습 이력을 날짜별 progress fact로 남긴다. 하루에 질문이 많으면 개념 정의를 잘게 쪼개지 말고 "2026-06-06에는 캡슐화, this, static, 싱글톤을 학습했다"처럼 1~3문장으로 묶는다.
+- study 세션에서 사용자가 반복적으로 보인 흐름(예: 몇 문항 진행했는지 확인, 짧은 개념명만 제시, 이전 주제 이어서 질문)은 routine/preference/current_state로 남긴다.
+- study의 권장 memory_type은 learning_progress, asked_topic, current_state, weak_point, review_needed, learning_preference, session_progress다. 기존 타입이 더 자연스러우면 preference/routine/task/knowledge도 사용할 수 있다.
+- active character가 cooking이면, 알러지·못 먹는 음식·식습관·강한 취향·자주 쓰는 재료·반복 레시피·사용자만의 조리 방식은 장기 기억으로 저장하고 valid_until을 null로 둔다.
+- cooking에서 "오늘/어제/이번 주에 무엇을 먹었다/해먹었다/추천받았다" 같은 일회성 식사·조리 기록은 recent_meal 또는 recent_cooking_event로 저장하고, valid_until은 event_time 기준 7일 뒤로 둔다.
+- cooking에서 특정 레시피를 사용자가 다시 해먹고 싶어 하거나 반복 레시피로 저장하길 원하면 recipe/preference로 저장하고 valid_until을 null로 둔다.
+
 각 항목 스키마:
 {
   "content": "문장 1개로 정리된 사실(사용자 기준)",
   "summary_for_prompt": "프롬프트에 넣을 짧은 요약",
-  "memory_type": "preference|event|task|identity|relationship|routine|concern|knowledge 중 하나",
+  "memory_type": "preference|event|task|identity|relationship|routine|concern|knowledge|learning_progress|asked_topic|current_state|weak_point|review_needed|learning_preference|session_progress|recipe|recent_meal|recent_cooking_event 중 하나",
   "scope": "shared|character_private|blocked 중 하나",
   "owner_character_id": "study|cooking|null",
   "domain_tags": ["짧은 태그", ...],
   "importance": 1~5 정수,
   "event_time": "YYYY-MM-DD",
+  "valid_until": "YYYY-MM-DD|null",
   "confidence": 0.0~1.0,
   "sensitivity": "low|normal|sensitive",
   "conflict_group_id": "같은 주제의 갱신/충돌을 묶는 짧은 id",
@@ -101,6 +125,7 @@ EXTRACT_BULK_PROMPT = """아래는 한 사용자의 여러 날짜에 걸친 대�
 """ + EXTRACT_RULES + """
 event_time은 각 사실이 등장한 세션의 [YYYY-MM-DD] 날짜로 한다.
 정보가 시간에 따라 바뀌면(거주지·금액·상태 등) 가장 최신 값만 남기고 옛 값은 버린다.
+단, study의 최근 학습 progress와 cooking의 최근 식사·조리 기록은 날짜별 이력이 중요하므로 최신 값 하나로 합치지 말고 최근 7일 범위에서는 날짜별 fact를 유지한다.
 
 대화 전체:
 ---
@@ -262,6 +287,12 @@ def store_facts(
         content = (fact.get("content") or "").strip()
         if not content:
             continue
+        scope = _as_scope(fact.get("scope"))
+        owner_character_id = fact.get("owner_character_id") or (
+            active_character_id if scope == "character_private" else None
+        )
+        validity_status = _as_validity_status(fact.get("validity_status"))
+        sensitivity = _as_sensitivity(fact.get("sensitivity"))
         vector = np.asarray(embed(content), dtype=np.float32)
 
         candidates: list[dict[str, Any]] = []
@@ -273,10 +304,15 @@ def store_facts(
                 FROM memory_facts
                 WHERE user_id = %s AND embedding IS NOT NULL
                   AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+                  AND selection_status IN ('selected', 'candidate', 'parked')
+                  AND validity_status <> 'outdated'
+                  AND sensitivity <> 'sensitive'
+                  AND scope = %s
+                  AND owner_character_id IS NOT DISTINCT FROM %s
                 ORDER BY embedding <=> %s
                 LIMIT 3
                 """,
-                (vector, user_id, vector),
+                (vector, user_id, scope, owner_character_id, vector),
             ).fetchall()
 
         decision = decide_update(fact, candidates) if candidates else {
@@ -291,33 +327,56 @@ def store_facts(
         if action in {"UPDATE", "CONFLICT"} and target_id:
             row = conn.execute(
                 """
-                UPDATE memory_facts SET valid_until = CURRENT_DATE
+                UPDATE memory_facts
+                SET valid_until = CURRENT_DATE,
+                    selection_status = 'archived',
+                    last_reviewed_at = NOW(),
+                    parked_reason = %s
                 WHERE memory_id = %s AND user_id = %s
                 RETURNING memory_id
                 """,
-                (target_id, user_id),
+                (f"expired by {action}", target_id, user_id),
             ).fetchone()
             if row:
                 expired_id = row["memory_id"]
 
         if action != "NOOP":
-            scope = _as_scope(fact.get("scope"))
-            owner_character_id = fact.get("owner_character_id") or (
-                active_character_id if scope == "character_private" else None
+            event_time = _parse_date(fact.get("event_time"), session_date)
+            explicit_valid_until = _parse_date(fact.get("valid_until"), None)
+            valid_until = derive_valid_until(
+                memory_type=fact.get("memory_type"),
+                owner_character_id=owner_character_id,
+                event_time=event_time,
+                explicit_valid_until=explicit_valid_until,
+            )
+            selection_status = _initial_selection_status(
+                scope=scope,
+                memory_type=fact.get("memory_type"),
+                event_time=event_time,
+                valid_until=valid_until,
+                validity_status=validity_status,
+                sensitivity=sensitivity,
+            )
+            parked_reason = (
+                "past task/event excluded from prompt selection by server date"
+                if selection_status == "parked"
+                else None
             )
             new_row = conn.execute(
                 """
                 INSERT INTO memory_facts (
                     user_id, external_id, content, summary_for_prompt, memory_type,
-                    scope, owner_character_id, domain_tags, importance, event_time,
+                    scope, owner_character_id, domain_tags, importance, event_time, valid_until,
                     validity_status, confidence, sensitivity, conflict_group_id,
-                    source_session_id, embedding
+                    selection_status, parked_reason, source_session_id, embedding
                 )
-                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
+                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                 RETURNING memory_id, external_id, user_id, content, summary_for_prompt,
                           memory_type, scope, owner_character_id, domain_tags, importance,
                           event_time, valid_until, validity_status, confidence, sensitivity,
-                          conflict_group_id, source_session_id, created_at
+                          conflict_group_id, selection_status, selection_score,
+                          selected_count, selection_miss_count, last_selected_at,
+                          last_reviewed_at, parked_reason, source_session_id, created_at
                 """,
                 (
                     user_id,
@@ -329,11 +388,14 @@ def store_facts(
                     owner_character_id,
                     fact.get("domain_tags") or [],
                     _as_importance(fact.get("importance")),
-                    _parse_date(fact.get("event_time"), session_date),
-                    _as_validity_status(fact.get("validity_status")),
+                    event_time,
+                    valid_until,
+                    validity_status,
                     _as_confidence(fact.get("confidence")),
-                    _as_sensitivity(fact.get("sensitivity")),
+                    sensitivity,
                     fact.get("conflict_group_id"),
+                    selection_status,
+                    parked_reason,
                     session_id,
                     vector,
                 ),
@@ -359,11 +421,17 @@ def retrieve(
         SELECT memory_id, external_id, user_id, content, summary_for_prompt,
                memory_type, scope, owner_character_id, domain_tags, importance,
                event_time, valid_until, validity_status, confidence, sensitivity,
-               conflict_group_id, source_session_id, created_at,
+               conflict_group_id, selection_status, selection_score,
+               selected_count, selection_miss_count, last_selected_at,
+               last_reviewed_at, parked_reason, source_session_id, created_at,
                1 - (embedding <=> %s) AS score
         FROM memory_facts
         WHERE user_id = %s AND embedding IS NOT NULL
           AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+          AND selection_status IN ('selected', 'candidate', 'parked')
+          AND validity_status <> 'outdated'
+          AND sensitivity <> 'sensitive'
+          AND scope <> 'blocked'
         ORDER BY embedding <=> %s
         LIMIT %s
         """,
@@ -671,40 +739,6 @@ def build_memory_block(
     }
 
 
-def rebuild_and_store_memory_prompt(
-    conn: psycopg.Connection,
-    user_id: str,
-    k_reflections: int = 5,
-    m_facts: int | None = None,
-    recent_split: float = 0.5,
-    consolidate: bool = False,
-) -> dict[str, Any]:
-    """build_memory_block으로 프롬프트를 재조립해 users.memory_prompt에 덮어쓴다.
-
-    세션 종료(extract) 직후 호출해 "최종 메모리 프롬프트"를 항상 최신으로 유지한다.
-    consolidate=True면 facts를 LLM으로 정리(중복/습관 압축)한 뒤 조립한다(LLM 1회).
-    반환: build_memory_block 결과({text, counts}) + updated_at.
-    """
-    block = build_memory_block(
-        conn, user_id,
-        k_reflections=k_reflections, m_facts=m_facts,
-        recent_split=recent_split, consolidate=consolidate,
-    )
-    row = conn.execute(
-        """
-        UPDATE users
-        SET memory_prompt = %s, memory_prompt_updated_at = NOW()
-        WHERE user_id = %s
-        RETURNING memory_prompt_updated_at
-        """,
-        (block["text"], user_id),
-    ).fetchone()
-    block["updated_at"] = (
-        row["memory_prompt_updated_at"].isoformat() if row and row["memory_prompt_updated_at"] else None
-    )
-    return block
-
-
 def retrieve_reflections(
     conn: psycopg.Connection, user_id: str, query: str, k: int = 5
 ) -> list[dict[str, Any]]:
@@ -739,21 +773,66 @@ def retrieve_ranked(
     각 결과에 정규화된 컴포넌트(relevance/recency/importance_score)와 최종 score를 담는다.
     """
     qvec = np.asarray(embed(query), dtype=np.float32)
-    rows = conn.execute(
+    query_tokens = _lexical_tokens(query)
+    candidate_limit = max(k, pool, RECALL_MIN_POOL)
+    vector_rows = conn.execute(
         """
         SELECT memory_id, external_id, user_id, content, summary_for_prompt,
                memory_type, scope, owner_character_id, domain_tags, importance,
                event_time, valid_until, validity_status, confidence, sensitivity,
-               conflict_group_id, source_session_id, created_at,
+               conflict_group_id, selection_status, selection_score,
+               selected_count, selection_miss_count, last_selected_at,
+               last_reviewed_at, parked_reason, source_session_id, created_at,
                1 - (embedding <=> %s) AS relevance_raw
         FROM memory_facts
         WHERE user_id = %s AND embedding IS NOT NULL
           AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+          AND selection_status IN ('selected', 'candidate', 'parked')
+          AND validity_status <> 'outdated'
+          AND sensitivity <> 'sensitive'
+          AND scope <> 'blocked'
         ORDER BY embedding <=> %s
         LIMIT %s
         """,
-        (qvec, user_id, qvec, pool),
+        (qvec, user_id, qvec, candidate_limit),
     ).fetchall()
+    rows_by_id = {int(row["memory_id"]): row for row in vector_rows}
+
+    patterns = _lexical_patterns(query_tokens)
+    if patterns:
+        lexical_rows = conn.execute(
+            """
+            SELECT memory_id, external_id, user_id, content, summary_for_prompt,
+                   memory_type, scope, owner_character_id, domain_tags, importance,
+                   event_time, valid_until, validity_status, confidence, sensitivity,
+                   conflict_group_id, selection_status, selection_score,
+                   selected_count, selection_miss_count, last_selected_at,
+                   last_reviewed_at, parked_reason, source_session_id, created_at,
+                   0.0 AS relevance_raw
+            FROM memory_facts
+            WHERE user_id = %s
+              AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+              AND selection_status IN ('selected', 'candidate', 'parked')
+              AND validity_status <> 'outdated'
+              AND sensitivity <> 'sensitive'
+              AND scope <> 'blocked'
+              AND (
+                  content ILIKE ANY(%s)
+                  OR COALESCE(summary_for_prompt, '') ILIKE ANY(%s)
+                  OR COALESCE(array_to_string(domain_tags, ' '), '') ILIKE ANY(%s)
+                  OR COALESCE(external_id, '') ILIKE ANY(%s)
+              )
+            ORDER BY COALESCE(event_time, created_at::date) DESC NULLS LAST,
+                     importance DESC NULLS LAST,
+                     memory_id DESC
+            LIMIT %s
+            """,
+            (user_id, patterns, patterns, patterns, patterns, LEXICAL_CANDIDATE_LIMIT),
+        ).fetchall()
+        for row in lexical_rows:
+            rows_by_id.setdefault(int(row["memory_id"]), row)
+
+    rows = list(rows_by_id.values())
     if not rows:
         return []
 
@@ -761,15 +840,18 @@ def retrieve_ranked(
     for row in rows:
         row["recency_raw"] = RECENCY_DECAY_PER_DAY ** _age_days(row, now)
         row["importance_raw"] = float(row["importance"] or 3)
+        row["lexical_raw"] = _lexical_score(query_tokens, row)
 
     _minmax(rows, "relevance_raw", "relevance")
     _minmax(rows, "recency_raw", "recency")
     _minmax(rows, "importance_raw", "importance_score")
     for row in rows:
+        row["lexical"] = float(row["lexical_raw"])
         row["score"] = (
             W_RELEVANCE * row["relevance"]
             + W_RECENCY * row["recency"]
             + W_IMPORTANCE * row["importance_score"]
+            + W_LEXICAL * row["lexical"]
         )
 
     rows.sort(key=lambda r: r["score"], reverse=True)
@@ -794,6 +876,79 @@ def _minmax(rows: list[dict[str, Any]], src: str, dst: str) -> None:
     span = hi - lo
     for row in rows:
         row[dst] = 0.0 if span == 0 else (row[src] - lo) / span
+
+
+def _lexical_patterns(tokens: set[str]) -> list[str]:
+    usable = [
+        token for token in sorted(tokens, key=len, reverse=True)
+        if len(token) >= 2 or any(ch.isdigit() for ch in token)
+    ]
+    return [f"%{token}%" for token in usable[:12]]
+
+
+def _lexical_score(query_tokens: set[str], row: dict[str, Any]) -> float:
+    if not query_tokens:
+        return 0.0
+    memory_text = " ".join(
+        str(value or "")
+        for value in (
+            row.get("content"),
+            row.get("summary_for_prompt"),
+            row.get("event_time"),
+            row.get("external_id"),
+            " ".join(row.get("domain_tags") or []),
+        )
+    )
+    memory_tokens = _lexical_tokens(memory_text)
+    if not memory_tokens:
+        return 0.0
+
+    matched = 0
+    for query_token in query_tokens:
+        if _token_matches(query_token, memory_tokens):
+            matched += 1
+    return matched / max(1, len(query_tokens))
+
+
+def _token_matches(query_token: str, memory_tokens: set[str]) -> bool:
+    if query_token in memory_tokens:
+        return True
+    if len(query_token) < 2 and not any(ch.isdigit() for ch in query_token):
+        return False
+    for memory_token in memory_tokens:
+        if len(memory_token) < 2 and not any(ch.isdigit() for ch in memory_token):
+            continue
+        if query_token in memory_token or memory_token in query_token:
+            return True
+    return False
+
+
+def _lexical_tokens(text: str) -> set[str]:
+    expanded = _expand_lexical_dates(text.lower())
+    return {
+        token
+        for token in _TOKEN_RE.findall(expanded)
+        if len(token) >= 2 or any(ch.isdigit() for ch in token)
+    }
+
+
+def _expand_lexical_dates(text: str) -> str:
+    def full_date(match: re.Match[str]) -> str:
+        year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        return f"{match.group(0)} {year:04d}-{month:02d}-{day:02d} {month:02d}-{day:02d} {month}월 {day}일"
+
+    def month_day(match: re.Match[str]) -> str:
+        month, day = int(match.group(1)), int(match.group(2))
+        return f"{match.group(0)} {month:02d}-{day:02d} {month}월 {day}일"
+
+    expanded = _KOREAN_DATE_RE.sub(full_date, text)
+    expanded = _KOREAN_MONTH_DAY_RE.sub(month_day, expanded)
+
+    def iso_date(match: re.Match[str]) -> str:
+        year, month, day = int(match.group(1)), int(match.group(2)), int(match.group(3))
+        return f"{match.group(0)} {month:02d}-{day:02d} {month}월 {day}일"
+
+    return _ISO_DATE_RE.sub(iso_date, expanded)
 
 
 def _as_importance(value: Any) -> int:
@@ -825,6 +980,26 @@ def _as_confidence(value: Any) -> float:
     except (TypeError, ValueError):
         return 1.0
     return min(1.0, max(0.0, n))
+
+
+def _initial_selection_status(
+    *,
+    scope: str,
+    memory_type: str | None,
+    event_time: date | None,
+    valid_until: date | None,
+    validity_status: str,
+    sensitivity: str,
+) -> str:
+    if scope == "blocked" or sensitivity == "sensitive":
+        return "blocked"
+    if valid_until is not None and valid_until <= server_today():
+        return "archived"
+    if is_past_time_bound_memory(memory_type=memory_type, event_time=event_time):
+        return "parked"
+    if validity_status == "outdated":
+        return "archived"
+    return "candidate"
 
 
 def _parse_date(value: Any, fallback: date | None) -> date | None:

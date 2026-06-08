@@ -15,7 +15,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from server.database import ensure_schema, get_conn
-from server.memory import embed, rebuild_and_store_memory_prompt
+from server.character_memory import rebuild_all_memory_sections
+from server.memory import embed
 
 
 DEFAULT_FIXTURE = ROOT / "server" / "fixtures" / "character_memory_seed.json"
@@ -44,13 +45,8 @@ def main() -> None:
             data.get("memories", []),
             embed_memories=args.embed,
         )
-        if args.rebuild_prompt:
-            rebuild_and_store_memory_prompt(
-                conn,
-                data["user"]["user_id"],
-                k_reflections=0,
-                m_facts=args.prompt_facts,
-            )
+        if args.rebuild_sections:
+            rebuild_all_memory_sections(conn, user_id=data["user"]["user_id"])
 
     print(f"Inserted memories: {inserted}")
     print(f"User ID: {data['user']['user_id']}")
@@ -77,15 +73,9 @@ def parse_args() -> argparse.Namespace:
         help="Generate OpenAI embeddings for seeded memories. Requires OPENAI_API_KEY.",
     )
     parser.add_argument(
-        "--rebuild-prompt",
+        "--rebuild-sections",
         action="store_true",
-        help="Rebuild users.memory_prompt after inserting seed facts.",
-    )
-    parser.add_argument(
-        "--prompt-facts",
-        type=int,
-        default=24,
-        help="Fact limit used with --rebuild-prompt. Default: 24.",
+        help="Rebuild user_memory_sections after inserting seed facts.",
     )
     parser.add_argument(
         "--dry-run",

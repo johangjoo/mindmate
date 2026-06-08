@@ -210,6 +210,16 @@ class FactResponse(BaseModel):
         description="민감도. (`sensitivity`)",
     )
     conflict_group_id: str | None = Field(default=None, description="갱신/충돌 그룹 ID. (`conflict_group_id`)")
+    selection_status: Literal["candidate", "selected", "parked", "archived", "blocked"] = Field(
+        default="candidate",
+        description="Prompt selection status. (`selection_status`)",
+    )
+    selection_score: float | None = Field(default=None, description="Last prompt selection score. (`selection_score`)")
+    selected_count: int = Field(default=0, description="Prompt section selected count. (`selected_count`)")
+    selection_miss_count: int = Field(default=0, description="Consecutive section-selection misses. (`selection_miss_count`)")
+    last_selected_at: str | None = Field(default=None, description="Last section-selected timestamp. (`last_selected_at`)")
+    last_reviewed_at: str | None = Field(default=None, description="Last section-reviewed timestamp. (`last_reviewed_at`)")
+    parked_reason: str | None = Field(default=None, description="Reason for parked/archive status. (`parked_reason`)")
     source_session_id: str | None = Field(default=None, description="출처 세션 ID. (`source_session_id`)")
     created_at: str = Field(description="생성 시각. ISO 8601. (`created_at`)")
 
@@ -264,20 +274,7 @@ class MemoryBlockResponse(BaseModel):
     )
     updated_at: str | None = Field(
         default=None,
-        description="users.memory_prompt에 저장된 경우 갱신 시각(ISO 8601). 저장 안 한 조회는 null. (`updated_at`)",
-    )
-
-
-class StoredPromptResponse(BaseModel):
-    """users.memory_prompt에 저장된 최종 메모리 프롬프트."""
-
-    text: str | None = Field(
-        default=None,
-        description="저장된 프롬프트 텍스트. 아직 생성 전이면 null. (`text`)",
-    )
-    updated_at: str | None = Field(
-        default=None,
-        description="마지막 갱신 시각(ISO 8601). 아직 생성 전이면 null. (`updated_at`)",
+        description="Legacy compatibility field. Generated memory blocks are not stored. (`updated_at`)",
     )
 
 
@@ -363,3 +360,4 @@ class FactSearchResult(FactResponse):
     relevance: float | None = Field(default=None, description="정규화된 의미 유사도(weighted 모드). (`relevance`)")
     recency: float | None = Field(default=None, description="정규화된 최신성(weighted 모드). (`recency`)")
     importance_score: float | None = Field(default=None, description="정규화된 중요도(weighted 모드). (`importance_score`)")
+    lexical: float | None = Field(default=None, description="날짜/고유명사/키워드 일치 점수(weighted 모드). (`lexical`)")

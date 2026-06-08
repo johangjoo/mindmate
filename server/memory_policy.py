@@ -48,10 +48,12 @@ def apply_memory_policy(
             item = dict(memory)
             item["policy_score"] = decision["score"]
             item["policy_reason"] = decision["reason"]
+            item["_rank_score"] = rank_score(item)
             decisions.append(item)
 
     decisions.sort(
         key=lambda item: (
+            item.get("_rank_score") or 0.0,
             item.get("policy_score") or 0.0,
             item.get("event_time") or date.min,
             item.get("memory_id") or 0,
@@ -59,6 +61,14 @@ def apply_memory_policy(
         reverse=True,
     )
     return decisions
+
+
+def rank_score(memory: dict[str, Any]) -> float:
+    """Use retrieval relevance when present; otherwise keep policy-only ordering."""
+    policy_score = float(memory.get("policy_score") or 0.0)
+    if memory.get("score") is None:
+        return policy_score
+    return float(memory.get("score") or 0.0) + (0.25 * policy_score)
 
 
 def decide_memory(

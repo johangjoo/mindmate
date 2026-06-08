@@ -16,7 +16,7 @@ _BASE_INSTRUCTIONS = """당신은 '{robot_name}'입니다. 사용자 '{user_name
 
 [중요 규칙]
 사용자가 대화를 마치려는 의도를 보이면 반드시 end_session 툴을 먼저 호출한 뒤 짧게 마무리 인사를 건네라.
-종료 의도의 예시: "이제 그만할게", "들어가 볼게", "잘게", "꺼줘", "종료해줘", "그만할래", "끊을게", "나 자야겠다", "이만 할게".
+종료 의도의 예시: "이제 그만할게", "이제 그만 가봐", "들어가 볼게", "잘게", "꺼줘", "종료해줘", "그만할래", "끊을게", "나 자야겠다", "오늘은 여기까지", "대화 끝".
 """.strip()
 
 _CONTEXT_SECTION = """
@@ -27,6 +27,34 @@ _CONTEXT_SECTION = """
 _FALLBACK_INSTRUCTIONS = (
     "당신은 Mindmate입니다. 사용자의 AI 동반자 로봇입니다. 항상 한국어로 자연스럽게 대화하세요."
 )
+
+
+def _build_base_instructions_from_user(user: dict[str, Any]) -> tuple[str, str | None]:
+    user_name = str(user.get("user_name") or "사용자").strip()
+    robot_name = str(user.get("robot_name") or "Mindmate").strip()
+    persona = str(user.get("persona") or "친절하고 자연스럽게 대화해줘").strip()
+    location = str(user.get("location") or "").strip() or None
+
+    info_parts: list[str] = []
+    if user.get("age"):
+        info_parts.append(f"나이: {user['age']}세")
+    if user.get("job"):
+        info_parts.append(f"직업: {user['job']}")
+    if location:
+        info_parts.append(f"거주지: {location}")
+    if user.get("living_info"):
+        info_parts.append(f"생활환경: {user['living_info']}")
+    user_info = " / ".join(info_parts) if info_parts else "정보 없음"
+
+    return (
+        _BASE_INSTRUCTIONS.format(
+            robot_name=robot_name,
+            user_name=user_name,
+            user_info=user_info,
+            persona=persona,
+        ),
+        location,
+    )
 
 
 def build_instructions(
@@ -43,37 +71,15 @@ def build_instructions(
     if not context:
         return fallback_instructions, None
 
+    user: dict[str, Any] = context.get("user") or {}
     pack_text = str(context.get("text") or "").strip()
     if pack_text:
-        user_for_pack: dict[str, Any] = context.get("user") or {}
-        location_for_pack = str(user_for_pack.get("location") or "").strip() or None
-        return f"{fallback_instructions}\n\n{pack_text}", location_for_pack
+        if user:
+            instructions, location = _build_base_instructions_from_user(user)
+            return f"{instructions}\n\n{pack_text}", location
+        return f"{fallback_instructions}\n\n{pack_text}", None
 
-    user: dict[str, Any] = context.get("user") or {}
-
-    user_name = str(user.get("user_name") or "사용자").strip()
-    robot_name = str(user.get("robot_name") or "Mindmate").strip()
-    persona = str(user.get("persona") or "친절하고 자연스럽게 대화해줘").strip()
-    location = str(user.get("location") or "").strip() or None
-
-    # 사용자 배경 정보 조합
-    info_parts: list[str] = []
-    if user.get("age"):
-        info_parts.append(f"나이: {user['age']}세")
-    if user.get("job"):
-        info_parts.append(f"직업: {user['job']}")
-    if location:
-        info_parts.append(f"거주지: {location}")
-    if user.get("living_info"):
-        info_parts.append(f"생활환경: {user['living_info']}")
-    user_info = " / ".join(info_parts) if info_parts else "정보 없음"
-
-    instructions = _BASE_INSTRUCTIONS.format(
-        robot_name=robot_name,
-        user_name=user_name,
-        user_info=user_info,
-        persona=persona,
-    )
+    instructions, location = _build_base_instructions_from_user(user)
 
     # 최근 기억 섹션 추가
     context_lines: list[str] = []

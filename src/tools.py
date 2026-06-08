@@ -89,11 +89,23 @@ def switch_character(
     normalized = normalize_character_id(character_id)
     normalized_score = _normalize_switch_score(score)
     cleaned_reason = str(reason or "").strip()
+    current_character_id = normalize_character_id(_MEMORY_CHARACTER_ID)
+    if normalized == current_character_id:
+        return {
+            "ok": True,
+            "action": "switch_character_skipped",
+            "character_id": normalized,
+            "current_character_id": current_character_id,
+            "score": normalized_score,
+            "reason": cleaned_reason,
+            "message": "이미 현재 캐릭터이므로 세션을 재시작하지 말고 현재 캐릭터로 답합니다.",
+        }
     if normalized_score < 7.0:
         return {
             "ok": True,
             "action": "switch_character_skipped",
             "character_id": normalized,
+            "current_character_id": current_character_id,
             "score": normalized_score,
             "reason": cleaned_reason,
             "message": "전환 점수가 7점 미만이므로 현재 세션을 유지합니다.",
@@ -102,6 +114,7 @@ def switch_character(
         "ok": True,
         "action": "switch_character",
         "character_id": normalized,
+        "current_character_id": current_character_id,
         "score": normalized_score,
         "reason": cleaned_reason,
         "message": f"{normalized} 캐릭터로 새 Realtime 세션을 시작해야 합니다.",
@@ -218,6 +231,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "description": (
             "사용자 발화가 현재 캐릭터보다 다른 캐릭터에 더 적합할 때 먼저 호출한다. "
             "새 캐릭터 주제와의 관련도를 0~10점으로 평가하고, 7점 이상일 때만 전환한다. "
+            "현재 캐릭터와 같은 character_id로는 절대 호출하지 않는다. "
             "요리, 식사, 재료, 레시피, 조리 관련 발화는 cooking을 선택한다. "
             "공부, 과제, 시험, 개념 설명, 문제 풀이 관련 발화는 study를 선택한다."
         ),
@@ -523,6 +537,7 @@ def list_tasks(task_date: str | None = None) -> dict[str, Any]:
             }
             for item in facts
             if item.get("memory_type") == "task"
+            and item.get("selection_status") in {"candidate", "selected"}
             and (not task_date or item.get("event_time") == task_date)
         ]
         return {"ok": True, "count": len(tasks), "tasks": tasks[:10]}

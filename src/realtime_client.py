@@ -23,6 +23,9 @@ class RealtimeClientOptions:
     transcription_prompt: str
     instructions: str
     barge_in_enabled: bool
+    vad_threshold: float = 0.5
+    vad_prefix_padding_ms: int = 300
+    vad_silence_duration_ms: int = 350
     transcribe_model: str = "gpt-4o-mini-transcribe"
     # gpt-realtime-2 추론 강도: minimal | low | medium | high | xhigh (빈 문자열이면 미전송)
     reasoning_effort: str = "low"
@@ -70,10 +73,11 @@ class RealtimeClient:
                     "transcription": transcription_config,
                     "turn_detection": {
                         "type": "server_vad",
+                        "threshold": self._options.vad_threshold,
                         "create_response": False,
                         "interrupt_response": self._options.barge_in_enabled,
-                        "prefix_padding_ms": 300,
-                        "silence_duration_ms": 350,
+                        "prefix_padding_ms": self._options.vad_prefix_padding_ms,
+                        "silence_duration_ms": self._options.vad_silence_duration_ms,
                     },
                 },
                 "output": {

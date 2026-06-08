@@ -145,7 +145,7 @@ def main():
           [["Mem0 (추출·갱신)", "extract_facts / decide_update / valid_until 만료", "잡음·토큰 줄이고 변하는 정보 갱신"],
            ["Generative Agents", "retrieve_ranked / reflect", "코사인만으론 부족 → recency·importance·통찰"],
            ["A-Mem(정신)", "consolidate_facts", "중복·파편 정리(숫자·고유명사 불변)"],
-           ["압축 캐시(우리식)", "build_memory_block → users.memory_prompt", "세션시작 즉석조립 대신 캐시 주입"],
+           ["압축 캐시(우리식)", "user_memory_sections(shared/study/cooking)", "세션시작 즉석조립 대신 섹션 캐시 주입"],
            ["MemGPT(정신)", "1단 압축 + 2단 recall_detail", "평소 가볍게, 필요시만 깊게"],
            ["캐릭터 라우팅(고유)", "MAP + CMP (예정)", "공유/비공개 기억 선택·오염 차단"]])
     para(doc, "기술 스택", bold=True)
@@ -168,7 +168,7 @@ def main():
     bullet(doc, "L0 raw_sessions: 원본 세션(transcript+raw_text)")
     bullet(doc, "L1 memory_facts: 추출 사실(embedding 1536, importance, valid_until=망각축, HNSW)")
     bullet(doc, "L3 reflections: 상위 통찰(source_memory_ids)")
-    bullet(doc, "cached: users.memory_prompt (세션시작 주입용 압축 프롬프트)")
+    bullet(doc, "cached: user_memory_sections (세션시작 주입용 shared/study/cooking 압축 섹션)")
 
     # ── 7. 핵심 수치 ──
     h(doc, "7. 핵심 실험 수치 (현재 보유)", 1)

@@ -16,17 +16,14 @@ CREATE TABLE IF NOT EXISTS users (
     location    TEXT,
     habit       TEXT,
     api_key     TEXT NOT NULL,
-    -- 세션 종료 시점마다 build_memory_block으로 재조립해 저장하는 "최종 메모리 프롬프트".
-    -- 세션 시작 시 즉석 조립 대신 이 값을 꺼내 쓴다.
-    memory_prompt            TEXT,
-    memory_prompt_updated_at TIMESTAMPTZ,
+    -- Realtime prompt-ready memory caches live in user_memory_sections.
     created_at  TIMESTAMPTZ DEFAULT NOW()
 );
 CREATE INDEX IF NOT EXISTS idx_users_name ON users(user_name);
 
--- 기존 users 테이블에 컬럼이 없으면 추가(멱등).
-ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_prompt TEXT;
-ALTER TABLE users ADD COLUMN IF NOT EXISTS memory_prompt_updated_at TIMESTAMPTZ;
+-- Remove legacy users.memory_prompt columns if an older database has them.
+ALTER TABLE users DROP COLUMN IF EXISTS memory_prompt;
+ALTER TABLE users DROP COLUMN IF EXISTS memory_prompt_updated_at;
 
 -- L0: 원본 세션
 CREATE TABLE IF NOT EXISTS raw_sessions (
@@ -73,6 +70,14 @@ CREATE TABLE IF NOT EXISTS memory_facts (
     confidence    REAL DEFAULT 1.0,
     sensitivity   TEXT NOT NULL DEFAULT 'normal',
     conflict_group_id TEXT,
+    selection_status TEXT NOT NULL DEFAULT 'candidate'
+        CHECK (selection_status IN ('candidate', 'selected', 'parked', 'archived', 'blocked')),
+    selection_score REAL,
+    selected_count INT NOT NULL DEFAULT 0,
+    selection_miss_count INT NOT NULL DEFAULT 0,
+    last_selected_at TIMESTAMPTZ,
+    last_reviewed_at TIMESTAMPTZ,
+    parked_reason TEXT,
     source_session_id TEXT REFERENCES raw_sessions(session_id),
     embedding     VECTOR(1536),
     created_at    TIMESTAMPTZ DEFAULT NOW()
@@ -85,47 +90,37 @@ ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS validity_status TEXT NOT NULL 
 ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS confidence REAL DEFAULT 1.0;
 ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS sensitivity TEXT NOT NULL DEFAULT 'normal';
 ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS conflict_group_id TEXT;
+ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS selection_status TEXT NOT NULL DEFAULT 'candidate';
+ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS selection_score REAL;
+ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS selected_count INT NOT NULL DEFAULT 0;
+ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS selection_miss_count INT NOT NULL DEFAULT 0;
+ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS last_selected_at TIMESTAMPTZ;
+ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS last_reviewed_at TIMESTAMPTZ;
+ALTER TABLE memory_facts ADD COLUMN IF NOT EXISTS parked_reason TEXT;
+UPDATE memory_facts
+SET selection_status = CASE
+        WHEN scope = 'blocked' OR sensitivity = 'sensitive' THEN 'blocked'
+        ELSE 'archived'
+    END,
+    last_reviewed_at = COALESCE(last_reviewed_at, NOW()),
+    parked_reason = COALESCE(parked_reason, 'schema backfill: excluded from prompt selection')
+WHERE (scope = 'blocked'
+       OR sensitivity = 'sensitive'
+       OR validity_status = 'outdated'
+       OR valid_until <= CURRENT_DATE)
+  AND selection_status NOT IN ('archived', 'blocked');
 CREATE INDEX IF NOT EXISTS idx_facts_user ON memory_facts(user_id);
 CREATE INDEX IF NOT EXISTS idx_facts_scope_owner ON memory_facts(user_id, scope, owner_character_id);
 CREATE INDEX IF NOT EXISTS idx_facts_conflict ON memory_facts(user_id, conflict_group_id);
+CREATE INDEX IF NOT EXISTS idx_facts_selection
+    ON memory_facts(user_id, selection_status, scope, owner_character_id);
 CREATE UNIQUE INDEX IF NOT EXISTS idx_facts_external_id
     ON memory_facts(user_id, external_id)
     WHERE external_id IS NOT NULL;
 CREATE INDEX IF NOT EXISTS idx_facts_vec  ON memory_facts USING hnsw (embedding vector_cosine_ops);
 
--- 캐릭터별 실행 프롬프트 캐시.
--- memory_facts는 원본 기억 창고이고, 이 테이블은 Realtime 시작 때 바로 붙일
--- "character prompt + shared memory + character memory" 조립 결과를 저장한다.
-CREATE TABLE IF NOT EXISTS user_character_prompts (
-    user_id              TEXT NOT NULL,
-    character_id         TEXT NOT NULL,
-    prompt_text          TEXT NOT NULL,
-    included_memory_ids  BIGINT[] NOT NULL DEFAULT '{}',
-    blocked_memory_ids   BIGINT[] NOT NULL DEFAULT '{}',
-    counts               JSONB NOT NULL DEFAULT '{}'::jsonb,
-    shared_limit         INT NOT NULL DEFAULT 8,
-    private_limit        INT NOT NULL DEFAULT 8,
-    reflection_limit     INT NOT NULL DEFAULT 4,
-    max_prompt_chars     INT NOT NULL DEFAULT 5000,
-    build_mode           TEXT NOT NULL DEFAULT 'score_pruned',
-    updated_from_session_id TEXT,
-    created_at           TIMESTAMPTZ DEFAULT NOW(),
-    updated_at           TIMESTAMPTZ DEFAULT NOW(),
-    PRIMARY KEY (user_id, character_id)
-);
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS included_memory_ids BIGINT[] NOT NULL DEFAULT '{}';
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS blocked_memory_ids BIGINT[] NOT NULL DEFAULT '{}';
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS counts JSONB NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS shared_limit INT NOT NULL DEFAULT 8;
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS private_limit INT NOT NULL DEFAULT 8;
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS reflection_limit INT NOT NULL DEFAULT 4;
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS max_prompt_chars INT NOT NULL DEFAULT 5000;
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS build_mode TEXT NOT NULL DEFAULT 'score_pruned';
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS updated_from_session_id TEXT;
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS created_at TIMESTAMPTZ DEFAULT NOW();
-ALTER TABLE user_character_prompts ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ DEFAULT NOW();
-CREATE INDEX IF NOT EXISTS idx_user_character_prompts_updated
-    ON user_character_prompts(user_id, updated_at DESC);
+-- Remove legacy whole-character prompt cache if an older database has it.
+DROP TABLE IF EXISTS user_character_prompts;
 
 -- User-specific prompt-ready memory sections.
 -- memory_facts remains the source of truth. These rows are the compact sections
@@ -137,7 +132,7 @@ CREATE TABLE IF NOT EXISTS user_memory_sections (
     included_memory_ids  BIGINT[] NOT NULL DEFAULT '{}',
     blocked_memory_ids   BIGINT[] NOT NULL DEFAULT '{}',
     counts               JSONB NOT NULL DEFAULT '{}'::jsonb,
-    memory_limit         INT NOT NULL DEFAULT 8,
+    memory_limit         INT NOT NULL DEFAULT 0,
     max_section_chars    INT NOT NULL DEFAULT 2500,
     build_mode           TEXT NOT NULL DEFAULT 'score_pruned_sections',
     updated_from_session_id TEXT,
@@ -149,7 +144,7 @@ ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS section_text TEXT NOT 
 ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS included_memory_ids BIGINT[] NOT NULL DEFAULT '{}';
 ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS blocked_memory_ids BIGINT[] NOT NULL DEFAULT '{}';
 ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS counts JSONB NOT NULL DEFAULT '{}'::jsonb;
-ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS memory_limit INT NOT NULL DEFAULT 8;
+ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS memory_limit INT NOT NULL DEFAULT 0;
 ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS max_section_chars INT NOT NULL DEFAULT 2500;
 ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS build_mode TEXT NOT NULL DEFAULT 'score_pruned_sections';
 ALTER TABLE user_memory_sections ADD COLUMN IF NOT EXISTS updated_from_session_id TEXT;

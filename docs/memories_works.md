@@ -385,7 +385,7 @@ study 시작 후 말해볼 예시:
 
 ## 8. 현재 남아 있는 주의점
 
-- `users.memory_prompt`와 `user_character_prompts`는 과거 실험/호환 경로로 남아 있다. 현재 Realtime 경로의 핵심은 `user_memory_sections`다.
+- legacy `users.memory_prompt` 컬럼과 `user_character_prompts` 테이블은 제거했다. 현재 Realtime 경로의 핵심은 `user_memory_sections`다.
 - 현재 section update는 LLM이 기존 prompt를 직접 수정하는 방식이 아니라, DB fact에서 다시 상위 기억을 뽑는 방식이다.
 - 실제 마이크/스피커 Realtime 테스트에서 assistant transcript 저장이 안정적인지 확인해야 한다.
 - `.env`의 원격 서버 URL이 새 endpoint를 지원하지 않으면 local server로 테스트해야 한다.

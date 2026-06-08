@@ -263,6 +263,9 @@ async def run_console_session(
             if end_session_event.is_set():
                 if requested_character_id:
                     print(f"\n[character switch] {requested_character_id} 캐릭터로 세션을 다시 시작합니다.")
+                    deadline = time.monotonic() + 3.0
+                    while audio_io.get_buffered_output_duration() > 0 and time.monotonic() < deadline:
+                        await asyncio.sleep(0.1)
                     exit_reason = "switch"
                     break
                 print("\n[session end] 사용자 요청으로 세션 종료.")
@@ -327,9 +330,11 @@ async def stream_microphone_audio(
 
 
 _FAREWELL_KEYWORDS = (
-    "이제 그만", "그만할게", "그만 할게", "들어가 볼게", "들어갈게",
-    "잘게", "자야겠다", "꺼줘", "종료해줘", "끊을게", "이만 할게",
-    "이만할게", "나 갈게", "가볼게", "그만하자",
+    "이제 그만", "이제그만", "이제 그만 가봐", "이제그만가봐",
+    "그만할게", "그만 할게", "들어가 볼게", "들어갈게",
+    "잘게", "자야겠다", "꺼줘", "종료해줘", "끊을게", "끝낼게",
+    "이만 할게", "이만할게", "오늘은 여기까지", "대화 끝",
+    "나 갈게", "가볼게", "그만하자",
 )
 
 

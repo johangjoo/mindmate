@@ -5,10 +5,18 @@ from typing import Any
 from psycopg.types.json import Jsonb
 
 from server.memory_policy import apply_memory_policy
+from server.memory_lifecycle import PROMPT_TIME_BOUND_TYPES, server_today
 
 
 SHARED_SECTION = "shared"
 CHARACTER_SECTIONS = {"study", "cooking"}
+SECTION_CANDIDATE_STATUSES = ("candidate", "selected")
+PARK_AFTER_MISSES = 3
+PARK_IMPORTANCE_MAX = 3
+DEFAULT_MEMORY_LIMIT = 0
+DEFAULT_REFLECTION_LIMIT = 0
+DEFAULT_MAX_PROMPT_CHARS = 12000
+MAX_UNBOUNDED_REFLECTIONS = 50
 
 
 def build_character_memory_pack(
@@ -16,10 +24,10 @@ def build_character_memory_pack(
     *,
     user_id: str,
     character_id: str,
-    shared_limit: int = 8,
-    private_limit: int = 8,
-    reflection_limit: int = 4,
-    max_prompt_chars: int = 5000,
+    shared_limit: int = DEFAULT_MEMORY_LIMIT,
+    private_limit: int = DEFAULT_MEMORY_LIMIT,
+    reflection_limit: int = DEFAULT_REFLECTION_LIMIT,
+    max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
     log_decisions: bool = False,
 ) -> dict[str, Any]:
     """Build a Realtime memory pack directly from facts without using cache."""
@@ -62,10 +70,10 @@ def get_or_build_character_memory_pack(
     *,
     user_id: str,
     character_id: str,
-    shared_limit: int = 8,
-    private_limit: int = 8,
-    reflection_limit: int = 4,
-    max_prompt_chars: int = 5000,
+    shared_limit: int = DEFAULT_MEMORY_LIMIT,
+    private_limit: int = DEFAULT_MEMORY_LIMIT,
+    reflection_limit: int = DEFAULT_REFLECTION_LIMIT,
+    max_prompt_chars: int = DEFAULT_MAX_PROMPT_CHARS,
     refresh_cache: bool = False,
     log_decisions: bool = False,
 ) -> dict[str, Any]:
@@ -112,7 +120,7 @@ def build_memory_section(
     *,
     user_id: str,
     section_key: str,
-    memory_limit: int = 8,
+    memory_limit: int = DEFAULT_MEMORY_LIMIT,
     max_section_chars: int = 2500,
     log_decisions: bool = False,
 ) -> dict[str, Any]:
@@ -129,7 +137,12 @@ def build_memory_section(
         query=f"memory_section:{section_key}",
         log_decisions=log_decisions,
     )
-    selected = allowed[: max(memory_limit, 0)]
+    selected = select_memories_for_section(
+        section_key=section_key,
+        memories=allowed,
+        memory_limit=memory_limit,
+        max_section_chars=max_section_chars,
+    )
     included_ids = [row["memory_id"] for row in selected]
     allowed_ids = {row["memory_id"] for row in allowed}
     blocked_ids = [row["memory_id"] for row in candidates if row["memory_id"] not in allowed_ids]
@@ -149,6 +162,8 @@ def build_memory_section(
         "section_text": section_text,
         "included_memory_ids": included_ids,
         "blocked_memory_ids": blocked_ids,
+        "allowed_memory_ids": [row["memory_id"] for row in allowed],
+        "selected_memories": selected,
         "counts": counts,
         "memory_limit": memory_limit,
         "max_section_chars": max_section_chars,
@@ -160,7 +175,7 @@ def get_or_build_memory_section(
     *,
     user_id: str,
     section_key: str,
-    memory_limit: int = 8,
+    memory_limit: int = DEFAULT_MEMORY_LIMIT,
     max_section_chars: int = 2500,
     refresh_cache: bool = False,
     updated_from_session_id: str | None = None,
@@ -193,11 +208,13 @@ def rebuild_memory_section_cache(
     *,
     user_id: str,
     section_key: str,
-    memory_limit: int = 8,
+    memory_limit: int = DEFAULT_MEMORY_LIMIT,
     max_section_chars: int = 2500,
     updated_from_session_id: str | None = None,
     log_decisions: bool = False,
 ) -> dict[str, Any]:
+    archive_expired_prompt_memories(conn, user_id=user_id, section_key=section_key)
+    park_past_time_bound_prompt_memories(conn, user_id=user_id, section_key=section_key)
     section = build_memory_section(
         conn,
         user_id=user_id,
@@ -205,6 +222,13 @@ def rebuild_memory_section_cache(
         memory_limit=memory_limit,
         max_section_chars=max_section_chars,
         log_decisions=log_decisions,
+    )
+    update_memory_selection_statuses(
+        conn,
+        user_id=user_id,
+        section_key=section["section_key"],
+        selected_memories=section.get("selected_memories", []),
+        allowed_memory_ids=section.get("allowed_memory_ids", []),
     )
     conn.execute(
         """
@@ -387,21 +411,172 @@ def fetch_section_candidates(
         where = "user_id = %s AND scope = 'character_private' AND owner_character_id = %s"
         params = (user_id, section_key)
 
+    today = server_today()
+    query_params = (*params, today, list(PROMPT_TIME_BOUND_TYPES), today)
+
     return conn.execute(
         f"""
         SELECT memory_id, external_id, user_id, content, summary_for_prompt,
                memory_type, scope, owner_character_id, domain_tags, importance,
                event_time, valid_until, validity_status, confidence, sensitivity,
-               conflict_group_id, source_session_id, created_at
+               conflict_group_id, selection_status, selection_score,
+               selected_count, selection_miss_count, last_selected_at,
+               last_reviewed_at, parked_reason, source_session_id, created_at
         FROM memory_facts
         WHERE {where}
-          AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+          AND (valid_until IS NULL OR valid_until > %s)
+          AND validity_status <> 'outdated'
+          AND sensitivity <> 'sensitive'
+          AND selection_status IN ('candidate', 'selected')
+          AND NOT (
+              memory_type = ANY(%s)
+              AND event_time IS NOT NULL
+              AND event_time < %s
+          )
         ORDER BY COALESCE(event_time, created_at::date) DESC NULLS LAST,
                  importance DESC NULLS LAST,
                  memory_id DESC
         """,
-        params,
+        query_params,
     ).fetchall()
+
+
+def archive_expired_prompt_memories(
+    conn: Any,
+    *,
+    user_id: str,
+    section_key: str,
+) -> None:
+    if section_key == SHARED_SECTION:
+        where = "user_id = %s AND scope = 'shared'"
+        params: tuple[Any, ...] = (user_id,)
+    else:
+        where = "user_id = %s AND scope = 'character_private' AND owner_character_id = %s"
+        params = (user_id, section_key)
+
+    today = server_today()
+    conn.execute(
+        f"""
+        UPDATE memory_facts
+        SET selection_status = 'archived',
+            last_reviewed_at = NOW(),
+            parked_reason = %s
+        WHERE {where}
+          AND selection_status IN ('candidate', 'selected', 'parked')
+          AND valid_until IS NOT NULL
+          AND valid_until <= %s
+        """,
+        (
+            "valid_until elapsed; archived from prompt selection",
+            *params,
+            today,
+        ),
+    )
+
+
+def park_past_time_bound_prompt_memories(
+    conn: Any,
+    *,
+    user_id: str,
+    section_key: str,
+) -> None:
+    if section_key == SHARED_SECTION:
+        where = "user_id = %s AND scope = 'shared'"
+        params: tuple[Any, ...] = (user_id,)
+    else:
+        where = "user_id = %s AND scope = 'character_private' AND owner_character_id = %s"
+        params = (user_id, section_key)
+
+    today = server_today()
+    conn.execute(
+        f"""
+        UPDATE memory_facts
+        SET selection_status = 'parked',
+            last_reviewed_at = NOW(),
+            parked_reason = %s
+        WHERE {where}
+          AND selection_status IN ('candidate', 'selected')
+          AND memory_type = ANY(%s)
+          AND event_time IS NOT NULL
+          AND event_time < %s
+          AND (valid_until IS NULL OR valid_until > %s)
+          AND validity_status <> 'outdated'
+          AND sensitivity <> 'sensitive'
+        """,
+        (
+            "past task/event excluded from prompt selection by server date",
+            *params,
+            list(PROMPT_TIME_BOUND_TYPES),
+            today,
+            today,
+        ),
+    )
+
+
+def update_memory_selection_statuses(
+    conn: Any,
+    *,
+    user_id: str,
+    section_key: str,
+    selected_memories: list[dict[str, Any]],
+    allowed_memory_ids: list[int],
+) -> None:
+    selected_ids = [int(row["memory_id"]) for row in selected_memories]
+    allowed_ids = [int(memory_id) for memory_id in allowed_memory_ids]
+    missed_ids = [memory_id for memory_id in allowed_ids if memory_id not in set(selected_ids)]
+
+    for memory in selected_memories:
+        conn.execute(
+            """
+            UPDATE memory_facts
+            SET selection_status = 'selected',
+                selection_score = %s,
+                selected_count = selected_count + 1,
+                selection_miss_count = 0,
+                last_selected_at = NOW(),
+                last_reviewed_at = NOW(),
+                parked_reason = NULL
+            WHERE user_id = %s AND memory_id = %s
+            """,
+            (
+                float(memory.get("policy_score") or 0.0),
+                user_id,
+                memory["memory_id"],
+            ),
+        )
+
+    if missed_ids:
+        conn.execute(
+            """
+            UPDATE memory_facts
+            SET selection_miss_count = selection_miss_count + 1,
+                last_reviewed_at = NOW(),
+                selection_status = CASE
+                    WHEN selection_miss_count + 1 >= %s
+                         AND COALESCE(importance, 3) <= %s
+                    THEN 'parked'
+                    ELSE 'candidate'
+                END,
+                parked_reason = CASE
+                    WHEN selection_miss_count + 1 >= %s
+                         AND COALESCE(importance, 3) <= %s
+                    THEN %s
+                    ELSE parked_reason
+                END
+            WHERE user_id = %s
+              AND memory_id = ANY(%s)
+              AND selection_status IN ('candidate', 'selected')
+            """,
+            (
+                PARK_AFTER_MISSES,
+                PARK_IMPORTANCE_MAX,
+                PARK_AFTER_MISSES,
+                PARK_IMPORTANCE_MAX,
+                f"missed {PARK_AFTER_MISSES} {section_key} section selections",
+                user_id,
+                missed_ids,
+            ),
+        )
 
 
 def fetch_reflections(
@@ -411,8 +586,7 @@ def fetch_reflections(
     character_id: str,
     reflection_limit: int,
 ) -> list[dict[str, Any]]:
-    if reflection_limit <= 0:
-        return []
+    sql_limit = MAX_UNBOUNDED_REFLECTIONS if reflection_limit <= 0 else reflection_limit
     return conn.execute(
         """
         SELECT reflection_id, character_id, summary, source_memory_ids, created_at
@@ -421,7 +595,7 @@ def fetch_reflections(
         ORDER BY created_at DESC, reflection_id DESC
         LIMIT %s
         """,
-        (user_id, character_id, reflection_limit),
+        (user_id, character_id, sql_limit),
     ).fetchall()
 
 
@@ -512,10 +686,13 @@ def render_pack_from_sections(
     )
     for label, key in (
         ("name", "user_name"),
+        ("robot_name", "robot_name"),
+        ("age", "age"),
         ("job", "job"),
         ("location", "location"),
         ("living", "living_info"),
         ("habit", "habit"),
+        ("persona", "persona"),
     ):
         if user.get(key):
             lines.append(f"- {label}: {user[key]}")
@@ -546,10 +723,7 @@ def render_memory_section(
         return ""
     lines = [section_title(section_key)]
     for memory in memories:
-        summary = memory.get("summary_for_prompt") or memory["content"]
-        memory_type = f"[{memory['memory_type']}] " if memory.get("memory_type") else ""
-        event = f" ({memory['event_time']})" if memory.get("event_time") else ""
-        next_line = f"- {memory_type}{summary}{event}"
+        next_line = format_memory_line(memory)
         candidate_text = "\n".join([*lines, next_line]).strip() + "\n"
         if len(candidate_text) > max_section_chars and len(lines) > 1:
             break
@@ -561,6 +735,40 @@ def render_memory_section(
     return text[: max_section_chars - 24].rstrip() + "\n...[trimmed]\n"
 
 
+def select_memories_for_section(
+    *,
+    section_key: str,
+    memories: list[dict[str, Any]],
+    memory_limit: int,
+    max_section_chars: int,
+) -> list[dict[str, Any]]:
+    """Select by score order until the section character budget is full.
+
+    memory_limit > 0 keeps the old hard-count behavior for explicit API callers.
+    memory_limit <= 0 means "no count cap"; the section is bounded by chars only.
+    """
+    selected: list[dict[str, Any]] = []
+    lines = [section_title(section_key)]
+    source = memories[:memory_limit] if memory_limit > 0 else memories
+    for memory in source:
+        next_line = format_memory_line(memory)
+        candidate_text = "\n".join([*lines, next_line]).strip() + "\n"
+        if len(candidate_text) > max_section_chars and selected:
+            break
+        selected.append(memory)
+        lines.append(next_line)
+        if len(candidate_text) > max_section_chars:
+            break
+    return selected
+
+
+def format_memory_line(memory: dict[str, Any]) -> str:
+    summary = memory.get("summary_for_prompt") or memory["content"]
+    memory_type = f"[{memory['memory_type']}] " if memory.get("memory_type") else ""
+    event = f" ({memory['event_time']})" if memory.get("event_time") else ""
+    return f"- {memory_type}{summary}{event}"
+
+
 def section_title(section_key: str) -> str:
     if section_key == SHARED_SECTION:
         return "## Shared Memory"
@@ -568,7 +776,7 @@ def section_title(section_key: str) -> str:
 
 
 def section_char_limit(max_prompt_chars: int) -> int:
-    return max(700, min(2500, max_prompt_chars // 2))
+    return max(1200, min(5200, int(max_prompt_chars * 0.38)))
 
 
 def require_user(conn: Any, user_id: str) -> dict[str, Any]:

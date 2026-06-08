@@ -42,7 +42,7 @@ LongMemEval은 **한 항목당 질문이 1개**라, 한 인물(한 user_id)을 �
 |---|---|---|
 | **T1** | 질문만 | 하한선 — 기억 없으면 못 맞춤 |
 | **T2** | 그 인물의 세션 원문 전부 | 상한선 — 다 주면 맞지만 토큰 폭발 |
-| **T3** | 그 인물의 `memory_prompt`(우리 압축본) | 우리 시스템 — 적은 토큰으로 T2급 정확도? |
+| **T3** | 그 인물의 `user_memory_sections` 압축본 | 우리 시스템 — 적은 토큰으로 T2급 정확도? |
 
 → **증명 목표: T3가 T2에 근접한 정확도를, T2의 몇 분의 1 토큰으로 낸다.**
 
@@ -83,7 +83,7 @@ JSON 스키마(`data/lme_pick/852ce960_quiz.json` 참고):
 ## 3. 실행 방법
 
 전제: PostgreSQL 컨테이너 + `OPENAI_API_KEY`(채점에 LLM 사용). 대상 user의
-raw_sessions 적재와 `memory_prompt` 생성(extract→rebuild)이 끝나 있어야 T2·T3가 의미 있다.
+raw_sessions 적재와 `user_memory_sections` 생성(extract→section rebuild)이 끝나 있어야 T2·T3가 의미 있다.
 
 ```bash
 # T1/T2/T3 모두
@@ -121,6 +121,6 @@ python -m eval.quiz_runner --quiz data/lme_pick/852ce960_quiz.json --user test2 
   돌려야 한다(그건 `eval/runner.py`의 역할).
 - **judge LLM도 가끔 틀린다**(특히 부분 정답·동의어). 의심되는 채점은 `*_ans`(모델 답)을
   직접 눈으로 확인한다.
-- T3 정확도는 **그 user의 memory_prompt가 언제 만들어졌는지**에 좌우된다. 추출이 일부
+- T3 정확도는 **그 user의 user_memory_sections가 언제 만들어졌는지**에 좌우된다. 추출이 일부
   세션까지만 됐다면 그 이후 정보(예: 11/30의 갱신값)는 T3가 못 맞출 수 있다 — 데이터 문제지
   알고리즘 문제가 아니므로 구분해서 해석한다.

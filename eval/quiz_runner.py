@@ -6,7 +6,7 @@ T1/T2/T3 세 조건으로 돌려 LLM-as-judge로 채점하고 표를 출력한�
 
 - T1 (기억 OFF): system + 질문만
 - T2 (full-context): 그 user의 raw_sessions 원문 전부 + 질문
-- T3 (우리 시스템): 그 user의 memory_prompt(consolidate된 압축본) + 질문
+- T3 (우리 시스템): 그 user의 user_memory_sections 압축본 + 질문
 
 사용:
     python -m eval.quiz_runner --quiz data/lme_pick/852ce960_quiz.json --user test2
@@ -25,7 +25,7 @@ from server.database import ensure_schema, get_conn
 
 
 def load_user_context(user_id: str) -> tuple[str, str | None]:
-    """T2용 raw_sessions 원문 전체와 T3용 memory_prompt를 가져온다."""
+    """T2용 raw_sessions 원문 전체와 T3용 section cache를 가져온다."""
     with get_conn() as conn:
         sessions = conn.execute(
             """
@@ -34,17 +34,32 @@ def load_user_context(user_id: str) -> tuple[str, str | None]:
             """,
             (user_id,),
         ).fetchall()
-        prompt_row = conn.execute(
-            "SELECT memory_prompt FROM users WHERE user_id = %s", (user_id,)
-        ).fetchone()
+        section_rows = conn.execute(
+            """
+            SELECT section_key, section_text
+            FROM user_memory_sections
+            WHERE user_id = %s
+            ORDER BY CASE section_key
+                WHEN 'shared' THEN 0
+                WHEN 'study' THEN 1
+                WHEN 'cooking' THEN 2
+                ELSE 3
+            END
+            """,
+            (user_id,),
+        ).fetchall()
     full_context = "\n\n".join(
         f"[{s['session_date']} 대화]\n{s['raw_text']}" for s in sessions
     )
-    memory_prompt = prompt_row["memory_prompt"] if prompt_row else None
-    return full_context, memory_prompt
+    memory_sections_text = "\n\n".join(
+        f"## {row['section_key']}\n{row['section_text']}"
+        for row in section_rows
+        if row.get("section_text")
+    ) or None
+    return full_context, memory_sections_text
 
 
-def build_messages(mode: str, question: str, full_context: str, memory_prompt: str | None):
+def build_messages(mode: str, question: str, full_context: str, memory_sections_text: str | None):
     if mode == "T1":
         return [
             {"role": "system", "content": EVAL_SYSTEM},
@@ -57,7 +72,7 @@ def build_messages(mode: str, question: str, full_context: str, memory_prompt: s
             {"role": "user", "content": question},
         ]
     if mode == "T3":
-        block = memory_prompt or "(저장된 메모리 없음)"
+        block = memory_sections_text or "(저장된 메모리 없음)"
         return [
             {"role": "system", "content": EVAL_SYSTEM},
             {"role": "system", "content": f"<사용자 장기기억>\n{block}"},
@@ -66,7 +81,7 @@ def build_messages(mode: str, question: str, full_context: str, memory_prompt: s
     raise ValueError(mode)
 
 
-def _base_history(mode: str, full_context: str, memory_prompt: str | None):
+def _base_history(mode: str, full_context: str, memory_sections_text: str | None):
     """모드별 '깔아두는' 시스템 메시지(원문 또는 정리본)."""
     if mode == "T1":
         return [{"role": "system", "content": EVAL_SYSTEM}]
@@ -74,7 +89,7 @@ def _base_history(mode: str, full_context: str, memory_prompt: str | None):
         return [{"role": "system", "content": EVAL_SYSTEM},
                 {"role": "system", "content": f"<과거 대화 전체>\n{full_context}"}]
     if mode == "T3":
-        block = memory_prompt or "(저장된 메모리 없음)"
+        block = memory_sections_text or "(저장된 메모리 없음)"
         return [{"role": "system", "content": EVAL_SYSTEM},
                 {"role": "system", "content": f"<사용자 장기기억>\n{block}"}]
     raise ValueError(mode)
@@ -89,10 +104,10 @@ def run_quiz(quiz_path: str, user_id: str, tests=("T1", "T2", "T3")) -> dict[str
     ensure_schema()
     quiz = json.loads(Path(quiz_path).read_text(encoding="utf-8"))
     items = quiz["quiz"]
-    full_context, memory_prompt = load_user_context(user_id)
+    full_context, memory_sections_text = load_user_context(user_id)
 
     print(f"=== 퀴즈 채점(멀티턴): {quiz_path} (user={user_id}, {len(items)}문항) ===")
-    print(f"  T2 원문 {len(full_context):,}자 / T3 정리본 {len(memory_prompt or ''):,}자\n")
+    print(f"  T2 원문 {len(full_context):,}자 / T3 정리본 {len(memory_sections_text or ''):,}자\n")
 
     summary = {t: {"score_sum": 0.0, "hits": 0, "total": 0,
                    "first_prompt_tok": 0, "qa_new_tok": 0, "qa_cached_tok": 0,
@@ -103,7 +118,7 @@ def run_quiz(quiz_path: str, user_id: str, tests=("T1", "T2", "T3")) -> dict[str
 
     for mode in tests:
         print(f"───── {mode} 멀티턴 시작 ─────")
-        history = _base_history(mode, full_context, memory_prompt)
+        history = _base_history(mode, full_context, memory_sections_text)
         for i, it in enumerate(items):
             q, gold, qtype = it["question"], it["answer"], it["type"]
             history.append({"role": "user", "content": q})
@@ -143,8 +158,8 @@ def run_quiz(quiz_path: str, user_id: str, tests=("T1", "T2", "T3")) -> dict[str
         "quiz": quiz_path, "user": user_id, "tests": list(tests),
         "summary": summary, "rows": rows,
         "t2_context_chars": len(full_context),
-        "t3_prompt": memory_prompt or "",
-        "t3_prompt_chars": len(memory_prompt or ""),
+        "t3_prompt": memory_sections_text or "",
+        "t3_prompt_chars": len(memory_sections_text or ""),
     }
     _save_result(quiz, user_id, tests, result)
     return result

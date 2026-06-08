@@ -31,7 +31,7 @@ def _progress_hook(block_num: int, block_size: int, total_size: int) -> None:
         pct = min(100, downloaded * 100 / total_size)
         mb  = downloaded / 1_048_576
         tot = total_size / 1_048_576
-        bar = "█" * int(pct / 5) + "░" * (20 - int(pct / 5))
+        bar = "#" * int(pct / 5) + "." * (20 - int(pct / 5))
         print(f"\r  [{bar}] {pct:5.1f}%  {mb:.1f}/{tot:.1f} MB", end="", flush=True)
 
 

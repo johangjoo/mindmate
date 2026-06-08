@@ -44,9 +44,10 @@ class MemoryServerClient:
         self,
         character_id: str | None = None,
         *,
-        shared_limit: int = 8,
-        private_limit: int = 8,
-        reflection_limit: int = 4,
+        shared_limit: int = 0,
+        private_limit: int = 0,
+        reflection_limit: int = 0,
+        max_prompt_chars: int = 12000,
     ) -> dict[str, object] | None:
         """Fetch the compact memory pack for the active character."""
         if not self.enabled:
@@ -56,6 +57,7 @@ class MemoryServerClient:
             "shared_limit": shared_limit,
             "private_limit": private_limit,
             "reflection_limit": reflection_limit,
+            "max_prompt_chars": max_prompt_chars,
         })
         return await asyncio.to_thread(
             self._get_json,

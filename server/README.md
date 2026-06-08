@@ -17,7 +17,7 @@ MindMate memory server는 FastAPI + PostgreSQL + pgvector 기반 장기기억 �
 
 | Table | Description |
 |---|---|
-| `users` | 사용자 프로필, API key, 저장된 `memory_prompt` |
+| `users` | 사용자 프로필, API key |
 | `raw_sessions` | session 원문, transcript JSONB, `character_id` |
 | `characters` | character 정의, 허용/차단 domain, tone |
 | `memory_facts` | 추출된 장기기억 fact, embedding, 라우팅/망각 metadata |
@@ -109,8 +109,6 @@ vector search까지 바로 실험하려면 OpenAI key 설정 후 `--embed`를 �
 | `GET` | `/users/{user_id}/reflections` | reflection 조회 |
 | `GET` | `/users/{user_id}/memory-block` | Realtime instructions용 memory block 생성 |
 | `GET` | `/users/{user_id}/characters/{character_id}/memory-pack` | active character용 memory pack 생성 |
-| `GET` | `/users/{user_id}/memory-prompt` | 저장된 memory prompt 조회 |
-| `POST` | `/users/{user_id}/rebuild-prompt` | memory prompt 재생성 |
 
 인증이 필요한 endpoint는 `X-API-Key` header를 사용합니다.
 

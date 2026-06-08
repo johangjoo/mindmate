@@ -26,7 +26,6 @@ from server.memory import (
     build_memory_block,
     extract_facts,
     extract_facts_bulk,
-    rebuild_and_store_memory_prompt,
     reflect,
     retrieve,
     retrieve_ranked,
@@ -47,7 +46,6 @@ from server.schemas import (
     ReflectRequest,
     SessionCreate,
     SessionResponse,
-    StoredPromptResponse,
     UserCreatedResponse,
     UserProfileCreate,
     UserProfileResponse,
@@ -317,7 +315,9 @@ def list_facts(
             SELECT memory_id, external_id, user_id, content, summary_for_prompt,
                    memory_type, scope, owner_character_id, domain_tags, importance,
                    event_time, valid_until, validity_status, confidence, sensitivity,
-                   conflict_group_id, source_session_id, created_at
+                   conflict_group_id, selection_status, selection_score,
+                   selected_count, selection_miss_count, last_selected_at,
+                   last_reviewed_at, parked_reason, source_session_id, created_at
             FROM memory_facts {where}
             ORDER BY memory_id
             """,
@@ -685,10 +685,10 @@ def search_reflections(
 def get_character_memory_pack(
     user_id: str,
     character_id: str,
-    shared_limit: int = Query(default=8, ge=0, le=50, description="포함할 shared memory 최대 개수."),
-    private_limit: int = Query(default=8, ge=0, le=50, description="포함할 character_private memory 최대 개수."),
-    reflection_limit: int = Query(default=4, ge=0, le=20, description="포함할 reflection 최대 개수."),
-    max_prompt_chars: int = Query(default=5000, ge=1000, le=20000, description="memory pack 최대 문자 수."),
+    shared_limit: int = Query(default=0, ge=0, le=100, description="포함할 shared memory 최대 개수. 0이면 개수 제한 없이 점수 순서와 문자 예산으로 선택합니다."),
+    private_limit: int = Query(default=0, ge=0, le=100, description="포함할 character_private memory 최대 개수. 0이면 개수 제한 없이 점수 순서와 문자 예산으로 선택합니다."),
+    reflection_limit: int = Query(default=0, ge=0, le=50, description="포함할 reflection 최대 개수. 0이면 내부 상한까지 포함하고 전체 문자 예산으로 제한합니다."),
+    max_prompt_chars: int = Query(default=12000, ge=1000, le=30000, description="memory pack 최대 문자 수."),
     refresh_cache: bool = Query(default=False, description="True면 캐시를 무시하고 다시 조립해 저장."),
     log_decisions: bool = Query(default=False, description="True면 MAP allow/block 결정을 policy_decisions에 기록."),
     _: None = Depends(require_api_key),
@@ -747,66 +747,6 @@ def get_memory_block(
     require_user_profile(user_id)
     with get_conn() as conn:
         return build_memory_block(
-            conn, user_id,
-            k_reflections=k_reflections, m_facts=(m_facts or None),
-            recent_split=recent_split, consolidate=consolidate,
-        )
-
-
-@app.get(
-    "/users/{user_id}/memory-prompt",
-    tags=["realtime"],
-    summary="저장된 최종 메모리 프롬프트 꺼내기",
-    description=(
-        "users.memory_prompt에 저장된 '최종 메모리 프롬프트'를 그대로 반환합니다. "
-        "세션 종료(extract) 때마다 자동 갱신되므로, 세션 시작 시 즉석 조립 없이 이 값을 "
-        "바로 꺼내 Realtime instructions에 붙이면 됩니다. 아직 한 번도 만들어지지 않았으면 "
-        "`text`는 null입니다(`POST .../rebuild-prompt`로 생성 가능)."
-    ),
-    response_description="저장된 프롬프트 텍스트 + 갱신 시각",
-    response_model=StoredPromptResponse,
-)
-def get_memory_prompt(user_id: str, _: None = Depends(require_api_key)) -> dict[str, Any]:
-    with get_conn() as conn:
-        row = conn.execute(
-            "SELECT memory_prompt, memory_prompt_updated_at FROM users WHERE user_id = %s",
-            (user_id,),
-        ).fetchone()
-    if row is None:
-        raise HTTPException(status_code=404, detail="User not found.")
-    return {
-        "text": row["memory_prompt"],
-        "updated_at": _iso(row["memory_prompt_updated_at"]),
-    }
-
-
-@app.post(
-    "/users/{user_id}/rebuild-prompt",
-    tags=["realtime"],
-    summary="최종 메모리 프롬프트 수동 재조립",
-    description=(
-        "build_memory_block으로 메모리 프롬프트를 지금 즉시 재조립해 users.memory_prompt에 "
-        "저장(덮어쓰기)합니다. 보통은 extract 때 자동 갱신되지만, 수동으로 강제 갱신할 때 사용합니다. "
-        "`consolidate=false`(기본)면 DB의 facts/reflections를 LLM 없이 나열하고, "
-        "`consolidate=true`면 facts를 LLM으로 정리(중복→최신, 습관→일반화)한 뒤 조립합니다(LLM 1회)."
-    ),
-    response_description="재조립된 프롬프트 + 섹션별 카운트 + 갱신 시각",
-    response_model=MemoryBlockResponse,
-)
-def rebuild_memory_prompt(
-    user_id: str,
-    k_reflections: int = Query(default=5, ge=0, le=20),
-    m_facts: int = Query(default=0, ge=0, le=500, description="0이면 제한 없음(전부)."),
-    recent_split: float = Query(default=0.5, ge=0.0, le=1.0),
-    consolidate: bool = Query(
-        default=False,
-        description="True면 facts를 LLM으로 정리(중복→최신, 습관→일반화, 모순→최신)한 뒤 조립.",
-    ),
-    _: None = Depends(require_api_key),
-) -> dict[str, Any]:
-    require_user_profile(user_id)
-    with get_conn() as conn:
-        return rebuild_and_store_memory_prompt(
             conn, user_id,
             k_reflections=k_reflections, m_facts=(m_facts or None),
             recent_split=recent_split, consolidate=consolidate,
@@ -891,12 +831,19 @@ def serialize_fact(row: dict[str, Any], include_score: bool = False) -> dict[str
         "confidence": row.get("confidence"),
         "sensitivity": row.get("sensitivity", "normal"),
         "conflict_group_id": row.get("conflict_group_id"),
+        "selection_status": row.get("selection_status", "candidate"),
+        "selection_score": row.get("selection_score"),
+        "selected_count": row.get("selected_count", 0),
+        "selection_miss_count": row.get("selection_miss_count", 0),
+        "last_selected_at": _iso(row.get("last_selected_at")),
+        "last_reviewed_at": _iso(row.get("last_reviewed_at")),
+        "parked_reason": row.get("parked_reason"),
         "source_session_id": row["source_session_id"],
         "created_at": _iso(row["created_at"]),
     }
     if include_score:
         result["score"] = float(row["score"])
-        for component in ("relevance", "recency", "importance_score"):
+        for component in ("relevance", "recency", "importance_score", "lexical"):
             if component in row:
                 result[component] = float(row[component])
     return result

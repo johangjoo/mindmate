@@ -25,6 +25,9 @@ class AssistantProfile:
     chunk_ms: int
     aec_enabled: bool
     barge_in_enabled: bool
+    vad_threshold: float
+    vad_prefix_padding_ms: int
+    vad_silence_duration_ms: int
     input_device: str
     output_device: str
     wake_engine: str
@@ -118,6 +121,9 @@ def load_assistant_profile(profile_path: Path) -> AssistantProfile:
         chunk_ms=read_required_int(data, "chunk_ms"),
         aec_enabled=read_optional_bool(data, "aec_enabled", default=False),
         barge_in_enabled=read_optional_bool(data, "barge_in_enabled", default=False),
+        vad_threshold=read_vad_threshold(data),
+        vad_prefix_padding_ms=read_optional_int(data, "vad_prefix_padding_ms", default=300),
+        vad_silence_duration_ms=read_optional_int(data, "vad_silence_duration_ms", default=350),
         input_device=read_required_string(data, "input_device"),
         output_device=read_required_string(data, "output_device"),
         wake_engine=wake_engine,
@@ -153,6 +159,27 @@ def read_required_float(data: dict[str, Any], key: str) -> float:
     if not isinstance(value, (int, float)):
         raise RuntimeError(f"assistant_profile.json field {key!r} must be numeric.")
     return float(value)
+
+
+def read_optional_int(data: dict[str, Any], key: str, default: int) -> int:
+    value = data.get(key, default)
+    if not isinstance(value, int):
+        raise RuntimeError(f"assistant_profile.json field {key!r} must be an integer.")
+    return value
+
+
+def read_optional_float(data: dict[str, Any], key: str, default: float) -> float:
+    value = data.get(key, default)
+    if not isinstance(value, (int, float)):
+        raise RuntimeError(f"assistant_profile.json field {key!r} must be numeric.")
+    return float(value)
+
+
+def read_vad_threshold(data: dict[str, Any]) -> float:
+    threshold = read_optional_float(data, "vad_threshold", default=0.5)
+    if not 0.0 <= threshold <= 1.0:
+        raise RuntimeError("assistant_profile.json field 'vad_threshold' must be between 0.0 and 1.0.")
+    return threshold
 
 
 def read_required_string_list(data: dict[str, Any], key: str) -> list[str]:
