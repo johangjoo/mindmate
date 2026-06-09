@@ -500,15 +500,35 @@ def search_facts(
     pool: int = Query(
         default=20, ge=1, le=200, description="weighted 모드에서 재정렬할 후보 수(>= k 권장)."
     ),
+    include_prompt_excluded: bool = Query(
+        default=False,
+        description=(
+            "True면 prompt pack에서 제외된 parked/archived/sensitive 기억도 검색 후보에 포함합니다. "
+            "scope=blocked와 outdated fact는 계속 제외합니다."
+        ),
+    ),
     _: None = Depends(require_api_key),
 ) -> list[dict[str, Any]]:
     require_user_profile(user_id)
     try:
         with get_conn() as conn:
             if ranking == "weighted":
-                rows = retrieve_ranked(conn, user_id, q, k, pool)
+                rows = retrieve_ranked(
+                    conn,
+                    user_id,
+                    q,
+                    k,
+                    pool,
+                    include_prompt_excluded=include_prompt_excluded,
+                )
             else:
-                rows = retrieve(conn, user_id, q, k)
+                rows = retrieve(
+                    conn,
+                    user_id,
+                    q,
+                    k,
+                    include_prompt_excluded=include_prompt_excluded,
+                )
     except MemoryConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except OpenAIError as exc:
@@ -547,7 +567,14 @@ def recall_detail(
                 detail=f"Character not found: {payload.active_character_id}",
             )
         try:
-            rows = retrieve_ranked(conn, user_id, payload.query, payload.pool, payload.pool)
+            rows = retrieve_ranked(
+                conn,
+                user_id,
+                payload.query,
+                payload.pool,
+                payload.pool,
+                include_prompt_excluded=True,
+            )
         except MemoryConfigError as exc:
             raise HTTPException(status_code=503, detail=str(exc)) from exc
         except OpenAIError as exc:
@@ -561,6 +588,7 @@ def recall_detail(
             character=character,
             query=payload.query,
             log_decisions=payload.log_decisions,
+            allow_sensitive=True,
         )
 
     returned = allowed[: payload.k]

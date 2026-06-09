@@ -13,6 +13,7 @@ def apply_memory_policy(
     character: dict[str, Any] | None = None,
     query: str | None = None,
     log_decisions: bool = False,
+    allow_sensitive: bool = False,
 ) -> list[dict[str, Any]]:
     """Apply deterministic MAP rules to candidate memories.
 
@@ -32,6 +33,7 @@ def apply_memory_policy(
             active_character_id=active_character_id,
             allowed_domains=allowed_domains,
             blocked_domains=blocked_domains,
+            allow_sensitive=allow_sensitive,
         )
         if log_decisions:
             log_policy_decision(
@@ -77,6 +79,7 @@ def decide_memory(
     active_character_id: str,
     allowed_domains: set[str],
     blocked_domains: set[str],
+    allow_sensitive: bool = False,
 ) -> dict[str, Any]:
     scope = memory.get("scope") or "shared"
     owner = memory.get("owner_character_id")
@@ -88,7 +91,7 @@ def decide_memory(
         return deny("scope=blocked")
     if status == "outdated":
         return deny("validity_status=outdated")
-    if sensitivity == "sensitive":
+    if sensitivity == "sensitive" and not allow_sensitive:
         return deny("sensitivity=sensitive")
     if scope == "character_private" and owner != active_character_id:
         return deny(f"private memory belongs to {owner or 'unknown'}")

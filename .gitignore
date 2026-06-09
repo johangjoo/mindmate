@@ -33,3 +33,5 @@ desktop.ini
 # 로그
 *.log
 logs/
+/eval/results/
+~$*.docx

@@ -1,0 +1,13 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel 2>/dev/null || cd "$SCRIPT_DIR/.." && pwd)"
+cd "$ROOT"
+
+if [ ! -x "$ROOT/.venv-pi/bin/python" ]; then
+  echo "[error] .venv-pi not found. Run: cd raspberry_pi && bash install.sh"
+  exit 1
+fi
+
+"$ROOT/.venv-pi/bin/python" "$ROOT/tools/list_audio_devices.py"

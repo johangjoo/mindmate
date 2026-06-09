@@ -412,12 +412,17 @@ def store_facts(
 
 
 def retrieve(
-    conn: psycopg.Connection, user_id: str, query: str, k: int = 5
+    conn: psycopg.Connection,
+    user_id: str,
+    query: str,
+    k: int = 5,
+    include_prompt_excluded: bool = False,
 ) -> list[dict[str, Any]]:
     """질문 임베딩으로 코사인 유사 top-k 사실을 검색한다(score = 코사인 유사도)."""
     qvec = np.asarray(embed(query), dtype=np.float32)
+    memory_filter = _retrieval_memory_filter(include_prompt_excluded)
     return conn.execute(
-        """
+        f"""
         SELECT memory_id, external_id, user_id, content, summary_for_prompt,
                memory_type, scope, owner_character_id, domain_tags, importance,
                event_time, valid_until, validity_status, confidence, sensitivity,
@@ -427,11 +432,7 @@ def retrieve(
                1 - (embedding <=> %s) AS score
         FROM memory_facts
         WHERE user_id = %s AND embedding IS NOT NULL
-          AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
-          AND selection_status IN ('selected', 'candidate', 'parked')
-          AND validity_status <> 'outdated'
-          AND sensitivity <> 'sensitive'
-          AND scope <> 'blocked'
+          {memory_filter}
         ORDER BY embedding <=> %s
         LIMIT %s
         """,
@@ -763,6 +764,7 @@ def retrieve_ranked(
     query: str,
     k: int = 5,
     pool: int = 20,
+    include_prompt_excluded: bool = False,
 ) -> list[dict[str, Any]]:
     """Generative Agents식 가중 검색.
 
@@ -775,8 +777,9 @@ def retrieve_ranked(
     qvec = np.asarray(embed(query), dtype=np.float32)
     query_tokens = _lexical_tokens(query)
     candidate_limit = max(k, pool, RECALL_MIN_POOL)
+    memory_filter = _retrieval_memory_filter(include_prompt_excluded)
     vector_rows = conn.execute(
-        """
+        f"""
         SELECT memory_id, external_id, user_id, content, summary_for_prompt,
                memory_type, scope, owner_character_id, domain_tags, importance,
                event_time, valid_until, validity_status, confidence, sensitivity,
@@ -786,11 +789,7 @@ def retrieve_ranked(
                1 - (embedding <=> %s) AS relevance_raw
         FROM memory_facts
         WHERE user_id = %s AND embedding IS NOT NULL
-          AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
-          AND selection_status IN ('selected', 'candidate', 'parked')
-          AND validity_status <> 'outdated'
-          AND sensitivity <> 'sensitive'
-          AND scope <> 'blocked'
+          {memory_filter}
         ORDER BY embedding <=> %s
         LIMIT %s
         """,
@@ -801,7 +800,7 @@ def retrieve_ranked(
     patterns = _lexical_patterns(query_tokens)
     if patterns:
         lexical_rows = conn.execute(
-            """
+            f"""
             SELECT memory_id, external_id, user_id, content, summary_for_prompt,
                    memory_type, scope, owner_character_id, domain_tags, importance,
                    event_time, valid_until, validity_status, confidence, sensitivity,
@@ -811,11 +810,7 @@ def retrieve_ranked(
                    0.0 AS relevance_raw
             FROM memory_facts
             WHERE user_id = %s
-              AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
-              AND selection_status IN ('selected', 'candidate', 'parked')
-              AND validity_status <> 'outdated'
-              AND sensitivity <> 'sensitive'
-              AND scope <> 'blocked'
+              {memory_filter}
               AND (
                   content ILIKE ANY(%s)
                   OR COALESCE(summary_for_prompt, '') ILIKE ANY(%s)
@@ -856,6 +851,28 @@ def retrieve_ranked(
 
     rows.sort(key=lambda r: r["score"], reverse=True)
     return rows[:k]
+
+
+def _retrieval_memory_filter(include_prompt_excluded: bool) -> str:
+    """Return SQL for retrieval candidates.
+
+    Default retrieval matches prompt-safe memory. Direct recall can include memories
+    parked/archived/blocked only because they were excluded from the prompt; true
+    blocked scope and outdated facts are still excluded.
+    """
+    if include_prompt_excluded:
+        return """
+          AND selection_status IN ('selected', 'candidate', 'parked', 'archived', 'blocked')
+          AND validity_status <> 'outdated'
+          AND scope <> 'blocked'
+        """
+    return """
+          AND (valid_until IS NULL OR valid_until > CURRENT_DATE)
+          AND selection_status IN ('selected', 'candidate', 'parked')
+          AND validity_status <> 'outdated'
+          AND sensitivity <> 'sensitive'
+          AND scope <> 'blocked'
+        """
 
 
 def _age_days(row: dict[str, Any], now: datetime) -> float:

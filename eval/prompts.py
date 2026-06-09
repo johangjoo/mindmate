@@ -44,7 +44,14 @@ def build_T2(item: dict[str, Any]) -> list[dict[str, str]]:
 
 def build_T3(item: dict[str, Any], conn, user_id: str, k: int = 5, pool: int = 20) -> list[dict[str, str]]:
     """우리 시스템 — 가중 검색으로 뽑은 fact 블록만 주입."""
-    rows = retrieve_ranked(conn, user_id, item["question"], k=k, pool=pool)
+    rows = retrieve_ranked(
+        conn,
+        user_id,
+        item["question"],
+        k=k,
+        pool=pool,
+        include_prompt_excluded=True,
+    )
     if rows:
         block = "\n".join(
             f"- {row['content']} (출처: {row.get('event_time') or '-'})" for row in rows
@@ -67,7 +74,14 @@ def build_T4_instructions(
     클라이언트가 session.update의 instructions에 그대로 사용하고, 별도로
     conversation.item.create에 question을 보낸다.
     """
-    rows = retrieve_ranked(conn, user_id, item["question"], k=k, pool=pool)
+    rows = retrieve_ranked(
+        conn,
+        user_id,
+        item["question"],
+        k=k,
+        pool=pool,
+        include_prompt_excluded=True,
+    )
     if rows:
         block = "\n".join(
             f"- {row['content']} (출처: {row.get('event_time') or '-'})" for row in rows

@@ -1,0 +1,8 @@
+raspberry_pi
+src
+settings
+tools/check_pi_ready.py
+tools/list_audio_devices.py
+tools/download_korean_model.py
+tools/test_sherpa_wakeword.py
+models/README.md
