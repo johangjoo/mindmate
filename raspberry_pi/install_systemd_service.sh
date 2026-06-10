@@ -27,7 +27,7 @@ Type=simple
 WorkingDirectory=$ROOT
 EnvironmentFile=$ROOT/.env
 Environment=MINDMATE_PROFILE=pi
-Environment=PYTHONPATH=$ROOT/src
+Environment=PYTHONPATH=$ROOT:$ROOT/src
 ExecStart=$ROOT/.venv-pi/bin/python $ROOT/src/main.py
 Restart=on-failure
 RestartSec=5
