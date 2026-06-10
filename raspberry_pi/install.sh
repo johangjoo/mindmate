@@ -28,7 +28,7 @@ if command -v apt-get >/dev/null 2>&1; then
   sudo apt-get update
   sudo apt-get install -y \
     python3 python3-venv python3-pip \
-    portaudio19-dev libasound2-dev libatlas-base-dev libgomp1 \
+    portaudio19-dev libasound2-dev libopenblas-dev libgomp1 \
     git curl
 else
   echo "  apt-get not found; install PortAudio/ALSA/Python packages manually."
