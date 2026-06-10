@@ -57,8 +57,9 @@ def load_sherpa_detector() -> type[Any]:
         errors.append(exc)
 
     raise RuntimeError(
-        "sherpa engine is selected, but sherpa-onnx is not installed. "
-        "Run: pip install sherpa-onnx"
+        "sherpa engine is selected, but the sherpa detector could not be loaded.\n"
+        "Check PYTHONPATH and Pi dependencies with: cd raspberry_pi && bash check.sh\n"
+        f"{_format_import_errors(errors)}"
     ) from errors[-1]
 
 
@@ -80,6 +81,17 @@ def load_porcupine_detector() -> type[Any]:
         errors.append(exc)
 
     raise RuntimeError(
-        "Porcupine engine is selected, but the dependency is not installed. "
-        "Install pvporcupine separately with `pip install pvporcupine==4.0.2`."
+        "Porcupine engine is selected, but the detector could not be loaded.\n"
+        "Install pvporcupine separately with `pip install pvporcupine==4.0.2`.\n"
+        f"{_format_import_errors(errors)}"
     ) from errors[-1]
+
+
+def _format_import_errors(errors: list[ModuleNotFoundError]) -> str:
+    if not errors:
+        return ""
+    details = []
+    for exc in errors:
+        missing = getattr(exc, "name", None) or "unknown"
+        details.append(f"- missing {missing}: {exc}")
+    return "Import errors:\n" + "\n".join(details)
