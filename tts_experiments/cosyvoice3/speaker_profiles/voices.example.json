@@ -1,0 +1,19 @@
+{
+  "default_character_id": "study",
+  "characters": {
+    "study": {
+      "speaker_id": "study_voice",
+      "mode": "zero_shot",
+      "prompt_audio": "../inputs/study_voice.wav",
+      "prompt_text_file": "study_voice.txt",
+      "instruct": ""
+    },
+    "cooking": {
+      "speaker_id": "cooking_voice",
+      "mode": "zero_shot",
+      "prompt_audio": "../inputs/cooking_voice.wav",
+      "prompt_text_file": "cooking_voice.txt",
+      "instruct": ""
+    }
+  }
+}

@@ -4,7 +4,7 @@ import base64
 import json
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
 
 import websockets
 from websockets.client import WebSocketClientProtocol
@@ -30,6 +30,7 @@ class RealtimeClientOptions:
     # gpt-realtime-2 추론 강도: minimal | low | medium | high | xhigh (빈 문자열이면 미전송)
     reasoning_effort: str = "low"
     tools: tuple[dict[str, Any], ...] = field(default_factory=tuple)
+    output_modality: Literal["audio", "text"] = "audio"
 
 
 class RealtimeClient:
@@ -63,7 +64,7 @@ class RealtimeClient:
             "type": "realtime",
             "model": self._options.model,
             "instructions": self._options.instructions,
-            "output_modalities": ["audio"],
+            "output_modalities": [self._options.output_modality],
             "audio": {
                 "input": {
                     "format": {
@@ -89,6 +90,9 @@ class RealtimeClient:
                 },
             },
         }
+
+        if self._options.output_modality == "text":
+            session["audio"].pop("output")
 
         if self._options.reasoning_effort:
             session["reasoning"] = {"effort": self._options.reasoning_effort}
@@ -133,7 +137,7 @@ class RealtimeClient:
             {
                 "type": "response.create",
                 "response": {
-                    "output_modalities": ["audio"],
+                    "output_modalities": [self._options.output_modality],
                 },
             }
         )

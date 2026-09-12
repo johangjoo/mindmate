@@ -11,13 +11,37 @@ from console_session import run_console_session
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient, RealtimeClientOptions
 from session_prompt import build_instructions
+from spoken_response import add_spoken_tts_instructions
+from tts_client import CosyVoiceTTSClient
 from tools import TOOL_DEFINITIONS, set_default_location, set_memory_server_config
 from wakeword.factory import create_wakeword_detector
 
 
 async def _main() -> None:
     config = load_config()
-    barge_in_enabled = config.profile.aec_enabled and config.profile.barge_in_enabled
+    tts_client: CosyVoiceTTSClient | None = None
+    if config.output_mode == "cosyvoice_tts":
+        tts_client = CosyVoiceTTSClient(
+            base_url=config.tts_server_url,
+            expected_sample_rate=config.profile.sample_rate,
+            timeout_seconds=config.tts_timeout_seconds,
+        )
+        health = await tts_client.verify()
+        print(
+            f"[output] cosyvoice_tts -> {config.tts_server_url} "
+            f"(model={health.get('model', 'unknown')})"
+        )
+    else:
+        print("[output] realtime_audio")
+    profile_barge_in_enabled = (
+        config.profile.aec_enabled and config.profile.barge_in_enabled
+    )
+    tts_barge_in_enabled = (
+        config.output_mode == "cosyvoice_tts" and config.tts_barge_in_enabled
+    )
+    barge_in_enabled = profile_barge_in_enabled or tts_barge_in_enabled
+    if tts_barge_in_enabled and not config.profile.aec_enabled:
+        print("[barge-in] TTS interruption enabled without AEC; use a headset to avoid echo.")
     current_character_id = config.memory_character_id
     pending_text: str | None = None
     memory_server_client = MemoryServerClient(
@@ -85,6 +109,8 @@ async def _main() -> None:
             context,
             fallback_instructions=config.profile.instructions,
         )
+        if config.output_mode == "cosyvoice_tts":
+            instructions = add_spoken_tts_instructions(instructions)
         prompt_log_path = write_realtime_prompt_log(
             profile_name=config.profile_name,
             model=config.model,
@@ -115,6 +141,9 @@ async def _main() -> None:
                 transcribe_model=config.transcribe_model,
                 reasoning_effort=config.reasoning_effort,
                 tools=tuple(TOOL_DEFINITIONS),
+                output_modality=(
+                    "text" if config.output_mode == "cosyvoice_tts" else "audio"
+                ),
             )
         )
         audio_io = SoundDeviceAudioIO(
@@ -129,8 +158,11 @@ async def _main() -> None:
             audio_io,
             idle_timeout_seconds=config.profile.awake_idle_seconds,
             barge_in_enabled=barge_in_enabled,
+            character_id=current_character_id,
             memory_server_client=memory_server_client,
             initial_text=pending_text,
+            tts_client=tts_client,
+            tts_max_chars=config.tts_max_chars,
         )
         pending_text = None
 

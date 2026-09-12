@@ -19,9 +19,6 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-openwakeword = [
-  "openwakeword==0.6.0",
-]
 porcupine = [
   "pvporcupine==4.0.2",
 ]

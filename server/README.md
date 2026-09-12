@@ -21,6 +21,7 @@ MindMate memory server는 FastAPI + PostgreSQL + pgvector 기반 장기기억 �
 | `raw_sessions` | session 원문, transcript JSONB, `character_id` |
 | `characters` | character 정의, 허용/차단 domain, tone |
 | `memory_facts` | 추출된 장기기억 fact, embedding, 라우팅/망각 metadata |
+| `user_memory_sections` | shared 및 캐릭터별 압축 기억 섹션 캐시 |
 | `reflections` | 여러 fact에서 합성한 상위 insight |
 | `policy_decisions` | 추후 MAP/character-route 판단 로그 |
 | `eval_results` | 실험 결과 로그 |
@@ -107,6 +108,7 @@ vector search까지 바로 실험하려면 OpenAI key 설정 후 `--embed`를 �
 | `POST` | `/users/{user_id}/recall-detail` | MAP 필터를 적용한 function calling용 상세 기억 검색 |
 | `POST` | `/users/{user_id}/reflect` | reflection 생성 |
 | `GET` | `/users/{user_id}/reflections` | reflection 조회 |
+| `GET` | `/users/{user_id}/reflections/search` | reflection 검색 |
 | `GET` | `/users/{user_id}/memory-block` | Realtime instructions용 memory block 생성 |
 | `GET` | `/users/{user_id}/characters/{character_id}/memory-pack` | active character용 memory pack 생성 |
 
@@ -123,8 +125,9 @@ vector search까지 바로 실험하려면 OpenAI key 설정 후 `--embed`를 �
 | `server/memory.py` | extraction, embedding, storage, retrieval, memory block |
 | `server/fixtures/character_memory_seed.json` | study/cooking seed memory |
 
-## Next Server Work
+## Current Implementation and Next Work
 
-- `server/character_memory.py`: `build_character_memory_pack()`로 shared/private/insight section 분리
-- `POST /users/{user_id}/character-route` 추가
-- `policy_decisions`에 MAP 판단 로그 저장
+- `server/character_memory.py`의 memory-pack 및 shared/private 섹션 조립은 구현되어 있다.
+- `server/memory_policy.py`, `server/memory_lifecycle.py`에서 접근 및 수명주기 정책을 적용한다.
+- 다음 연구 방향은 사용자 선호와 최근 거절 상태를 활용한 선제 대화이며, 독립된 대화 개시 API는 아직 없다.
+- 현재 경로와 운영 안내는 `docs/ENDPOINTS.md`, `HANDOFF.md`를 함께 확인한다.

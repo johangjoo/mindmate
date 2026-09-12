@@ -4,7 +4,7 @@ import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 from dotenv import load_dotenv
 
@@ -14,6 +14,7 @@ load_dotenv()
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
 SETTINGS_DIR = PROJECT_ROOT / "settings"
 DEFAULT_ASSISTANT_PROFILE_PATH = SETTINGS_DIR / "assistant_profile.json"
+VoiceOutputMode = Literal["realtime_audio", "cosyvoice_tts"]
 
 
 @dataclass(slots=True, frozen=True)
@@ -54,6 +55,11 @@ class AppConfig:
     memory_user_id: str
     memory_api_key: str
     memory_character_id: str
+    output_mode: VoiceOutputMode
+    tts_server_url: str
+    tts_timeout_seconds: float
+    tts_barge_in_enabled: bool
+    tts_max_chars: int
     profile_name: str
     profile_path: Path
     profile: AssistantProfile
@@ -63,6 +69,15 @@ def load_config() -> AppConfig:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
         raise RuntimeError("OPENAI_API_KEY is required. Copy .env.example to .env and fill it in.")
+
+    model = os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-2").strip()
+    output_mode = read_output_mode(os.getenv("MINDMATE_OUTPUT_MODE", "realtime_audio"))
+    if model in {"realtime_audio", "cosyvoice_tts"}:
+        raise RuntimeError(
+            "OPENAI_REALTIME_MODEL contains an output mode. "
+            "Set OPENAI_REALTIME_MODEL=gpt-realtime-2 and choose the voice path with "
+            "MINDMATE_OUTPUT_MODE=realtime_audio or cosyvoice_tts."
+        )
 
     profile_name, profile_path = resolve_assistant_profile_path()
     profile = load_assistant_profile(profile_path)
@@ -75,7 +90,7 @@ def load_config() -> AppConfig:
 
     return AppConfig(
         api_key=api_key,
-        model=os.getenv("OPENAI_REALTIME_MODEL", "gpt-realtime-2").strip(),
+        model=model,
         reasoning_effort=os.getenv("OPENAI_REALTIME_REASONING_EFFORT", "low").strip(),
         transcribe_model=os.getenv("OPENAI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe").strip(),
         picovoice_access_key=picovoice_access_key,
@@ -83,10 +98,58 @@ def load_config() -> AppConfig:
         memory_user_id=os.getenv("MINDMATE_USER_ID", "").strip(),
         memory_api_key=os.getenv("MINDMATE_API_KEY", "").strip(),
         memory_character_id=os.getenv("MINDMATE_CHARACTER_ID", "study").strip() or "study",
+        output_mode=output_mode,
+        tts_server_url=os.getenv("MINDMATE_TTS_SERVER_URL", "http://127.0.0.1:8765").strip().rstrip("/"),
+        tts_timeout_seconds=read_positive_float_env("MINDMATE_TTS_TIMEOUT_SECONDS", 120.0),
+        tts_barge_in_enabled=read_bool_env("MINDMATE_TTS_BARGE_IN_ENABLED", False),
+        tts_max_chars=read_positive_int_env("MINDMATE_TTS_MAX_CHARS", 180),
         profile_name=profile_name,
         profile_path=profile_path,
         profile=profile,
     )
+
+
+def read_output_mode(value: str) -> VoiceOutputMode:
+    normalized = value.strip().lower()
+    if normalized not in {"realtime_audio", "cosyvoice_tts"}:
+        raise RuntimeError(
+            "MINDMATE_OUTPUT_MODE must be 'realtime_audio' or 'cosyvoice_tts'."
+        )
+    return normalized  # type: ignore[return-value]
+
+
+def read_positive_float_env(name: str, default: float) -> float:
+    raw = os.getenv(name, str(default)).strip()
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be numeric.") from exc
+    if value <= 0:
+        raise RuntimeError(f"{name} must be greater than zero.")
+    return value
+
+
+def read_bool_env(name: str, default: bool) -> bool:
+    raw = os.getenv(name)
+    if raw is None:
+        return default
+    normalized = raw.strip().lower()
+    if normalized in {"1", "true", "yes", "on"}:
+        return True
+    if normalized in {"0", "false", "no", "off"}:
+        return False
+    raise RuntimeError(f"{name} must be true or false.")
+
+
+def read_positive_int_env(name: str, default: int) -> int:
+    raw = os.getenv(name, str(default)).strip()
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise RuntimeError(f"{name} must be an integer.") from exc
+    if value <= 0:
+        raise RuntimeError(f"{name} must be greater than zero.")
+    return value
 
 
 def resolve_assistant_profile_path() -> tuple[str, Path]:

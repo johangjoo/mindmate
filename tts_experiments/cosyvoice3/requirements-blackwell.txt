@@ -1,0 +1,4 @@
+# Inference dependencies layered on top of the pinned CosyVoice source tree.
+# PyTorch is installed separately by scripts/setup_runtime.sh for RTX 50-series.
+huggingface-hub>=0.28,<2
+onnxruntime-gpu==1.18.0

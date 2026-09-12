@@ -10,6 +10,8 @@ from typing import Any, Literal
 from audio.sounddevice_io import SoundDeviceAudioIO
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient
+from spoken_response import prepare_spoken_tts_text
+from tts_client import CosyVoiceTTSClient
 import tools as local_tools
 
 
@@ -21,8 +23,11 @@ async def run_console_session(
     audio_io: SoundDeviceAudioIO,
     idle_timeout_seconds: int,
     barge_in_enabled: bool,
+    character_id: str = "study",
     memory_server_client: MemoryServerClient | None = None,
     initial_text: str | None = None,
+    tts_client: CosyVoiceTTSClient | None = None,
+    tts_max_chars: int = 180,
 ) -> tuple[SessionExitReason, list[dict[str, str]], str | None, str | None]:
     print("Connecting to OpenAI Realtime API...")
     await client.connect()
@@ -32,7 +37,10 @@ async def run_console_session(
 
     print("Connected. Microphone audio is streaming in real time.")
     print("User transcripts and assistant transcripts will be printed here.")
-    print("Assistant audio will play through the configured output device.")
+    if tts_client is None:
+        print("Assistant audio will play directly from the Realtime API.")
+    else:
+        print("Realtime text responses will play through the CosyVoice TTS server.")
     print("Type /sleep to return to wakeword standby mode.")
     print("Type /exit to close the program.")
 
@@ -50,6 +58,53 @@ async def run_console_session(
     should_end_session = False
     requested_character_id: str | None = None
     switch_replay_text: str | None = None
+    tts_interrupted_by_user = False
+    tts_stream_lock = asyncio.Lock()
+    tts_tasks: set[asyncio.Task[None]] = set()
+
+    def tts_is_active() -> bool:
+        return any(not task.done() for task in tts_tasks)
+
+    async def play_tts(text: str) -> None:
+        nonlocal assistant_block_until
+        nonlocal last_activity_at
+
+        if tts_client is None:
+            return
+
+        try:
+            async with tts_stream_lock:
+                print("[tts] synthesizing...", flush=True)
+                async for pcm16 in tts_client.stream_pcm(text, character_id=character_id):
+                    audio_duration = audio_io.queue_output_audio(pcm16)
+                    now = time.monotonic()
+                    last_activity_at = now
+                    if not barge_in_enabled:
+                        assistant_block_until = max(assistant_block_until, now) + audio_duration
+                print("[tts] playback queued", flush=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            print(f"\n[tts error] {exc}")
+        finally:
+            if not barge_in_enabled:
+                assistant_block_until = max(
+                    assistant_block_until,
+                    time.monotonic()
+                    + audio_io.get_buffered_output_duration()
+                    + playback_cooldown_seconds,
+                )
+
+    def schedule_tts(text: str) -> None:
+        task = asyncio.create_task(play_tts(text))
+        tts_tasks.add(task)
+        task.add_done_callback(tts_tasks.discard)
+
+    def cancel_tts_playback() -> None:
+        for task in tuple(tts_tasks):
+            task.cancel()
+        audio_io.clear_output_audio()
+        audio_io.reset_output_tracking()
 
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
@@ -63,6 +118,7 @@ async def run_console_session(
         nonlocal should_end_session
         nonlocal requested_character_id
         nonlocal switch_replay_text
+        nonlocal tts_interrupted_by_user
 
         event_type = str(event.get("type", ""))
 
@@ -70,6 +126,17 @@ async def run_console_session(
             return
 
         if event_type == "input_audio_buffer.speech_started":
+            if (
+                barge_in_enabled
+                and tts_client is not None
+                and (
+                    tts_is_active()
+                    or audio_io.get_buffered_output_duration() > 0
+                )
+            ):
+                cancel_tts_playback()
+                tts_interrupted_by_user = True
+                print("\n[tts interrupted] 사용자 발화를 감지해 재생을 중단했습니다.")
             if barge_in_enabled and current_assistant_item_id is not None:
                 played_ms = audio_io.get_played_output_duration_ms()
                 audio_io.clear_output_audio()
@@ -97,9 +164,16 @@ async def run_console_session(
                 last_user_text = transcript
                 last_activity_at = time.monotonic()
                 print(f"\nuser> {transcript}")
+                if tts_interrupted_by_user and _is_interrupt_only(transcript):
+                    tts_interrupted_by_user = False
+                    response_requested_for_transcript = ""
+                    print("[tts interrupted] 대화를 종료하지 않고 다음 발화를 기다립니다.")
+                    return
+                tts_interrupted_by_user = False
                 session_turns.append({"role": "user", "text": transcript})
                 if _is_farewell(transcript):
                     should_end_session = True
+                    print("[session end requested] 종료 명령을 인식했습니다.")
             if transcript and transcript != response_requested_for_transcript:
                 await client.create_response()
                 response_requested_for_transcript = transcript
@@ -165,6 +239,14 @@ async def run_console_session(
                 print("", flush=True)
             if text:
                 session_turns.append({"role": "assistant", "text": text})
+                if tts_client is not None:
+                    spoken_text = prepare_spoken_tts_text(text, max_chars=tts_max_chars)
+                    if spoken_text != text:
+                        print(
+                            f"[tts] 음성용 응답을 {len(text)}자에서 "
+                            f"{len(spoken_text)}자로 정리했습니다."
+                        )
+                    schedule_tts(spoken_text)
             assistant_text_line_open = False
             last_activity_at = time.monotonic()
             return
@@ -232,7 +314,10 @@ async def run_console_session(
             should_block_microphone=(
                 (lambda: False)
                 if barge_in_enabled
-                else (lambda: time.monotonic() < assistant_block_until)
+                else (
+                    lambda: tts_is_active()
+                    or time.monotonic() < assistant_block_until
+                )
             ),
         )
     )
@@ -264,20 +349,24 @@ async def run_console_session(
                 if requested_character_id:
                     print(f"\n[character switch] {requested_character_id} 캐릭터로 세션을 다시 시작합니다.")
                     deadline = time.monotonic() + 3.0
-                    while audio_io.get_buffered_output_duration() > 0 and time.monotonic() < deadline:
+                    while (
+                        tts_is_active() or audio_io.get_buffered_output_duration() > 0
+                    ) and time.monotonic() < deadline:
                         await asyncio.sleep(0.1)
                     exit_reason = "switch"
                     break
                 print("\n[session end] 사용자 요청으로 세션 종료.")
-                # 작별 인사 오디오가 끝날 때까지 대기 (최대 5초)
-                deadline = time.monotonic() + 5.0
-                while audio_io.get_buffered_output_duration() > 0 and time.monotonic() < deadline:
+                # 작별 인사 오디오가 끝날 때까지 대기 (최대 10초)
+                deadline = time.monotonic() + 10.0
+                while (
+                    tts_is_active() or audio_io.get_buffered_output_duration() > 0
+                ) and time.monotonic() < deadline:
                     await asyncio.sleep(0.1)
                 exit_reason = "sleep"
                 break
 
             if time.monotonic() - last_activity_at >= idle_timeout_seconds:
-                if audio_io.get_buffered_output_duration() > 0:
+                if tts_is_active() or audio_io.get_buffered_output_duration() > 0:
                     last_activity_at = time.monotonic()
                 else:
                     print("\n[idle timeout] Returning to wakeword standby mode.")
@@ -304,6 +393,9 @@ async def run_console_session(
         input_task.cancel()
         receiver_task.cancel()
         uplink_task.cancel()
+        for task in tuple(tts_tasks):
+            task.cancel()
+        await asyncio.gather(*tts_tasks, return_exceptions=True)
         # 태스크 취소 전에 오디오 스트림을 먼저 중단해 입력 큐 오버플로우를 방지한다.
         await audio_io.stop()
         await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
@@ -337,9 +429,36 @@ _FAREWELL_KEYWORDS = (
     "나 갈게", "가볼게", "그만하자",
 )
 
+_FAREWELL_EXACT_COMMANDS = {
+    "종료",
+    "종료해",
+    "종료 해",
+    "대화 종료",
+    "대화종료",
+}
+
+_INTERRUPT_ONLY_COMMANDS = {
+    "그만",
+    "잠깐",
+    "잠깐만",
+    "멈춰",
+    "멈춰 줘",
+    "멈춰줘",
+}
+
 
 def _is_farewell(transcript: str) -> bool:
-    return any(kw in transcript for kw in _FAREWELL_KEYWORDS)
+    normalized = " ".join(transcript.strip().split())
+    if not normalized:
+        return False
+    if normalized in _FAREWELL_EXACT_COMMANDS:
+        return True
+    return any(keyword in normalized for keyword in _FAREWELL_KEYWORDS)
+
+
+def _is_interrupt_only(transcript: str) -> bool:
+    normalized = " ".join(transcript.strip().split())
+    return normalized in _INTERRUPT_ONLY_COMMANDS
 
 
 def latest_user_turn_text(turns: list[dict[str, str]]) -> str | None:

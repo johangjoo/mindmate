@@ -6,8 +6,7 @@
 
 - `factory.py`: 프로필 설정(`wake_engine`)에 따라 감지기 구현을 선택
 - `sherpa_detector.py`: **sherpa-onnx 한국어 스트리밍 ASR 기반 감지기 (현재 기본)**
-- `openwakeword_detector.py`: openWakeWord 기반 감지기 (영어 중심, 레거시)
-- `porcupine_detector.py`: Porcupine 기반 감지기 (유료 API 키 필요)
+- `porcupine_detector.py`: Porcupine 기반 감지기 (Picovoice 접근 키 필요)
 
 ---
 

@@ -33,6 +33,8 @@ main.py 시작
 | `realtime_client.py` | OpenAI Realtime WebSocket 통신. PCM16 오디오 스트리밍 |
 | `session_prompt.py` | DB 컨텍스트 → 동적 세션 지시문 생성 (`build_instructions`) |
 | `memory_server_client.py` | FastAPI 메모리 서버 HTTP 클라이언트 |
+| `tts_client.py` | CosyVoice HTTP 연결, PCM 스트리밍 |
+| `spoken_response.py` | 외부 TTS용 발화 지시문 및 텍스트 정리 |
 | `tools.py` | Realtime 함수 도구 정의 (시간, 날씨, 센서) |
 
 ---
@@ -42,7 +44,7 @@ main.py 시작
 | 폴더 | 역할 |
 |------|------|
 | `audio/` | 마이크·스피커 입출력, 장치 해석 |
-| `wakeword/` | wakeword 감지 엔진 추상화 (sherpa / openwakeword / porcupine) |
+| `wakeword/` | wakeword 감지 엔진 추상화 (sherpa / porcupine) |
 
 ---
 

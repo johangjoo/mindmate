@@ -25,11 +25,6 @@ async def main() -> None:
         print(f"[keyword paths] {', '.join(str(path) for path in profile.wake_keyword_paths)}")
     if profile.wake_engine == "porcupine" and profile.wake_model_path is not None:
         print(f"[model] {profile.wake_model_path}")
-    if profile.wake_engine == "openwakeword":
-        print(
-            "[model] "
-            + ", ".join(str(path) for path in profile.wake_openwakeword_model_paths)
-        )
     print("Speak the wake phrase into the microphone. Press Ctrl+C to stop.")
 
     detector = create_wakeword_detector(config, on_recognition=print_recognition)
