@@ -1,0 +1,4 @@
+<!doctype html><html lang="ko"><meta charset="utf-8"><title>MindMate · 관찰 진단</title>
+<style>body{font:14px system-ui;background:#20212a;color:#e8e1f0;margin:24px}img{width:100%;max-width:640px;border-radius:12px}pre{white-space:pre-wrap;font-size:12px}p{color:#b8b1c7}</style>
+<h2>관찰 진단</h2><p>얼굴 방향과 눈 특징으로 주시를 추정합니다. 확률·감정·동의 판정이 아닙니다.</p><img id="camera" alt="카메라 영상 (원본 저장 안 함)"><pre id="status"></pre>
+<script>const token=new URLSearchParams(location.search).get('token');setInterval(async()=>{camera.src=`/debug.jpg?token=${encodeURIComponent(token)}&t=${Date.now()}`;document.querySelector('#status').textContent=JSON.stringify(await(await fetch('/status')).json(),null,2);},250);</script></html>

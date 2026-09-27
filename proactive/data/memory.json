@@ -1,0 +1,10 @@
+{
+  "schedules": [],
+  "memories": [],
+  "preferences": {
+    "allow_break_reminders": true,
+    "allow_greetings": true,
+    "quiet_hours_start": "23:00"
+  },
+  "recent_interventions": []
+}

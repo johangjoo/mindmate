@@ -1,0 +1,14 @@
+<!doctype html>
+<html lang="ko"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MindMate · 곁에 머무는 시간</title><link rel="stylesheet" href="/view/style.css">
+<script type="importmap">{"imports":{"three":"/view/vendor/three/build/three.module.js","three/addons/":"/view/vendor/three/examples/jsm/","@pixiv/three-vrm":"/view/vendor/three-vrm/lib/three-vrm.module.js"}}</script>
+</head><body>
+<main>
+  <header><div class="brand"><span class="symbol">✳</span><div>mindmate</div></div><button id="fullscreen" class="icon" title="전체 화면" aria-label="전체 화면">⛶</button></header>
+  <div class="halo"></div><div class="orbit"></div><div class="spark one">✧</div><div class="spark two">✦</div>
+  <div id="stage" aria-label="실시간 3D MindMate 아바타"></div>
+  <section class="status"><span class="dot"></span><span id="status">만날 준비를 하고 있어요</span></section>
+  <footer><nav><button id="calibrate">시선 맞추기</button><button id="debug">관찰 화면</button><button id="quit">종료</button></nav></footer>
+  <p id="calibration" class="calibration" role="status"></p>
+  <aside id="error" hidden></aside>
+</main><script type="module" src="/view/avatar.js"></script></body></html>

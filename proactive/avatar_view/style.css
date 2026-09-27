@@ -1,0 +1,73 @@
+:root {
+  font-family: "Malgun Gothic", system-ui, sans-serif;
+  color: #ece3ed;
+  background: #1d1c2b;
+  font-synthesis: none;
+}
+* { box-sizing: border-box; }
+body { margin: 0; overflow: hidden; }
+main {
+  position: relative;
+  height: 100dvh;
+  min-height: 240px;
+  overflow: hidden;
+  background: radial-gradient(ellipse at 50% 40%, #4c4057 0%, #302c40 43%, #1d1c2b 85%);
+}
+header {
+  position: absolute; top: 14px; left: 22px; right: 16px;
+  display: flex; justify-content: space-between; align-items: center; z-index: 3;
+}
+.brand { display: flex; align-items: center; gap: 8px; font-size: 18px; letter-spacing: -.6px; font-weight: 500; }
+.symbol { font-size: 26px; color: #c3abc9; }
+button {
+  font: inherit; border: 1px solid #c4b1cf30; cursor: pointer;
+  color: inherit; background: #a993bc10; border-radius: 12px;
+  min-height: 40px; padding: 8px 17px;
+}
+button:hover { background: #d2b8e022; }
+button:focus-visible { outline: 2px solid #d7c2e7; outline-offset: 3px; }
+.icon { width: 40px; padding: 0; font-size: 25px; border-radius: 50%; }
+.halo {
+  position: absolute; top: 8%; left: 50%; transform: translateX(-50%);
+  width: min(62vw, 440px); aspect-ratio: 1; border: 1px solid #d6bfeb16;
+  border-radius: 50%; box-shadow: 0 0 0 30px #c5a6da05, 0 0 0 60px #c5a6da03;
+}
+.orbit { display: none; }
+.spark { position: absolute; color: #bda7c760; font-size: 24px; }
+.one { top: 32%; left: 17%; }
+.two { top: 56%; right: 17%; font-size: 12px; }
+#stage { position: absolute; inset: 0 0 94px; z-index: 1; }
+#stage canvas { width: 100%; height: 100%; display: block; }
+.status {
+  position: absolute; bottom: 69px; left: 50%; transform: translateX(-50%);
+  z-index: 3; display: flex; align-items: center; justify-content: center; gap: 8px;
+  width: max-content; max-width: calc(100% - 24px); padding: 8px 16px;
+  border-radius: 22px; background: #211e30ba; color: #e4d8e8; font-size: 12px;
+}
+.dot { flex: 0 0 5px; height: 5px; background: #acccc1; border-radius: 50%; }
+footer { position: absolute; bottom: 16px; width: 100%; z-index: 3; }
+nav { display: flex; justify-content: center; gap: 10px; }
+nav button { font-size: 12px; }
+.calibration {
+  position: absolute; bottom: 115px; left: 50%; transform: translateX(-50%);
+  width: max-content; max-width: 85%; margin: 0; padding: 8px 14px;
+  background: #272132e8; border-radius: 12px; z-index: 4; font-size: 12px; text-align: center;
+}
+.calibration:empty { display: none; }
+#error {
+  position: absolute; z-index: 10; top: 30%; left: 10%; width: 80%;
+  background: #30202e; color: #f8d2db; border: 1px solid #916274;
+  border-radius: 14px; padding: 22px; line-height: 1.8; font-size: 14px;
+}
+@media (max-width: 500px) {
+  header { left: 14px; }
+  .brand { font-size: 16px; }
+  .spark { display: none; }
+}
+@media (max-height: 350px) {
+  header { top: 8px; }
+  #stage { bottom: 75px; }
+  .status { bottom: 49px; font-size: 11px; padding: 5px 10px; }
+  footer { bottom: 5px; }
+  button { min-height: 36px; }
+}
