@@ -40,22 +40,28 @@ def main() -> int:
             return 0
         logger = logging.getLogger("pi-tts")
         logger.setLevel(logging.INFO)
-        logger.addHandler(RotatingFileHandler(state / "pi-tts-bridge.log", maxBytes=65536, backupCount=1))
+        handler = RotatingFileHandler(state / "pi-tts-bridge.log", maxBytes=65536,
+                                      backupCount=1, encoding="utf-8")
+        handler.setFormatter(logging.Formatter("%(asctime)s %(levelname)s %(message)s"))
+        logger.addHandler(handler)
         command = [
             "ssh", "-N", "-T", "-o", "BatchMode=yes", "-o", "StrictHostKeyChecking=yes",
             "-o", "ExitOnForwardFailure=yes", "-o", "ConnectTimeout=10",
             "-o", "ServerAliveInterval=15", "-o", "ServerAliveCountMax=3",
             "-R", f"127.0.0.1:{args.pi_port}:127.0.0.1:{args.tts_port}", args.target,
         ]
-        logger.info("TTS bridge started for %s", args.target)
+        logger.info("TTS bridge started for %s (pid=%s)", args.target, os.getpid())
         while True:
             try:
                 result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                                        stderr=subprocess.PIPE, text=True,
+                                        stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
                 logger.warning("SSH ended (%s): %s", result.returncode, result.stderr[-500:].strip())
             except OSError as exc:
                 logger.warning("SSH launch failed: %s", type(exc).__name__)
+            except Exception:
+                # pythonw has no visible stderr; retain failures and reconnect.
+                logger.exception("Unexpected SSH bridge failure; reconnecting")
             time.sleep(5)
 
 

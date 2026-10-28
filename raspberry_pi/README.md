@@ -92,6 +92,13 @@ PC에서 `.venv\Scripts\python.exe tools/pi_tts_bridge.py --target USER@PI-IP`�
 Pi의 `.env`에 `MINDMATE_TTS_SERVER_URL=http://127.0.0.1:18765`를 설정합니다.
 이때 loopback 주소는 Pi에 열린 터널을 가리킵니다. 도우미는 SSH 단절 시 재접속하며 중복 실행을 막습니다.
 실제 합성에는 PC의 CosyVoice 서버도 실행 중이어야 합니다. 도우미 자체가 GPU 서버를 시작하지는 않습니다.
+Windows에서 상시 사용할 때는 작업 스케줄러가 이 도우미를 실행하도록 설정합니다.
+현재 사용자로 로그온 시 실행, 1분마다 시작, 이미 실행 중이면 새 인스턴스 무시,
+실행 시간 제한 없음으로 설정하면 도우미 자체가 종료되어도 복구할 수 있습니다.
+실행 프로그램은 프로젝트의 `.venv\Scripts\pythonw.exe`, 인수는
+`"프로젝트경로\tools\pi_tts_bridge.py" --target USER@PI-IP`, 작업 폴더는 프로젝트 루트입니다.
+중지 상태를 유지하려면 작업을 사용 안 함으로 바꿉니다. 단순 중지는 다음 반복에서 다시 시작됩니다.
+
 
 Wayland DSI 화면 회전이 필요한 경우 `wlr-randr`로 출력 이름을 확인하고 `.env`에 설정합니다.
 예: `MINDMATE_DISPLAY_OUTPUT=DSI-2`, `MINDMATE_DISPLAY_TRANSFORM=90`.

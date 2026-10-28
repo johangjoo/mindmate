@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 from websockets.asyncio.client import connect
 from websockets.exceptions import InvalidStatus
 from console_input import ConsoleInput
-from console_session import run_console_session
+from console_session import run_console_session, _TTS_ERROR_NOTICE
 from ui_bridge import KioskBridge, wait_for_wake
 
 
@@ -184,11 +184,13 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             await asyncio.sleep(0.05)
             yield b"\0\0" * 10
         await self.start_session(SimpleNamespace(stream_pcm=stream))
+        self.ui.update(notice=_TTS_ERROR_NOTICE)
         await self.client.events.put({"type": "response.created"})
         await self.client.events.put({"type": "response.output_text.done", "text": "안녕하세요"})
         await self.client.events.put({"type": "response.done"})
         await until(lambda: self.ui.state["mode"] == "thinking")
         await until(lambda: self.ui.state["mode"] == "speaking")
+        self.assertEqual(self.ui.state["notice"], "")
         await until(lambda: self.ui.state["mode"] == "listening")
 
     async def test_touch_switch_stops_audio_and_does_not_replay_private_text(self):

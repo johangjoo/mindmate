@@ -18,6 +18,7 @@ import tools as local_tools
 
 
 SessionExitReason = Literal["sleep", "exit", "switch", "error"]
+_TTS_ERROR_NOTICE = "음성을 재생하지 못했습니다. 음성 서버 연결을 확인해 주세요."
 
 
 async def run_console_session(
@@ -101,6 +102,8 @@ async def run_console_session(
                 for chunk in split_spoken_tts_text(text, max_chars=tts_max_chars):
                     async for pcm16 in tts_client.stream_pcm(chunk, character_id=character_id):
                         audio_duration = audio_io.queue_output_audio(pcm16)
+                        if ui is not None and ui.state["notice"] == _TTS_ERROR_NOTICE:
+                            ui.update(notice="")
                         refresh_display()
                         now = time.monotonic()
                         last_activity_at = now
@@ -112,7 +115,7 @@ async def run_console_session(
         except Exception as exc:
             print(f"\n[tts error] {exc}")
             if ui is not None:
-                ui.update(notice="음성을 재생하지 못했습니다. 음성 서버 연결을 확인해 주세요.")
+                ui.update(notice=_TTS_ERROR_NOTICE)
         finally:
             if not barge_in_enabled:
                 assistant_block_until = max(
