@@ -216,10 +216,46 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
             yield b"\0\0" * 10
         await self.start_session(SimpleNamespace(stream_pcm=stream))
         await self.client.events.put({"type": "response.output_text.done", "text": text})
+        await self.client.events.put({"type": "response.done", "response": {"output": []}})
         await until(lambda: bool(calls) and calls[-1][0].endswith("마지막에는 꼭 불을 꺼줘"))
         self.assertGreater(len(calls), 1)
         self.assertEqual(" ".join(part for part, _ in calls), text.rstrip("."))
         self.assertTrue(all(len(part) <= 180 and character == "study" for part, character in calls))
+
+    async def test_tool_preamble_is_not_spoken_or_saved(self):
+        calls = []
+        async def stream(text, character_id):
+            calls.append(text)
+            yield b"\0\0" * 10
+        await self.start_session(SimpleNamespace(stream_pcm=stream))
+        with patch("console_session.local_tools.execute", return_value={"ok": True}):
+            await self.client.events.put({"type": "response.created"})
+            await self.client.events.put({
+                "type": "response.output_text.done",
+                "text": "이번 주 할 일을 찾아볼게. 잠깐만.",
+            })
+            await self.client.events.put({
+                "type": "response.done",
+                "response": {"output": [{
+                    "type": "function_call", "name": "list_tasks",
+                    "call_id": "call-1", "arguments": "{}",
+                }]},
+            })
+            await until(lambda: self.client.create_response.await_count == 1)
+        self.assertEqual(calls, [])
+
+        await self.client.events.put({"type": "response.created"})
+        await self.client.events.put({
+            "type": "response.output_text.done",
+            "text": "내일 캡스톤 발표 준비가 가장 급해.",
+        })
+        await self.client.events.put({"type": "response.done", "response": {"output": []}})
+        await until(lambda: calls == ["내일 캡스톤 발표 준비가 가장 급해"])
+        await self.client.events.put(None)
+        result = await asyncio.wait_for(self.task, 2)
+        self.assertEqual(result[1], [
+            {"role": "assistant", "text": "내일 캡스톤 발표 준비가 가장 급해."}
+        ])
 
     async def test_disconnection_returns_transcript_for_saving(self):
         await self.start_session()

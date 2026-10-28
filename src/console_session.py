@@ -71,6 +71,7 @@ async def run_console_session(
     tts_interrupted_by_user = False
     tts_stream_lock = asyncio.Lock()
     tts_tasks: set[asyncio.Task[None]] = set()
+    pending_response_texts: list[str] = []
     phase = "listening"
 
     def set_phase(value: str) -> None:
@@ -149,10 +150,16 @@ async def run_console_session(
         nonlocal requested_character_id
         nonlocal switch_replay_text
         nonlocal tts_interrupted_by_user
+        nonlocal pending_response_texts
 
         event_type = str(event.get("type", ""))
 
         if event_type in {"session.created", "session.updated"}:
+            return
+
+        if event_type == "response.created":
+            pending_response_texts = []
+            set_phase("thinking")
             return
 
         if event_type == "input_audio_buffer.speech_started":
@@ -183,7 +190,7 @@ async def run_console_session(
             print("\n[user speech detected]")
             return
 
-        if event_type in {"input_audio_buffer.speech_stopped", "response.created"}:
+        if event_type == "input_audio_buffer.speech_stopped":
             set_phase("thinking")
             return
 
@@ -278,15 +285,7 @@ async def run_console_session(
             elif assistant_text_line_open:
                 print("", flush=True)
             if text:
-                session_turns.append({"role": "assistant", "text": text})
-                if tts_client is not None:
-                    spoken_text = prepare_spoken_tts_text(text)
-                    if spoken_text != text:
-                        print(
-                            f"[tts] 음성용 응답을 {len(text)}자에서 "
-                            f"{len(spoken_text)}자로 정리했습니다."
-                        )
-                    schedule_tts(spoken_text)
+                pending_response_texts.append(text)
             assistant_text_line_open = False
             last_activity_at = time.monotonic()
             return
@@ -310,6 +309,9 @@ async def run_console_session(
             outputs: list[dict[str, Any]] = event.get("response", {}).get("output", [])
             function_calls = [item for item in outputs if item.get("type") == "function_call"]
             if function_calls:
+                if pending_response_texts:
+                    print("[voice] 도구 호출 전 안내 문구는 재생하지 않습니다.")
+                pending_response_texts = []
                 set_phase("thinking")
                 should_create_followup_response = True
                 for fc in function_calls:
@@ -341,8 +343,20 @@ async def run_console_session(
                 if should_create_followup_response:
                     await client.create_response()
             elif should_end_session:
+                pending_response_texts = []
                 end_session_event.set()
             else:
+                for text in pending_response_texts:
+                    session_turns.append({"role": "assistant", "text": text})
+                    if tts_client is not None:
+                        spoken_text = prepare_spoken_tts_text(text)
+                        if spoken_text != text:
+                            print(
+                                f"[tts] 음성용 응답을 {len(text)}자에서 "
+                                f"{len(spoken_text)}자로 정리했습니다."
+                            )
+                        schedule_tts(spoken_text)
+                pending_response_texts = []
                 set_phase("listening")
             return
 

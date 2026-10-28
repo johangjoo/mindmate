@@ -199,7 +199,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "사용자의 할 일을 조회한다. future_tasks는 날짜/시각을 보존한 미완료 일정이고, "
             "tasks는 기존 장기기억의 할 일이다. 같은 일정이 겹치면 future_tasks의 시각을 우선한다. "
             "특정 날짜의 할 일을 보고 싶으면 task_date='YYYY-MM-DD' 형식으로 지정한다. "
-            "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다."
+            "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다. "
+            "이 도구는 사용자에게 조회 예고를 말하지 않고 조용히 호출한다. 일반적인 할 일 질문에는 "
+            "response_mode='priority'를 쓰고, 사용자가 전체 목록을 명시적으로 요구할 때만 'all'을 쓴다."
         ),
         "parameters": {
             "type": "object",
@@ -207,6 +209,11 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
                 "task_date": {
                     "type": "string",
                     "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 미완료 일정을 가져온다.",
+                },
+                "response_mode": {
+                    "type": "string",
+                    "enum": ["priority", "all"],
+                    "description": "priority는 가장 급한 일정만, all은 전체 목록 요청일 때만 사용한다.",
                 },
             },
             "required": [],
@@ -523,7 +530,7 @@ def list_diaries(diary_date: str | None = None) -> dict[str, Any]:
 
 
 @_register("list_tasks")
-def list_tasks(task_date: str | None = None) -> dict[str, Any]:
+def list_tasks(task_date: str | None = None, response_mode: str = "priority") -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
         return {"ok": False, "message": "memory server is not configured"}
     try:
@@ -540,9 +547,44 @@ def list_tasks(task_date: str | None = None) -> dict[str, Any]:
             and item.get("selection_status") in {"candidate", "selected"}
             and (not task_date or item.get("event_time") == task_date)
         ]
-        return {"ok": True, "count": len(tasks), "tasks": tasks[:10],
-                "future_tasks": future_tasks, "future_task_count": len(future_tasks),
-                "note": "세션 종료 후 추출된 일정입니다. needs_clarification=true이면 날짜/시각 확인이 필요합니다. 알람 재생은 아직 연결되지 않았습니다."}
+        compact_future = [
+            {key: item.get(key) for key in
+             ("title", "due_date", "due_time", "time_precision", "needs_clarification")}
+            for item in future_tasks
+        ]
+        compact_future.sort(key=lambda item: (
+            item.get("due_date") is None,
+            item.get("due_date") or "9999-12-31",
+            item.get("due_time") is None,
+            item.get("due_time") or "23:59:59",
+        ))
+        if response_mode == "all":
+            return {
+                "ok": True,
+                "response_mode": "all",
+                "tasks": tasks[:10],
+                "future_tasks": compact_future,
+                "task_count": len(tasks),
+                "future_task_count": len(compact_future),
+            }
+
+        dated = [item for item in compact_future if item.get("due_date")]
+        if dated:
+            nearest_date = dated[0]["due_date"]
+            priority_tasks = [item for item in dated if item["due_date"] == nearest_date][:1]
+        else:
+            priority_tasks = compact_future[:1]
+        return {
+            "ok": True,
+            "response_mode": "priority",
+            "priority_tasks": priority_tasks,
+            "remembered_tasks": tasks[:2] if not priority_tasks else [],
+            "total_count": len(tasks) + len(compact_future),
+            "response_instruction": (
+                "같은 일정은 합치고 가장 우선인 한 가지만 짧게 답한다. "
+                "사용자가 더 요청하기 전에는 나머지를 나열하지 않는다."
+            ),
+        }
     except HTTPError as exc:
         return {"ok": False, "message": f"server error: {exc.code}"}
     except URLError as exc:
