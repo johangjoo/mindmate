@@ -6,6 +6,7 @@
 - CosyVoice 텍스트 경로는 응답을 `response.done`까지 보류하고, 같은 응답에 function call이 있으면 그 앞의 텍스트를 재생하거나 세션 원문에 저장하지 않는다. 도구 결과 뒤의 최종 응답만 재생·저장한다. Realtime 직접 오디오 경로는 생성된 오디오를 사후 제거할 수 없으므로 프롬프트 규칙으로 제어한다.
 - `list_tasks` 기본 `response_mode=priority`는 전체 미완료 일정 수와 무관하게 가장 가까운 날짜의 첫 일정 1개만 간결한 필드로 모델에 전달한다. 날짜가 없으면 첫 후보 1개. 사용자가 전체 목록을 명시적으로 요구할 때만 `response_mode=all`로 전체 간결 목록을 전달한다. 원문 인용·DB 내부 필드는 음성 답변용 결과에서 제외한다.
 - 검증: 일정 도구 2개, 화면·세션 14개, 음성 출력 10개 테스트 통과. 실제 `gpt-realtime-2`에 동일 질문 1회 확인 결과 preamble 없음, `list_tasks({response_mode: priority})`, 캡스톤 발표 1개만 전달, 최종 두 문장 답변. 이 점검 대화는 운영 raw_sessions/facts에 저장하지 않았다.
+- 코드 `bcc893d`를 JHJ와 Pi에 적용했다. Pi sparse-checkout에는 tests가 없어 원격 단위 테스트 discovery는 실행되지 않았지만 소스 컴파일은 통과했다. 최종 확인은 서비스 active/재시작 0, study/idle/notice 없음, 개인 TTS ready, 실제 Pi `list_tasks()`가 캡스톤 발표 1개만 반환, tracked 파일 clean이다.
 
 ## 2026-10-28 개인 TTS 연결 중단 복구
 
