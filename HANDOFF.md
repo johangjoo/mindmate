@@ -1,5 +1,25 @@
 # 현재 상태 — 2026-09-27
 
+## 2026-10-28 Realtime2 일상 대화 말투 적용
+
+- 사용자 요청으로 `src/session_prompt.py`의 공통 대화 말투를 DB 기억 팩·fallback 양쪽에 적용했다. 사용자 존대/반말 선호 유지, 일상 이야기를 과제·계획으로 돌리지 않기, 필요할 때만 질문, 요청한 설명은 충분히 제공하도록 조정했다. 소수 말투 예시는 사용자 기억과 명시적으로 구분한다.
+- 초기 실제 응답에서 기존 캐릭터 지시의 영향이 남아 `server/fixtures/character_memory_seed.json`의 study/cooking `system_prompt`, `tone`을 함께 정리했다. 운영 DB도 두 캐릭터의 이 두 필드만 백업 후 트랜잭션으로 적용했다. 역할 접두사, 강제 비유→정의→예시→확인 질문, 자동 행동 조언·메뉴 여러 개 나열을 없앴다. 캐릭터 전환·접근 범위·도구 규칙과 사용자 persona는 보존했다. fixture의 사용자·기억 데이터는 기존과 동일함을 확인했다.
+- TTS 180자 초과 시 잘라내고 붙이던 고정 마무리 문구를 제거했다. `MINDMATE_TTS_MAX_CHARS`는 이제 합성 요청 한 번의 최대 길이이며, 문장 경계 우선으로 나눈 전체 내용을 같은 재생 잠금 안에서 순서대로 합성한다. Realtime 응답 완료 후 합성하는 기존 흐름이며 생성 중 문장 스트리밍은 아니다.
+- 검증: 관련 자동 검사 30개 통과(음성 모드 10/숫자 7/화면 연동 13). 긴 답변 끝의 주의사항 보존·분할 순서·요청 크기, 기존 화면 상태 검증 포함. fallback/팩/사용자 존댓말 보존 경로 별도 확인. 실제 gpt-realtime-2 텍스트 응답 13개로 조정했으며 최종 설정은 3개 표본으로 확인했다. 샘플 대화는 운영 raw_sessions나 facts에 저장하지 않았다. 자연스러움의 소규모 확인이며 실제 마이크·청취 평가를 대신하지 않는다.
+- 코드 `6980853`을 JHJ에 push하고 Pi에 fast-forward 적용, idle에서 서비스를 재시작했다. 실제 Pi가 받은 study/cooking prompt 해시가 fixture와 일치. 공통/cooking 기억 캐시는 hit, study 캐시는 일반 GET 경로에서 miss로 재구성됐다. 과거 대화 재추출·팩 전체 초기화는 하지 않았다.
+- Pi 서비스 active/재시작 0, study/idle/notice 없음. 기존 개인 CosyVoice study_voice/cooking_voice 및 볼륨 55% 유지. Pi→PC TTS의 두 요청에서 PCM 122880/213120바이트 수신 확인(합성만, 스피커 재생·청취 검증 아님).
+- 로컬 증빙·캐릭터 필드 백업: `outputs/conversation-style-20261028/` (Git 제외). Pi 이전 코드 기준은 `~/mindmate-backups/before-conversation-style-20261028-182325/revision.txt`. 복구 시 코드와 두 캐릭터 필드를 함께 되돌리되 이후 변경 여부를 먼저 비교한다.
+
+## 2026-10-28 사용자 승인 LongMindMemEval 운영 기억 가져오기 완료
+
+- 사용자가 최근 LongMindMemEval 10회차 전체를 `johangjoo`의 실제 대화 기억으로 넣도록 명시적으로 확인했다. `data/longmindmemeval/mini-v4-20261027/sessions.json`의 합성 대화 10개(2026-09-03~10-18, 206턴)를 원래 날짜·전체 user/assistant 발화·원본 turn ID·character_id=null 그대로 가져왔다. 평가 질문·정답·채점 결과 및 실험 DB의 강제 shared 정책은 복사하지 않았다.
+- 기존 운영 원문 43개·facts 76개·팩 3개를 먼저 백업했다. 현재 운영 mini/medium/100000 추출·갱신·임베딩·정책으로 처리했다. 각 원문의 deterministic `lmme-import-*` ID와 파생 기억을 회차별 한 트랜잭션으로 저장하여 완료 회차 중복 없이 재개했다. 전체 초기화나 기존 대화 재추출은 하지 않았다.
+- 최종 원문 53개, facts 156개(새 행 80개), future_tasks 13개, 섹션 3개. 판단은 ADD 78/UPDATE 2/NOOP 2. 기존 원문 43개와 기존 fact 본문 76개 모두 보존 확인. 갱신·만료·선택 상태는 운영 정책에 따라 변경했다. 새 fact 상태는 selected 39/parked 30/blocked 6/archived 5이며 모든 기억을 시작 팩에 강제 포함하지 않았다.
+- S07/S08/S10의 첫 추출에서 assistant 출처 ID 혼입을 검출해 해당 회차를 rollback했다. S07은 사용자 출처 ID를 명시해 재추출했고, 출력의 단일 일정 정밀도 enum만 원문 날짜와 대조하여 unspecified→date로 정규화했다(날짜·시각·내용·출처 불변). S08/S10은 원래 turn ID를 유지한 user-only 입력으로 다시 추출·전체 검증했다. 실패 응답도 보존했으며 검증 완화·실험 원본 수정·운영 코드 변경은 하지 않았다. 정상/실패 응답을 포함해 로컬 API 기록 177개.
+- 17:44 KST 팩 갱신 후 실제 Pi와 동일한 max_prompt_chars=12000로 최종 구성. shared 42/study 35/cooking 24개. Pi가 원격 API로 받은 공부 팩 77개·요리 팩 66개의 본문 해시와 포함 ID가 로컬 구성 결과와 일치하고 전부 cache hit. 두 팩의 공통 영역에 10월 18일 원문까지 반영됐다.
+- 작업 중 Pi 음성을 잠시 정지했다가 재시작했다. study/idle, 개인 CosyVoice, 볼륨 55%, 서비스 active/재시작 0 확인. 기존 9월 27일·10월 28일 실사용 원문을 별도로 다시 추출한 작업은 아니다.
+- 로컬 증빙·복구: `outputs/longmind-production-import-20261028/`의 manifest/before/after/verification/pi-pack-check, 회차 결과, 원 API 응답, 검토 보정. 원 데이터 파일 SHA256 동일. `restore.py --restore`는 현재 DB가 after 스냅샷과 완전히 같을 때만 이전 상태 복구를 허용한다. 이후 새 대화가 생기면 중단하므로 수동 병합 복구가 필요하다. 복구 스크립트는 준비만 했고 실행하지 않았다. 원문·응답·백업은 Git에 포함하지 않는다.
+
 ## 2026-10-28 Pi 개인 TTS 음성·볼륨 적용
 
 - 사용자 요청으로 Pi 기본 출력 볼륨을 40%→55%로 올리고 `MINDMATE_OUTPUT_MODE=cosyvoice_tts`로 전환했다. 현재 캐릭터 study의 기존 PC 개인 음성 `study_voice`를 사용한다. cooking은 기존 `cooking_voice` 프로필을 유지한다.
