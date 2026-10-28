@@ -77,7 +77,12 @@ class SherpaWakeWordDetector:
             callback    = _mic_cb,
         ):
             while True:
-                samples = await asyncio.to_thread(self._queue.get)
+                try:
+                    # A cancelled waiter must not leave an executor thread blocked
+                    # forever after InputStream closes (systemd stop/restart).
+                    samples = await asyncio.to_thread(self._queue.get, True, 0.5)
+                except queue.Empty:
+                    continue
                 stream.accept_waveform(SAMPLE_RATE, samples)
 
                 while self._recognizer.is_ready(stream):

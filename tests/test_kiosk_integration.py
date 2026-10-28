@@ -104,6 +104,7 @@ class BridgeTests(unittest.IsolatedAsyncioTestCase):
     async def test_only_ui_files_and_same_origin_are_allowed(self):
         def get(path):
             with urlopen(self.base + path, timeout=2) as response:
+                self.assertEqual(response.headers.get("Connection"), "close")
                 return response.read()
         self.assertIn(b"Mindmate", await asyncio.to_thread(get, "/"))
         self.assertIn(b"<svg", await asyncio.to_thread(get, "/assets/characters/study/idle.svg"))

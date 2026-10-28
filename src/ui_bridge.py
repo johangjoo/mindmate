@@ -88,6 +88,9 @@ class KioskBridge:
         mime = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         return Response(200, "OK", Headers({
             "Content-Type": mime, "Content-Length": str(len(body)),
+            # This WebSocket server handles one HTTP asset per connection.
+            # Chromium must not reuse it as an HTTP keep-alive connection.
+            "Connection": "close",
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
         }), body)
 

@@ -1,9 +1,12 @@
 from __future__ import annotations
 
 import io
+import asyncio
+from contextlib import nullcontext
 import importlib.util
 import json
 import os
+import queue
 from pathlib import Path
 import sys
 import tarfile
@@ -19,6 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from dotenv import dotenv_values
 from raspberry_pi.configure import configure, valid_remote_url
 from src.config import resolve_assistant_profile_path
+from wakeword.sherpa_detector import SherpaWakeWordDetector
 def load_tool(name, filename):
     spec = importlib.util.spec_from_file_location(name, ROOT / "tools" / filename)
     module = importlib.util.module_from_spec(spec)
@@ -34,6 +38,27 @@ unpack_model = download.unpack_model
 
 
 class PiDeploymentTests(unittest.TestCase):
+    def test_idle_shutdown_releases_audio_queue_worker(self):
+        detector = SherpaWakeWordDetector.__new__(SherpaWakeWordDetector)
+        detector._queue = queue.Queue()
+        detector._wake_phrases = ("test",)
+        detector._input_device = None
+        detector._recognizer = SimpleNamespace(create_stream=lambda: object())
+        async def run():
+            with patch("wakeword.sherpa_detector.sd.InputStream", return_value=nullcontext()):
+                task = asyncio.create_task(detector.wait_for_wake_phrase())
+                await asyncio.sleep(0.1)
+                task.cancel()
+                await asyncio.gather(task, return_exceptions=True)
+            shutdown = asyncio.create_task(asyncio.get_running_loop().shutdown_default_executor())
+            try:
+                await asyncio.wait_for(asyncio.shield(shutdown), timeout=2)
+            finally:
+                # Release an old, indefinitely blocking implementation on failure.
+                detector._queue.put(None)
+                await shutdown
+        asyncio.run(run())
+
     def test_existing_settings_survive_reconfigure(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
