@@ -10,7 +10,7 @@ from typing import Any, Literal
 from audio.sounddevice_io import SoundDeviceAudioIO
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient
-from spoken_response import prepare_spoken_tts_text
+from spoken_response import prepare_spoken_tts_text, split_spoken_tts_text
 from tts_client import CosyVoiceTTSClient
 from console_input import poll_console_command
 from ui_bridge import KioskBridge
@@ -98,13 +98,14 @@ async def run_console_session(
         try:
             async with tts_stream_lock:
                 print("[tts] synthesizing...", flush=True)
-                async for pcm16 in tts_client.stream_pcm(text, character_id=character_id):
-                    audio_duration = audio_io.queue_output_audio(pcm16)
-                    refresh_display()
-                    now = time.monotonic()
-                    last_activity_at = now
-                    if not barge_in_enabled:
-                        assistant_block_until = max(assistant_block_until, now) + audio_duration
+                for chunk in split_spoken_tts_text(text, max_chars=tts_max_chars):
+                    async for pcm16 in tts_client.stream_pcm(chunk, character_id=character_id):
+                        audio_duration = audio_io.queue_output_audio(pcm16)
+                        refresh_display()
+                        now = time.monotonic()
+                        last_activity_at = now
+                        if not barge_in_enabled:
+                            assistant_block_until = max(assistant_block_until, now) + audio_duration
                 print("[tts] playback queued", flush=True)
         except asyncio.CancelledError:
             raise
@@ -276,7 +277,7 @@ async def run_console_session(
             if text:
                 session_turns.append({"role": "assistant", "text": text})
                 if tts_client is not None:
-                    spoken_text = prepare_spoken_tts_text(text, max_chars=tts_max_chars)
+                    spoken_text = prepare_spoken_tts_text(text)
                     if spoken_text != text:
                         print(
                             f"[tts] 음성용 응답을 {len(text)}자에서 "

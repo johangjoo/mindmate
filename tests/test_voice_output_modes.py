@@ -18,7 +18,7 @@ sys.path.insert(0, str(PROJECT_ROOT / "tts_experiments" / "cosyvoice3"))
 from config import read_output_mode  # noqa: E402
 from console_session import _is_farewell, _is_interrupt_only  # noqa: E402
 from realtime_client import RealtimeClient, RealtimeClientOptions  # noqa: E402
-from spoken_response import add_spoken_tts_instructions, prepare_spoken_tts_text  # noqa: E402
+from spoken_response import add_spoken_tts_instructions, prepare_spoken_tts_text, split_spoken_tts_text  # noqa: E402
 from tts_client import CosyVoiceTTSClient  # noqa: E402
 from tts_server import TTSState, load_speaker_profiles  # noqa: E402
 
@@ -105,14 +105,29 @@ class RealtimeOutputModeTests(unittest.IsolatedAsyncioTestCase):
             "재료: 밥, 계란 2개\n"
             "순서: 밥을 데우고 계란을 익혀서 섞어 먹으면 됩니다."
         )
-        spoken = prepare_spoken_tts_text(formatted, max_chars=200)
+        spoken = prepare_spoken_tts_text(formatted)
         for forbidden in ("[요리사]", "1)", ")", "(", ":", "\n"):
             self.assertNotIn(forbidden, spoken)
 
-        long_text = "아주 긴 설명입니다. " * 30
-        shortened = prepare_spoken_tts_text(long_text, max_chars=80)
-        self.assertIn("더 필요하면 이어서 말해줄게", shortened)
-        self.assertLess(len(shortened), len(long_text))
+    def test_long_answer_keeps_ending_and_splits_at_sentences(self) -> None:
+        long_text = "재료를 손질하고 천천히 볶아. " * 30 + "마지막에는 꼭 불을 꺼줘."
+        spoken = prepare_spoken_tts_text(long_text)
+        chunks = split_spoken_tts_text(spoken, max_chars=80)
+        self.assertEqual(" ".join(chunks), spoken)
+        self.assertTrue(chunks[-1].endswith("마지막에는 꼭 불을 꺼줘"))
+        self.assertTrue(all(len(chunk) <= 80 for chunk in chunks))
+        self.assertTrue(all(chunk.endswith(".") for chunk in chunks[:-1]))
+        self.assertNotIn("더 필요하면 이어서 말해줄게", spoken)
+
+    def test_unpunctuated_tts_text_is_not_lost(self) -> None:
+        for text in ("긴설명" * 90, "말로 이어지는 긴 설명 " * 40):
+            with self.subTest(text=text[:20]):
+                chunks = split_spoken_tts_text(text, max_chars=80)
+                self.assertEqual("".join(chunks).replace(" ", ""), text.replace(" ", ""))
+                self.assertTrue(all(0 < len(chunk) <= 80 for chunk in chunks))
+        self.assertEqual(split_spoken_tts_text("  "), [])
+        with self.assertRaises(ValueError):
+            split_spoken_tts_text("말", max_chars=0)
 
 
 class StubTTSHandler(BaseHTTPRequestHandler):

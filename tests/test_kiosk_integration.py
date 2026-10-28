@@ -205,6 +205,20 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
         self.client.close.assert_awaited_once()
         self.audio.stop.assert_awaited_once()
 
+    async def test_long_tts_answer_plays_all_chunks_in_order(self):
+        calls = []
+        text = "재료를 손질하고 천천히 볶아. " * 30 + "마지막에는 꼭 불을 꺼줘."
+        async def stream(part, character_id):
+            calls.append((part, character_id))
+            await asyncio.sleep(0.01)
+            yield b"\0\0" * 10
+        await self.start_session(SimpleNamespace(stream_pcm=stream))
+        await self.client.events.put({"type": "response.output_text.done", "text": text})
+        await until(lambda: bool(calls) and calls[-1][0].endswith("마지막에는 꼭 불을 꺼줘"))
+        self.assertGreater(len(calls), 1)
+        self.assertEqual(" ".join(part for part, _ in calls), text.rstrip("."))
+        self.assertTrue(all(len(part) <= 180 and character == "study" for part, character in calls))
+
     async def test_disconnection_returns_transcript_for_saving(self):
         await self.start_session()
         await self.client.events.put({"type": "conversation.item.input_audio_transcription.completed", "transcript": "기억해 주세요"})
