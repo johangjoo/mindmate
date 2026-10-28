@@ -9,7 +9,7 @@
 ## Task와 Memory
 
 - `db/remote_memory_helper.py`: 사용자·세션·facts·Task·memory-block 등에 대한 HTTP 클라이언트. Memory API 주소·사용자 ID·API key가 필요하다.
-- `proactive_v1/memory.py`: 원격 조회를 개입 후보로 변환한다. 테스트에서는 MockMemoryAdapter 또는 명시적 테스트 Task overlay를 쓴다.
+- `proactive_v1/future_tasks.py`, `task_notifications.py`: 기본 V1/V2 공통 Task 조회·알림 시각·중요도·설정 정책. 기존 `memory.py`는 장기기억 adapter와 허락 질문 실험에 유지한다.
 - `proactive_v1/storage.py`: Agent 결정, 허락 상태, 출력 ACK, 관측을 SQLite에 기록한다. 일반 실행과 테스트 Task 실행은 DB를 분리한다.
 
 이 저장소에서는 FastAPI 앱이나 Memory 서버의 ORM/DB 배포 코드를 찾지 못했다. HTTP endpoint를 사용하는 클라이언트를 FastAPI 서버 구현으로 표시하지 않는다. 외부 서버 배포·인증 발급은 별도 준비 항목이다.
@@ -33,3 +33,5 @@ V1 worker가 `experiments/activity_recognition/vlm_ab/root_cause_backend.py`와 
 일반 설정 JSON은 공개하고 실제 DB·모델·런타임 의존성은 `runtime/`에 남긴다. worker Python은 `vlm_settings.json`의 `python_executable`, 4B 가중치는 `MINDMATE_VLM_MODEL_PATH`로 지정한다. 상대 모델 경로는 셸 위치가 아닌 저장소 루트 기준이다. 빈 값이면 기존 기본 로딩 동작을 유지한다.
 
 V1 `rule_service.py`는 기존 단일 프레임 호스트를 재사용하고 `household.py`의 JSON 관측/고정 규칙과 `future_tasks.py`의 날짜 검사를 결합한다. 서버 GET은 센서 lock 밖에서 실행하며 재생 직전에 다시 조회한다. `ready_only`는 시각 확정 여부일 뿐 현재 알릴 시간인지 판단하는 필터가 아니다.
+
+V2 실사용 호스트도 같은 FutureTaskMemory/Detector와 TaskDirectPolicy, 기존 V1 사용자별 SQLite를 사용한다. 시각 판정과 V2의 후속 대화는 유지한다. 테이블의 역할과 로컬 설정은 [공통 Task 알림](task-reminders.md)을 참고한다.

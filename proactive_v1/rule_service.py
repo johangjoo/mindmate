@@ -1,34 +1,18 @@
 """V1: 단일 프레임 고정 규칙 + 서버 날짜 기반 직접 알림."""
 from dataclasses import replace
 from datetime import datetime
-import hashlib
 import threading
 from typing import Any
 
 from .clock import SystemClock
-from .companion import CompanionPolicy, LevelPolicy, Preferences
 from .config import Settings
-from .future_tasks import FutureTaskDetector, FutureTaskMemory
+from .future_tasks import FutureTaskMemory
 from .household import HouseholdContext, HouseholdObservation
 from .laptop_voice import LaptopVoice, play_pcm
-from .models import InterventionCandidate
+from .task_notifications import TaskDirectPolicy, configure_task_notifications, handle_task_command, task_database
 from .predictor import RestEvidencePredictor
 from .service import ProactiveService
 from .vlm_config import VLMSettings
-
-
-class TaskDirectPolicy(CompanionPolicy):
-    def __init__(self, preferences: Preferences, memory: FutureTaskMemory, clock) -> None:
-        # V1은 강도에 따라 관심사를 섞지 않고 같은 Task 전용 정책을 사용한다.
-        super().__init__(preferences, clock,
-            levels={name: LevelPolicy(300, 1, 86400, no_response_seconds=300) for name in ('low', 'medium', 'high')})
-        self.memory = memory
-
-    def eligible(self, candidate: InterventionCandidate) -> bool:
-        return self.memory.fresh() and candidate.dedup_key in self.memory.active_keys and super().eligible(candidate)
-
-    def context_candidates(self, facts: list[dict]) -> list[InterventionCandidate]:
-        return []
 
 
 class RuleBasedVoice(LaptopVoice):
@@ -64,15 +48,13 @@ class RuleBasedService(ProactiveService):
             memory = FutureTaskMemory(DEFAULT_USER_ID, remote_memory_helper, clock)
         if not isinstance(memory, FutureTaskMemory):
             raise TypeError('V1에는 FutureTaskMemory가 필요합니다.')
-        identity = hashlib.sha256(memory.user_id.encode()).hexdigest()[:12]
-        settings = replace(settings, scene_mode='household_rules', database=f'runtime/rule-v1-{identity}.sqlite3')
+        settings = replace(settings, scene_mode='household_rules', database=task_database(memory.user_id))
         policy = replace(agent_settings or Settings(), memory_refresh_seconds=30)
         super().__init__(settings, session, memory=memory, store=store, clock=clock, voice=voice,
                          emit=emit, agent_settings=policy, device_settings=device_settings)
         self.temporal = HouseholdContext(settings.observation_max_age_seconds)
         self.agent.predictor = RestEvidencePredictor(self.agent.settings, self.temporal, clock)
-        self.agent.detector = FutureTaskDetector(clock)
-        self.agent.companion = TaskDirectPolicy(Preferences(self.store, identity), memory, clock)
+        configure_task_notifications(self.agent)
         self.agent.sensor_profile = dict(profile_version='household-rules-v1', model=settings.model_id,
                                         quantization=settings.quantization, raw_recording=False)
         if voice is None:
@@ -129,6 +111,8 @@ class RuleBasedService(ProactiveService):
                 self._speaking = False
 
     def handle_text(self, text: str) -> bool:
+        if handle_task_command(self, text):
+            return True
         commands = {'/proactive pause': False, '/proactive on': True}
         if text in commands:
             with self.dialogue_lock:

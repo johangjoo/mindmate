@@ -6,6 +6,7 @@
 | [setup.md](setup.md) | 앱/GPU 환경, 설정과 모델 준비 |
 | [testing.md](testing.md) | 환경별 회귀, 장치 검증의 경계, 기존 실패 |
 | [proactive-v1.md](proactive-v1.md) | 단일 사진 규칙과 JHJ Task 날짜 기반 직접 알림 |
+| [task-reminders.md](task-reminders.md) | V1/V2 공통 Task·중요도·알림 시각·전달 이력 |
 | [visual-intent.md](visual-intent.md) | V2의 동작과 성능·음성 한계 |
 | [제3자 고지](../THIRD_PARTY_NOTICES.md) | vendor 라이선스·모델 출처·미결 배포 권한 |
 

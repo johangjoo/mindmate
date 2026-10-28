@@ -128,6 +128,8 @@ class InterventionQueue:
                 expires_at = min(datetime.fromisoformat(row["expires_at"]), utc(candidate.expires_at))
                 eligible_at = min(datetime.fromisoformat(row["eligible_at"]), utc(candidate.eligible_at))
                 priority = max(row["priority"], candidate.priority)
+                if candidate.source_memory_id.startswith('future-task:'):
+                    priority = candidate.priority
                 data.update(expires_at=expires_at.isoformat(), eligible_at=eligible_at.isoformat(), priority=priority)
                 # 기존 DB 후보도 새 메모리 조회의 기한/맥락 메타데이터를 반영한다.
                 data.update(context_kind=candidate.context_kind, deadline_at=candidate.deadline_at)

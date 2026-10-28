@@ -62,4 +62,4 @@ GPU Python 위치가 다르면 `proactive_v1/vlm_settings.json`을 Git 제외 `p
 
 ## V1 서버 계약
 
-V1은 JHJ 브랜치의 `future_tasks` 마이그레이션과 `/users/{user_id}/future-tasks` API가 배포된 서버가 필요하다. V1 클라이언트가 서버 DB를 직접 연결하거나 마이그레이션하지 않는다. `MINDMATE_SERVER_URL`, `MINDMATE_USER_ID`, `MINDMATE_API_KEY`를 설정하고 `python main.py --proactive-v1`로 실행한다. 현재 날짜 정책은 서버 일정의 `Asia/Seoul` 기준이다. 다른 시간대의 일정은 임의 변환하지 않고 제외한다. 상세 사항은 [V1 가이드](proactive-v1.md)를 참고한다.
+기본 V1/V2는 JHJ 브랜치의 `future_tasks` 마이그레이션과 `/users/{user_id}/future-tasks` API가 배포된 서버가 필요하다. 클라이언트가 서버 DB를 직접 연결하거나 마이그레이션하지 않는다. `MINDMATE_SERVER_URL`, `MINDMATE_USER_ID`, `MINDMATE_API_KEY`를 설정하고 `python main.py --proactive-v1` 또는 `--proactive-v2`로 실행한다. 현재 날짜 정책은 서버 일정의 `Asia/Seoul` 기준이다. 다른 시간대의 일정은 임의 변환하지 않고 제외한다. 알림 시각·중요도 설정은 [공통 Task 알림](task-reminders.md), 상황 규칙은 [V1 가이드](proactive-v1.md)를 참고한다.

@@ -16,6 +16,8 @@ from .frame_quality import QualityGuard
 from .laptop import LaptopSettings
 from .laptop_voice import LaptopVoice,ResponseAudioBuffer,play_pcm
 from .memory import RemoteMemoryAdapter
+from .future_tasks import FutureTaskMemory, FutureTaskDetector
+from .task_notifications import configure_task_notifications, handle_task_command, task_database, task_identity
 from .models import jsonable,DeliveryReceipt,DeliveryStatus
 from .output import CallbackOutputAdapter,RealtimeOutputAdapter
 from .runtime import ProactiveRuntime,local_path
@@ -38,6 +40,36 @@ class TestTaskOverlay:
             self.emit(dict(type='memory_error',error=type(error).__name__,test_task_still_available=True));rows=[]
         return [*rows,dict(memory_id=self.id,memory_type='task',content=self.text+' 미완료',
                           created_at=self.created,source='explicit_test_task')]
+
+
+class TestFutureTaskMemory(FutureTaskMemory):
+    """명시적 실험 전용: 운영 DB와 분리된 실행에서만 합성 Task를 추가한다."""
+    def __init__(self, memory: FutureTaskMemory, text: str, emit) -> None:
+        super().__init__(memory.user_id, memory.helper, memory.clock)
+        from .memory import KST
+        self.emit = emit
+        task_id = uuid4().int % (2**62) + 1
+        self.test_source = f'future-task:{task_id}'
+        self.test_row = dict(task_id=task_id, user_id=self.user_id, title=text,
+            due_date=self.clock.now().astimezone(KST).date().isoformat(), due_time=None,
+            scheduled_at=None, timezone='Asia/Seoul', time_precision='date',
+            needs_clarification=True, status='pending', content='', memory_id=self.test_source)
+
+    def retrieve(self) -> list[dict]:
+        try:
+            rows = super().retrieve()
+        except Exception as error:
+            self.emit(dict(type='memory_error', error=type(error).__name__, test_task_still_available=True))
+            rows = []
+            self._settings_snapshot = self.settings.get_all() if self.settings else {}
+            self.fetched_at = utc(self.clock.now())
+        if any(row.get('task_id') == self.test_row['task_id'] for row in rows):
+            self.invalidate()
+            raise ValueError('test task ID collision')
+        test_row = dict(self.test_row, **self._settings_snapshot.get(self.test_row['task_id'], {}))
+        self.rows = [*rows, test_row]
+        self.active_keys = frozenset(c.dedup_key for c in FutureTaskDetector(self.clock).detect(self.rows))
+        return self.rows
 
 
 class LiveIntentVoice(LaptopVoice):
@@ -142,6 +174,8 @@ class LiveIntentVoice(LaptopVoice):
         super().close()
 
     def play_output(self,output_id: str,pcm: bytes) -> None:
+        if isinstance(self.runtime.agent.memory, FutureTaskMemory):
+            self.runtime.agent.refresh_candidates(force=True)
         # 새 휴식 결과가 도착해도 이전 장면에서 만든 질문을 되살리지 않는다.
         record=self.runtime.agent.logger.get(output_id)
         service=getattr(self,'live_service',None)
@@ -203,13 +237,24 @@ class VisualIntentLiveService(ProactiveService):
         if memory is None:
             if __package__.startswith('mindmate.'):
                 from ..config import DEFAULT_USER_ID
+                from ..db import remote_memory_helper
             else:
                 from config import DEFAULT_USER_ID
-            memory=RemoteMemoryAdapter.from_mindmate(DEFAULT_USER_ID)
+                from db import remote_memory_helper
+            memory=(RemoteMemoryAdapter.from_mindmate(DEFAULT_USER_ID) if permission_mode else
+                    FutureTaskMemory(DEFAULT_USER_ID, remote_memory_helper, self.clock))
             identity=hashlib.sha256(DEFAULT_USER_ID.encode()).hexdigest()[:12]
         else:identity='injected_adapter'
-        if test_task:memory=TestTaskOverlay(memory,test_task,self.clock,self.emit)
-        database=self.run_directory/'agent.sqlite3' if test_task else local_path('runtime/visual-intent-live/agent-'+identity+'.sqlite3')
+        task_memory = isinstance(memory, FutureTaskMemory)
+        if task_memory:
+            identity = task_identity(memory.user_id)
+            self.task_mode = 'real_tasks_plus_explicit_test' if test_task else 'future_tasks'
+        if test_task:
+            memory=(TestFutureTaskMemory(memory,test_task,self.emit) if task_memory else
+                    TestTaskOverlay(memory,test_task,self.clock,self.emit))
+        database=(self.run_directory/'agent.sqlite3' if test_task else
+                  local_path(task_database(memory.user_id)) if task_memory else
+                  local_path('runtime/visual-intent-live/agent-'+identity+'.sqlite3'))
         self.store=store or SQLiteStore(database)
         self.worker=VisualIntentProcess(settings)
         self.frames=LatestFrame(settings,QualityGuard())
@@ -218,13 +263,16 @@ class VisualIntentLiveService(ProactiveService):
         self._output=RealtimeOutputAdapter(self.voice.send_event,self.voice.is_ready)
         policy=replace(agent_settings or Settings(),require_sound_features=True,require_motion_features=False,
                        sound_block_rms=self.devices.sound_block_rms)
+        if task_memory:policy=replace(policy,memory_refresh_seconds=30)
         self.bridge=VisualIntentBridge(intent_settings,session=session,memory=memory,
             output=CallbackOutputAdapter(self._deliver),store=self.store,clock=self.clock,agent_settings=policy)
         self.bridge.model_ready=False
         self.agent=self.bridge.agent;self.agent.intervention_gate=self.block_reason
         self.agent.situation_provider=self.situation
         self._preferences_store=None
-        if not permission_mode:
+        if task_memory:
+            configure_task_notifications(self.agent)
+        elif not permission_mode:
             from .companion import CompanionPolicy, Preferences
             # 테스트 주입은 테스트 DB를 사용하고 실제 실행은 사용자별 영속 설정을 공유한다.
             self._preferences_store=store or SQLiteStore(local_path('runtime/companion-settings.sqlite3'))
@@ -298,7 +346,8 @@ class VisualIntentLiveService(ProactiveService):
             self._recent_analysis_ids.append(ticket['analysis_id'])
             if len(self._recent_analysis_ids)>512:self._analysis_ids.discard(self._recent_analysis_ids.popleft())
         self.emit(dict(type='analysis_start',**{k:v for k,v in ticket.items() if k!='started_monotonic'}))
-        if self.intent_settings.save_test_frames and self.task_mode=='real_plus_explicit_test' and not self._test_frames_saved:
+        if (self.intent_settings.save_test_frames and not self._test_frames_saved
+                and self.task_mode in ('real_plus_explicit_test', 'real_tasks_plus_explicit_test')):
             # 명시적 테스트에서 첫 입력 세 장만 보존한다. 일반 운영은 원본 영상을 저장하지 않는다.
             import cv2
             folder=self.run_directory/'test_input';folder.mkdir(exist_ok=True)
@@ -367,6 +416,9 @@ class VisualIntentLiveService(ProactiveService):
         return usable
 
     def block_reason(self) -> str | None:
+        if isinstance(self.agent.memory, FutureTaskMemory):
+            if self.agent.last_memory_error or not self.agent.memory.fresh():
+                return 'task_snapshot_unavailable_or_stale'
         if self.stop.is_set() or self.model_state!='ready':return 'model_not_ready_or_stopped'
         if not self.bridge.model_ready:return 'model_result_invalid_or_unavailable'
         observation=self.bridge.situation()
@@ -421,7 +473,8 @@ class VisualIntentLiveService(ProactiveService):
                 receipt=DeliveryReceipt(DeliveryStatus.ACCEPTED,'준비된 질문 접수. 실제 재생 ACK 대기')
             else:receipt=self._output.deliver(message)
         candidate=self.agent.queue.get(message.candidate_id)
-        source='explicit_test_task' if candidate.source_memory_id.startswith('visual-intent-test:') else 'real_memory'
+        source=('explicit_test_task' if candidate.source_memory_id.startswith('visual-intent-test:') or
+                candidate.source_memory_id==getattr(self.agent.memory,'test_source',None) else self.task_mode)
         self.emit(dict(type='voice_submission',output_id=message.output_id,output_kind=message.kind.value,
             probe_id=message.probe_id,
             task_source=source,delivery_status=receipt.status.value,hold_reason=self.block_reason(),
@@ -482,6 +535,7 @@ class VisualIntentLiveService(ProactiveService):
         self.note_general_speech();super().submit_user_input(submit)
 
     def handle_text(self,text: str) -> bool:
+        if handle_task_command(self,text):return True
         if text.startswith('/proactive ') and self.agent.companion:
             parts=text.split()
             if parts[1:] in (['settings'],['on'],['pause']) or (len(parts)==3 and parts[1]=='level'):

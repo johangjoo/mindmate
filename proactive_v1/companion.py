@@ -170,10 +170,13 @@ class CompanionPolicy:
             return 'existing_deferred_cooldown'
         return None
 
+    def rank_candidates(self, candidates: list[InterventionCandidate]) -> list[InterventionCandidate]:
+        return candidates
+
     def decide(self, agent, features, prediction):
         now = utc(self.clock.now())
         with agent.store.transaction():
-            ready = agent.queue.ready(now, retry_seconds=agent.settings.retry_seconds)
+            ready = self.rank_candidates(agent.queue.ready(now, retry_seconds=agent.settings.retry_seconds))
             candidate = next((c for c in ready if self.eligible(c)), None)
             reason = self.hold_reason(agent)
             reason = reason or (agent.intervention_gate() if agent.intervention_gate else None)

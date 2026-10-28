@@ -7,6 +7,14 @@ from .clock import Clock, utc
 from .memory import KST
 from .models import InterventionCandidate
 
+PRIORITIES = {'high': 5, 'normal': 3, 'low': 1}
+
+
+def reminder_time(value: str) -> datetime:
+    if not isinstance(value, str):
+        raise ValueError('알림 시각은 시간대가 포함된 ISO 날짜·시각이어야 합니다.')
+    return utc(datetime.fromisoformat(value.replace('Z', '+00:00')))
+
 
 class FutureTaskDetector:
     def __init__(self, clock: Clock) -> None:
@@ -32,7 +40,7 @@ class FutureTaskDetector:
         if not isinstance(title, str) or not 0 < len(title.strip()) <= 500:
             return None
         day = date.fromisoformat(fact['due_date'])
-        if day != now.astimezone(KST).date():
+        if day < now.astimezone(KST).date():
             return None
         start = datetime.combine(day, time(), KST)
         end = start + timedelta(days=1)
@@ -42,7 +50,7 @@ class FutureTaskDetector:
                     or fact.get('needs_clarification') is not True):
                 return None
             eligible = start
-            wording = f'오늘 할 일 알림입니다. {title.strip()}'
+            wording = f'{day.isoformat()} 할 일 알림입니다. {title.strip()}'
         elif precision in ('hour', 'minute'):
             if fact.get('needs_clarification') is not False:
                 return None
@@ -53,13 +61,24 @@ class FutureTaskDetector:
             eligible = utc(datetime.fromisoformat(fact['scheduled_at'].replace('Z', '+00:00')))
             if eligible != datetime.combine(day, local_time, KST):
                 return None
-            wording = f'오늘 {local_time.hour}시 {local_time.minute:02d}분 일정 알림입니다. {title.strip()}'
+            wording = f'{day.isoformat()} {local_time.hour}시 {local_time.minute:02d}분 일정 알림입니다. {title.strip()}'
         else:
             return None
         source = f'future-task:{fact["task_id"]}'
-        key = hashlib.sha256(f'{source}|{title.strip()}|{eligible.isoformat()}|{precision}'.encode()).hexdigest()
+        identity = f'{source}|{title.strip()}|{eligible.isoformat()}|{precision}'
+        if fact.get('remind_at') is not None:
+            reminder = reminder_time(fact['remind_at'])
+            if reminder >= end:
+                return None
+            if reminder != eligible:
+                identity += f'|remind:{reminder.isoformat()}'
+            eligible = reminder
+        priority = 'normal' if fact.get('priority') is None else fact['priority']
+        if not isinstance(priority, str) or priority not in PRIORITIES:
+            return None
+        key = hashlib.sha256(identity.encode()).hexdigest()
         return InterventionCandidate(key[:32], source, wording, f'서버 future_tasks 예정일 {day}',
-                                     3, now, utc(eligible), utc(end), key, deadline_at=utc(end).isoformat())
+                                     PRIORITIES[priority], now, utc(eligible), utc(end), key, deadline_at=utc(end).isoformat())
 
     def identity_key(self, fact: dict[str, Any]) -> str | None:
         candidates = self.detect([fact])
@@ -67,7 +86,7 @@ class FutureTaskDetector:
 
 
 class FutureTaskMemory:
-    """매번 오늘의 pending 전체 목록을 받는다. 실패/포화된 목록으로 발화하지 않는다."""
+    """pending 전체 목록을 받는다. 미래 일정의 사전 알림도 포함한다."""
 
     def __init__(self, user_id: str, helper: Any, clock: Clock) -> None:
         if not isinstance(user_id, str) or not user_id.strip():
@@ -76,20 +95,30 @@ class FutureTaskMemory:
         self.fetched_at = None
         self.refreshing = False
         self.active_keys: frozenset[str] = frozenset()
+        self.settings = None
+        self._settings_snapshot = {}
+        self.rows: list[dict[str, Any]] = []
+
+    def invalidate(self) -> None:
+        self.fetched_at = None
+        self.active_keys = frozenset()
 
     def retrieve(self) -> list[dict[str, Any]]:
         started = utc(self.clock.now())
         self.refreshing = True
-        self.fetched_at = None
-        self.active_keys = frozenset()
+        self.invalidate()
+        self.rows = []
         try:
-            rows = self.helper.list_future_tasks(self.user_id,
-                task_date=started.astimezone(KST).date().isoformat(), ready_only=False, limit=500)
+            rows = self.helper.list_future_tasks(self.user_id, ready_only=False, limit=500)
             if not isinstance(rows, list) or len(rows) >= 500 or any(not isinstance(row, dict) for row in rows):
                 raise ValueError('incomplete or invalid task snapshot')
             # 기존 fact 완료 문장 추론을 사용하지 않는다. Task의 status만 권위가 있다.
             facts = [dict(row, memory_id=f'future-task:{row.get("task_id")}', content='')
                      for row in rows if row.get('user_id') == self.user_id]
+            overrides = self.settings.get_all() if self.settings else {}
+            facts = [dict(row, **overrides.get(row.get('task_id'), {})) for row in facts]
+            self._settings_snapshot = overrides
+            self.rows = facts
             self.active_keys = frozenset(c.dedup_key for c in FutureTaskDetector(self.clock).detect(facts))
             self.fetched_at = started
             return facts
@@ -98,6 +127,7 @@ class FutureTaskMemory:
 
     def fresh(self) -> bool:
         return (not self.refreshing and self.fetched_at is not None
+                and (self.settings is None or self._settings_snapshot == self.settings.get_all())
                 and 0 <= (utc(self.clock.now()) - self.fetched_at).total_seconds() <= 60)
 
     def mark_completed(self, memory_id: str, response: str) -> bool:

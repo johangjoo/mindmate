@@ -1085,6 +1085,9 @@ class PipelineTests(unittest.TestCase):
         self.clock._now = datetime.now(timezone.utc)-timedelta(seconds=6)
         # 후보 날짜도 같은 시계에 맞춘다. 고정 NOW의 '내일'은 실제 실행일에 만료된다.
         self.memory.facts[0]['created_at'] = self.clock.now().isoformat()
+        # 새벽에는 '내일 9시'의 하루 전 알림 시각이 아직 미래다. GUI 검사는
+        # 실행 시각과 무관하게 이미 알림 가능한 명시적 일정을 사용한다.
+        self.memory.facts[0]['event_time'] = (self.clock.now()+timedelta(hours=1)).isoformat()
         question = self.ask()
         def answer(identity, label, at):
             self.clock.advance(max(0, (at-self.clock.now()).total_seconds()))
