@@ -1,5 +1,12 @@
 # 현재 상태 — 2026-09-27
 
+## 2026-10-28 Pi 대화 무응답 종료 30초·기억 저장 표시 확인
+
+- Pi의 실제 무응답 종료 설정은 10초가 아니라 20초였다. 사용자 요청으로 배포 기본 `settings/assistant_profile.pi.json`과 실제 장치의 보존 로컬 프로필 `assistant_profile.pi.local.json`을 모두 30초로 변경했다. 응답 생성·TTS 재생 중에는 idle 종료 시간을 다시 잡으므로 말하는 도중 종료하지 않는다.
+- 화면의 `기억 저장 중`은 세션 종료 직후 원문 저장과 기억 추출 전체 구간을 묶어 표시한다. 클라이언트가 먼저 `raw_sessions`에 원문을 저장하고, 이어서 같은 세션의 fact·future_tasks 추출/갱신과 영향받은 memory-pack 캐시 재구성이 끝날 때까지 동기 요청을 기다린다. 따라서 표시가 뜨는 순간 추출까지 이미 완료됐다는 뜻은 아니지만, 별도의 5세션 대기 표시도 아니다.
+- 운영은 P1, 즉 매 세션 저장·추출이다. P5처럼 다섯 세션의 원문을 다음 시작 프롬프트에 누적하는 방식은 LongMindMemEval 비교 조건일 뿐 운영 Pi에 적용하지 않았다. 다음 세션은 raw 원문 묶음이 아니라 shared+현재 캐릭터의 선별된 fact 기반 memory-pack을 받는다.
+- Pi 설정 로드 확인 `profile=pi`, 로컬 프로필 경로, `awake_idle_seconds=30`. 화면 idle/notice 없음, 서비스 active/재시작 0, 10 epoch 개인 TTS ready. 화면·세션 14개와 Pi 배포 6개 테스트 통과. 코드 `dae4b37`을 JHJ와 Pi에 적용했고 이전 로컬 프로필은 `~/mindmate-backups/before-idle-30-dae4b37/assistant_profile.pi.local.json`에 보존했다.
+
 ## 2026-10-28 개인 음성 10 epoch 모델 기본 전환
 
 - 사용자 확인 결과 기존 서버는 기본 `Fun-CosyVoice3-0.5B-2512`에 `study_voice` few-shot만 등록한 상태였다. 10 epoch 학습 결과는 로컬에 있었지만 서버 프로세스의 `COSYVOICE_MODEL_DIR`가 비어 있어 로드되지 않았다.
