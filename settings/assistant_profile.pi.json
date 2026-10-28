@@ -34,7 +34,7 @@
   "wake_model_path": "models/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
   "wake_sensitivity": 1.0,
   "wake_debounce_seconds": 0.8,
-  "awake_idle_seconds": 20,
+  "awake_idle_seconds": 30,
   "transcription_prompt": "",
   "instructions": "You are Mindmate, a friendly AI robot companion. Reply naturally in Korean."
 }
