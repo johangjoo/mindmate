@@ -28,6 +28,14 @@ cd C:\Mindmate\tts_experiments\cosyvoice3
 
 기본 경로를 바꾸려면 voices.json의 prompt_audio, prompt_text_file을 수정한다. 상대 경로는 voices.json 위치 기준이다.
 
+파인튜닝 모델을 기본으로 쓰려면 루트 `.env`에 WSL 절대 경로를 지정한다. 모델 가중치는 로컬 자산이며 Git에 포함하지 않는다.
+
+```dotenv
+MINDMATE_COSYVOICE_MODEL_DIR=/home/YOUR_WSL_USER/.local/share/mindmate/cosyvoice3/finetuned_models/VOICE_NAME/CHECKPOINT_NAME
+```
+
+`scripts/server.ps1`은 이 값을 읽어 `COSYVOICE_MODEL_DIR`로 WSL 서버에 전달한다. 값이 없으면 기존 기본 모델을 사용한다. `/health`의 `model_source=fine_tuned`와 `model_dir`로 실제 로드 결과를 확인한다. 화자 프로필은 별도이므로 파인튜닝 모델에서도 `voices.json`의 few-shot 참조 음성을 계속 적용한다.
+
 ## 실행과 확인
 
 ```powershell

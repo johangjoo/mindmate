@@ -1,5 +1,12 @@
 # 현재 상태 — 2026-09-27
 
+## 2026-10-28 개인 음성 10 epoch 모델 기본 전환
+
+- 사용자 확인 결과 기존 서버는 기본 `Fun-CosyVoice3-0.5B-2512`에 `study_voice` few-shot만 등록한 상태였다. 10 epoch 학습 결과는 로컬에 있었지만 서버 프로세스의 `COSYVOICE_MODEL_DIR`가 비어 있어 로드되지 않았다.
+- 로컬 10 epoch 완성 모델 `my_voice_10epoch/llm_epoch_9_whole`을 별도 포트에서 먼저 로드하고, 기존 `study_voice` few-shot을 함께 등록해 합성 200·PCM 186240바이트를 확인한 뒤 기본 8765 서버를 교체했다. epoch 0부터 세는 학습 결과의 마지막 체크포인트가 `epoch_9`다.
+- 루트 `.env`의 `MINDMATE_COSYVOICE_MODEL_DIR`을 로컬 기본값으로 사용한다. `scripts/server.ps1`은 명시 인수→프로세스 환경→루트 `.env` 순서로 모델 경로를 읽고, WSL의 `cosyvoice3.yaml`과 `llm.pt`를 확인한 뒤 서버에 전달한다. 값이 없으면 기존 기본 모델로 돌아간다. 모델 가중치와 개인 음성은 계속 Git 제외 자산이다.
+- `/health`에 `model_source`와 `model_dir`를 추가했다. 현재 PC와 Pi 터널 양쪽에서 `fine_tuned` / `llm_epoch_9_whole`, study=`study_voice`, cooking=`cooking_voice`를 확인했다. Pi 경유 실제 합성도 200·PCM 186240바이트. 음성 출력 10개와 비교 실행기 4개 테스트, Python/PowerShell 구문 검사를 통과했다. 청취 품질 평가는 사용자가 실제 발화로 확인해야 한다.
+
 ## 2026-10-28 발표 시연용 마인드메이트 자기 설명
 
 - 첫 적용의 기능 세 가지 나열이 길고 설명서처럼 들린다는 사용자 피드백에 따라, `너가 뭐 하는 로봇인지 설명해줘` 계열의 발표용 요청에는 고정된 네 문장만 말하도록 줄였다. 공식 Realtime 프롬프트의 짧고 정확한 규칙과 예시 문구를 따르게 하는 기준을 적용했다.

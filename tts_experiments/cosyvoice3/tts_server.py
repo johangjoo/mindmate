@@ -11,6 +11,7 @@ from typing import Any
 
 from cosyvoice_runtime import (
     DEFAULT_PROMPT_TEXT,
+    MODEL_DIRECTORY_NAME,
     MODEL_ID,
     default_prompt_audio,
     load_model,
@@ -39,11 +40,18 @@ class TTSState:
         torch: Any,
         profiles: dict[str, SpeakerProfile],
         default_character_id: str,
+        model_dir: Path | None = None,
     ) -> None:
         self.model = model
         self.torch = torch
         self.profiles = profiles
         self.default_character_id = default_character_id
+        self.model_dir = model_dir or Path(MODEL_DIRECTORY_NAME)
+        self.model_source = (
+            "fine_tuned"
+            if (self.model_dir / "MINDMATE_FINETUNE_INFO.json").is_file()
+            else "base"
+        )
         self.lock = threading.Lock()
 
     def resolve_profile(self, character_id: str) -> SpeakerProfile:
@@ -99,6 +107,8 @@ class TTSHandler(BaseHTTPRequestHandler):
             {
                 "status": "ready",
                 "model": MODEL_ID,
+                "model_source": self.server.state.model_source,
+                "model_dir": self.server.state.model_dir.name,
                 "sample_rate": int(self.server.state.model.sample_rate),
                 "default_character_id": self.server.state.default_character_id,
                 "characters": sorted(self.server.state.profiles),
@@ -308,6 +318,7 @@ def main() -> None:
         torch=torch,
         profiles=profiles,
         default_character_id=default_character_id,
+        model_dir=paths.model,
     )
     server = TTSServer((args.host, args.port), state)
     print(

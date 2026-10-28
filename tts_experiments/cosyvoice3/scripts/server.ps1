@@ -6,16 +6,49 @@ param(
     [string]$PromptText = "",
     [string]$PromptTextFile = "speaker_profiles\study_voice.txt",
     [string]$Instruct = "",
+    [string]$FineTunedModelDir = "",
     [string]$BindAddress = "127.0.0.1",
     [int]$Port = 8765
 )
 
 $ErrorActionPreference = "Stop"
 $experimentDir = (Resolve-Path (Join-Path $PSScriptRoot "..")).Path
+$projectRoot = (Resolve-Path (Join-Path $experimentDir "..\..")).Path
 $drive = $experimentDir.Substring(0, 1).ToLowerInvariant()
 $tail = $experimentDir.Substring(2).Replace("\", "/")
 $wslExperimentDir = "/mnt/$drive$tail"
 $arguments = @("--host", $BindAddress, "--port", "$Port", "--mode", $Mode)
+
+if (-not $FineTunedModelDir) {
+    $FineTunedModelDir = $env:MINDMATE_COSYVOICE_MODEL_DIR
+}
+if (-not $FineTunedModelDir) {
+    $envFile = Join-Path $projectRoot ".env"
+    if (Test-Path -LiteralPath $envFile) {
+        $prefix = "MINDMATE_COSYVOICE_MODEL_DIR="
+        $configured = Get-Content -LiteralPath $envFile |
+            Where-Object { $_.StartsWith($prefix) } |
+            Select-Object -Last 1
+        if ($configured) {
+            $FineTunedModelDir = $configured.Substring($prefix.Length).Trim().Trim('"').Trim("'")
+        }
+    }
+}
+
+if ($FineTunedModelDir) {
+    if (-not $FineTunedModelDir.StartsWith("/")) {
+        throw "MINDMATE_COSYVOICE_MODEL_DIR must be an absolute WSL/Linux path."
+    }
+    & wsl.exe -d Ubuntu-22.04 -- test -f "$FineTunedModelDir/cosyvoice3.yaml"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Fine-tuned CosyVoice model is missing cosyvoice3.yaml: $FineTunedModelDir"
+    }
+    & wsl.exe -d Ubuntu-22.04 -- test -f "$FineTunedModelDir/llm.pt"
+    if ($LASTEXITCODE -ne 0) {
+        throw "Fine-tuned CosyVoice model is missing llm.pt: $FineTunedModelDir"
+    }
+    Write-Host "Using configured CosyVoice model: $FineTunedModelDir"
+}
 
 if ($ProfilesFile) {
     $profilesPath = $ProfilesFile
@@ -54,7 +87,11 @@ if ($ProfilesFile) {
     }
 }
 
-& wsl.exe -d Ubuntu-22.04 -- bash "$wslExperimentDir/scripts/server_runtime.sh" @arguments
+if ($FineTunedModelDir) {
+    & wsl.exe -d Ubuntu-22.04 -- env "COSYVOICE_MODEL_DIR=$FineTunedModelDir" bash "$wslExperimentDir/scripts/server_runtime.sh" @arguments
+} else {
+    & wsl.exe -d Ubuntu-22.04 -- bash "$wslExperimentDir/scripts/server_runtime.sh" @arguments
+}
 if ($LASTEXITCODE -ne 0) {
     throw "CosyVoice TTS server failed with exit code $LASTEXITCODE"
 }
