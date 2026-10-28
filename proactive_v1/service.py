@@ -177,6 +177,10 @@ class ProactiveService:
         self._started = True
         # 실험 기본 차단 서명은 선택적 데이터다. 검사기는 실험 코드에 의존하지 않는다.
         enable_device_dependencies()
+        # CPU 사람 검출이 많은 OpenCV worker를 점유하면 동시 VLM 추론이 늦어진다.
+        # 센서/추론 thread를 시작하기 전에 프로세스 내 OpenCV 병렬성을 제한한다.
+        import cv2
+        cv2.setNumThreads(1)
         reference = PROJECT / self.settings.blocked_reference
         if self.settings.blocked_reference and reference.is_file():
             import numpy as np

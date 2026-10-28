@@ -1,5 +1,11 @@
 # 테스트와 검증 범위
 
+2026-10-29 촬영 없는 실제 GPU·Realtime·스피커 시험을 추가했다.
+공개 사진에서는 V1/V2 모두 작업 중 WAIT, 소파 휴식 중 직접 음성 DELIVERED를 확인했다.
+보관 연속 영상의 CPU 경합 비교를 거쳐 공통 시작 시 OpenCV 내부 스레드를 1개로 제한했다.
+변경 후 자동 회귀는 **377 passed, 1 skipped, 55 subtests passed**이며, 실제 사용한 장치와
+fixture·우회 조건·남은 한계는 [실제 재생 검증 기록](replay-validation.md)에 분리해 적었다.
+
 2026-10-29 공통 Task 알림 변경 후 `python -m pytest -q --tb=short`:
 **378 passed, 55 subtests passed**. 신규 `test_task_reminders.py` 29개는
 미래 일정의 사전 알림, 중요도/시각 순서, 잘못된 설정, 중요도 하향과 전달 중복 방지,
