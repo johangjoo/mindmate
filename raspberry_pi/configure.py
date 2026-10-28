@@ -14,12 +14,13 @@ from dotenv import dotenv_values, set_key
 ROOT = Path(__file__).resolve().parents[1]
 
 
-def valid_remote_url(value: str) -> bool:
+def valid_remote_url(value: str, *, allow_loopback: bool = False) -> bool:
     try:
         parsed = urlsplit(value)
         return bool(
             parsed.scheme in {"http", "https"} and parsed.hostname
-            and parsed.hostname not in {"localhost", "127.0.0.1", "::1", "0.0.0.0"}
+            and parsed.hostname != "0.0.0.0"
+            and (allow_loopback or parsed.hostname not in {"localhost", "127.0.0.1", "::1"})
             and not parsed.username and not parsed.password
             and not parsed.query and not parsed.fragment
             and not any(c in value for c in "<> \r\n")
@@ -61,7 +62,8 @@ def configure(root: Path, *, kiosk: bool, interactive: bool) -> None:
     if not values.get("MINDMATE_OUTPUT_MODE"):
         changes["MINDMATE_OUTPUT_MODE"] = mode
     if mode == "cosyvoice_tts":
-        require("MINDMATE_TTS_SERVER_URL", "GPU TTS server URL (http://PC-IP:8765)", valid_remote_url)
+        require("MINDMATE_TTS_SERVER_URL", "GPU TTS server URL (or local SSH tunnel)",
+                lambda value: valid_remote_url(value, allow_loopback=True))
     changes.update(MINDMATE_PROFILE="pi", MINDMATE_UI_ENABLED="true" if kiosk else "false")
     # Do not overwrite already configured keys, voice mode, model, or identity.
     for key, value in changes.items():

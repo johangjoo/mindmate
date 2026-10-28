@@ -83,6 +83,8 @@ class PiDeploymentTests(unittest.TestCase):
     def test_invalid_remote_url_and_missing_config_fail(self):
         for value in ("", "http://127.0.0.1:8000", "http://<server-ip>:8000", "http://user:secret@host", "file:///test"):
             self.assertFalse(valid_remote_url(value))
+        self.assertTrue(valid_remote_url("http://127.0.0.1:18765", allow_loopback=True))
+        self.assertFalse(valid_remote_url("http://user:secret@localhost:18765", allow_loopback=True))
         with tempfile.TemporaryDirectory() as directory:
             with self.assertRaisesRegex(ValueError, "OPENAI_API_KEY"):
                 configure(Path(directory), kiosk=True, interactive=False)

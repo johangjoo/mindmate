@@ -32,7 +32,7 @@ def check_network(config) -> bool:
         {"X-API-Key": config.memory_api_key},
     )]
     if config.output_mode == "cosyvoice_tts":
-        if not valid_remote_url(config.tts_server_url):
+        if not valid_remote_url(config.tts_server_url, allow_loopback=True):
             print("[tts] Set the remote GPU server URL in .env")
             return False
         targets.append(("tts", config.tts_server_url + "/health", {}))

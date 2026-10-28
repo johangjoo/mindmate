@@ -84,8 +84,14 @@ MINDMATE_OUTPUT_MODE=cosyvoice_tts
 MINDMATE_TTS_SERVER_URL=http://GPU-PC-IP:8765
 ```
 
-Pi에서 `127.0.0.1`은 Pi 자신입니다. PC의 TTS/기억 서버 주소로 사용하지 않습니다.
+Pi에서 `127.0.0.1`은 Pi 자신입니다. PC의 TTS/기억 서버에 직접 연결할 때는 PC 주소를 사용합니다.
 GPU 서버 설치는 [CosyVoice 안내](../tts_experiments/cosyvoice3/README.md)를 참고하세요.
+
+PC TTS가 loopback에만 열려 있으면 기존 SSH 인증으로 역방향 터널을 사용할 수 있습니다.
+PC에서 `.venv\Scripts\python.exe tools/pi_tts_bridge.py --target USER@PI-IP`를 실행하고,
+Pi의 `.env`에 `MINDMATE_TTS_SERVER_URL=http://127.0.0.1:18765`를 설정합니다.
+이때 loopback 주소는 Pi에 열린 터널을 가리킵니다. 도우미는 SSH 단절 시 재접속하며 중복 실행을 막습니다.
+실제 합성에는 PC의 CosyVoice 서버도 실행 중이어야 합니다. 도우미 자체가 GPU 서버를 시작하지는 않습니다.
 
 Wayland DSI 화면 회전이 필요한 경우 `wlr-randr`로 출력 이름을 확인하고 `.env`에 설정합니다.
 예: `MINDMATE_DISPLAY_OUTPUT=DSI-2`, `MINDMATE_DISPLAY_TRANSFORM=90`.

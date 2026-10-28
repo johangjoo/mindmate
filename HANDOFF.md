@@ -1,5 +1,14 @@
 # 현재 상태 — 2026-09-27
 
+## 2026-10-28 Pi 개인 TTS 음성·볼륨 적용
+
+- 사용자 요청으로 Pi 기본 출력 볼륨을 40%→55%로 올리고 `MINDMATE_OUTPUT_MODE=cosyvoice_tts`로 전환했다. 현재 캐릭터 study의 기존 PC 개인 음성 `study_voice`를 사용한다. cooking은 기존 `cooking_voice` 프로필을 유지한다.
+- PC의 CosyVoice는 loopback 8765에서 ready였으나 Pi에서 PC LAN 포트로 직접 접속되지 않았다. 기존 SSH 인증으로 Pi loopback 18765→PC loopback 8765 터널을 연결하고 Pi TTS URL을 `http://127.0.0.1:18765`로 설정했다. 방화벽 수신 포트 개방은 하지 않았다.
+- `tools/pi_tts_bridge.py`: 단일 인스턴스 파일 잠금, SSH 재접속, 회전 로그. 현재 PC 로그인 Startup의 `MindMate Pi TTS.lnk`가 pythonw로 숨김 실행한다. SSH 대상은 로컬 바로가기 인수에 있으며 저장소에 개인 접속 정보를 넣지 않았다. 로그는 PC `%LOCALAPPDATA%/MindMate/pi-tts-bridge.log`.
+- TTS용 loopback URL은 의도적인 터널 사용을 위해 설치·준비 점검에서 허용했다. 기억 서버 loopback 검증은 기존대로다. 관련 6개 배포 테스트 및 도우미 중복 실행 방지 확인.
+- 실제 Pi→터널→GPU 합성→Pi 스피커 출력으로 짧은 안내 문장 4.64초 재생 완료. 응답 `X-Speaker-Id=study_voice` 확인. 음성 서비스 active/재시작 0, 호출어 대기, 최종 볼륨 55%. 실제 청취 품질은 사용자 확인이 필요하다.
+- Pi의 변경 전 `.env`는 `~/mindmate-backups/before-personal-tts-*/env`에 보존했다. PC가 켜져 있고 CosyVoice 서버가 실행 중이어야 개인 음성을 사용할 수 있다. 연결 도우미가 GPU 서버를 자동 시작하지는 않는다.
+
 ## 2026-10-28 Raspberry Pi 실기기 배포 완료
 
 - `JHJ`에 로컬 제품 변경(화면/터치, 한국어 숫자, PC 음성 비교, 미래 일정, mini 저장)과 Pi 통합 설치를 반영했다. 실행 코드 커밋 `1f5ceb4`, 실기기 보완 `beca04e`. 연구 원문·데이터셋·모델·키·하드웨어 CAD는 새 커밋에 포함하지 않았다.
