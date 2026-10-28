@@ -6,6 +6,8 @@ import signal
 import sys
 import time
 from argparse import ArgumentParser, Namespace
+from dataclasses import replace
+from pathlib import Path
 
 if __package__:
     from .agent_mode_router import normalize_agent_mode
@@ -46,7 +48,116 @@ def _parse_args() -> Namespace:
         default=None,
         help="사용할 캐릭터 에이전트 모드다. chef 또는 study를 선택한다.",
     )
-    return parser.parse_args()
+    proactive = parser.add_mutually_exclusive_group()
+    proactive.add_argument('--proactive', dest='proactive', action='store_true', default=None,
+                           help='Qwen3-VL 카메라 관측과 음성 허용 질문을 활성화한다.')
+    proactive.add_argument('--no-proactive', dest='proactive', action='store_false',
+                           help='설정과 관계없이 VLM 서비스와 장치를 비활성화한다.')
+    proactive.add_argument('--proactive-v1', action='store_true', help='단일 사진의 집안 상황 규칙과 서버 날짜 기반 직접 알림을 활성화한다.')
+    proactive.add_argument('--visual-intent', '--proactive-v2', dest='visual_intent', action='store_true',
+                           help='단일 4B Visual Intent와 실제 공유 장치·음성 테스트 경로를 명시적으로 활성화한다.')
+    parser.add_argument('--proactive-settings', default=str(Path(__file__).parent / 'proactive_v1/vlm_settings.json'))
+    parser.add_argument('--visual-intent-settings', default=str(Path(__file__).parent / 'proactive_v1/visual_intent_settings.json'))
+    parser.add_argument('--visual-intent-test-task', default=None, help='이 실행에서만 쓸 명시적 테스트 Task. 원격 기억에 쓰지 않는다.')
+    parser.add_argument('--visual-intent-permission', action='store_true', help='실험용 허락 질문/YES/NO 경로를 사용한다.')
+    args = parser.parse_args()
+    if args.visual_intent_permission and not args.visual_intent:
+        parser.error('--visual-intent-permission은 --visual-intent와 함께 사용합니다.')
+    if args.visual_intent_test_task is not None and (not args.visual_intent or not args.visual_intent_test_task.strip()):
+        parser.error('--visual-intent-test-task는 --visual-intent와 비어 있지 않은 Task가 필요합니다.')
+    return args
+
+
+def _start_proactive(args: Namespace):
+    """선택적 서비스 장애는 일반 본 앱 실행을 막지 않는다. 비활성 상태에서는 장치를 열지 않는다."""
+    service = None
+    try:
+        if getattr(args, 'proactive_v1', False):
+            return _start_rule_v1(args)
+        if getattr(args, 'visual_intent', False):
+            return _start_visual_intent(args)
+        if __package__:
+            from .proactive_v1.service import ProactiveService
+            from .proactive_v1.vlm_config import VLMSettings
+            from .proactive_v1.config import Settings
+            from .proactive_v1.laptop import LaptopSettings
+        else:
+            from proactive_v1.service import ProactiveService
+            from proactive_v1.vlm_config import VLMSettings
+            from proactive_v1.config import Settings
+            from proactive_v1.laptop import LaptopSettings
+        settings = VLMSettings.from_json(args.proactive_settings)
+        if args.proactive is not None:
+            settings = replace(settings, enabled=args.proactive)
+        if not settings.enabled:
+            return None
+        root = Path(__file__).parent / 'proactive_v1'
+        service = ProactiveService(settings, session_state,
+            agent_settings=Settings.from_json(root / 'settings.json'),
+            device_settings=replace(LaptopSettings.from_json(root / 'laptop_settings.json'), semantic_models=False))
+        service.start()
+        print('[Proactive] 상태: /proactive status, 끄기: /proactive off, 허락 응답: 음성 또는 콘솔 YES/NO')
+        return service
+    except Exception as exc:
+        if service is not None:
+            service.close()
+        print(f'[Proactive] 시작 보류 ({type(exc).__name__}). 일반 대화는 계속 사용할 수 있습니다.')
+        return None
+
+
+def _start_rule_v1(args: Namespace):
+    if __package__:
+        from .proactive_v1.rule_service import RuleBasedService
+        from .proactive_v1.vlm_config import VLMSettings
+        from .proactive_v1.laptop import LaptopSettings
+    else:
+        from proactive_v1.rule_service import RuleBasedService
+        from proactive_v1.vlm_config import VLMSettings
+        from proactive_v1.laptop import LaptopSettings
+    root = Path(__file__).parent / 'proactive_v1'
+    settings = replace(VLMSettings.from_json(args.proactive_settings), enabled=True)
+    service = RuleBasedService(settings, session_state,
+        device_settings=replace(LaptopSettings.from_json(root / 'laptop_settings.json'), semantic_models=False))
+    try:
+        service.start()
+    except Exception:
+        service.close()
+        raise
+    print('[Proactive V1] 단일 사진 규칙 + 서버 Task 직접 알림. /proactive status, pause, on, off')
+    return service
+
+
+def _start_visual_intent(args: Namespace):
+    """기존 --proactive factory를 바꾸지 않고 새 경로만 선택한다."""
+    if __package__:
+        from .proactive_v1.visual_intent_live import VisualIntentLiveService
+        from .proactive_v1.visual_intent_bridge import IntentBridgeSettings
+        from .proactive_v1.vlm_config import VLMSettings
+        from .proactive_v1.laptop import LaptopSettings
+        from .proactive_v1.config import Settings
+    else:
+        from proactive_v1.visual_intent_live import VisualIntentLiveService
+        from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+        from proactive_v1.vlm_config import VLMSettings
+        from proactive_v1.laptop import LaptopSettings
+        from proactive_v1.config import Settings
+    root = Path(__file__).parent / 'proactive_v1'
+    intent = replace(IntentBridgeSettings.from_json(args.visual_intent_settings), enabled=True, route='visual_intent_experimental')
+    settings = replace(VLMSettings.from_json(args.proactive_settings), enabled=True,
+                       max_pixels=intent.max_pixels,max_new_tokens=intent.max_new_tokens,
+                       inference_interval_seconds=intent.analysis_interval_seconds)
+    service = VisualIntentLiveService(settings, session_state, intent_settings=intent,
+        agent_settings=Settings.from_json(root / 'settings.json'),
+        device_settings=replace(LaptopSettings.from_json(root / 'laptop_settings.json'), semantic_models=False),
+        test_task=args.visual_intent_test_task,
+        permission_mode=getattr(args,'visual_intent_permission',False))
+    try:
+        service.start()
+    except BaseException:
+        service.close()
+        raise
+    print('[VisualIntent] 강도: /proactive level low|medium|high, 설정: /proactive settings, 개입 중지/재개: /proactive pause|on, 장치 종료: /proactive off')
+    return service
 
 
 def _setup_signal_handler(client: RealtimeClient) -> None:
@@ -115,11 +226,13 @@ def main() -> None:
     client = RealtimeClient(use_vad=False, agent_mode=agent_mode)
     _setup_signal_handler(client)
     session_user_inputs: list[str] = []
+    proactive_service = None
 
     try:
         client.connect()
         if not session_state.session_ready_event.wait(timeout=10):
             raise TimeoutError("[실행] 세션 설정 완료 응답을 기다리다 시간이 초과되었습니다.")
+        proactive_service = _start_proactive(args)
 
         print("[실행] 연결되었습니다. 메시지를 입력하세요. 종료하려면 q를 입력하세요.")
 
@@ -133,6 +246,19 @@ def main() -> None:
                 break
             if not user_input:
                 continue
+            if proactive_service is not None:
+                if user_input == '/proactive status':
+                    proactive_service.emit(proactive_service.status())
+                    continue
+                if user_input == '/proactive off':
+                    if getattr(proactive_service.agent, 'companion', None):
+                        proactive_service.handle_text('/proactive pause')
+                    proactive_service.close()
+                    proactive_service = None
+                    print('[Proactive] 관측과 음성 개입을 종료했습니다.')
+                    continue
+                if proactive_service.handle_text(user_input):
+                    continue
 
             # 주제 판단은 로컬 키워드가 아니라 Realtime 모델의 switch_agent_mode
             # 도구 호출에 맡긴다. 모델이 다른 캐릭터가 맞다고 판단하면
@@ -142,7 +268,11 @@ def main() -> None:
             switch_attempts = 0
 
             while True:
-                _submit_user_input(user_input, save_utterance=should_save_utterance)
+                if proactive_service is not None:
+                    proactive_service.submit_user_input(
+                        lambda: _submit_user_input(user_input, save_utterance=should_save_utterance))
+                else:
+                    _submit_user_input(user_input, save_utterance=should_save_utterance)
                 should_save_utterance = False
 
                 timeout = 15.0
@@ -194,6 +324,8 @@ def main() -> None:
     except Exception as exc:
         print(f"[실행] 오류가 발생했습니다: {exc}")
     finally:
+        if proactive_service is not None:
+            proactive_service.close()
         transcript = _build_session_transcript(session_user_inputs)
         if transcript:
             request_session_organize_now(transcript)

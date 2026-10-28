@@ -1,0 +1,4 @@
+# CPU 모델 실행용. 기존 노트북 의존성은 requirements-laptop.txt 참고.
+# Pi에서는 OS/Python/ARM64에 맞는 wheel 지원 여부를 확인한다.
+mediapipe==0.10.35
+ai-edge-litert==2.3.0

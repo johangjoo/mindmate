@@ -625,6 +625,20 @@ def create_task(
     return create_memory_note(user_id=user_id, text=text, note_date=task_date)
 
 
+def list_future_tasks(
+    user_id: str | None, *, task_date: str | None = None,
+    ready_only: bool = False, limit: int = 100,
+) -> list[dict[str, Any]]:
+    """JHJ future_tasks 조회. ready_only는 현재 도래가 아니라 시각 확정 여부다."""
+    if task_date is not None:
+        task_date = date.fromisoformat(task_date).isoformat()
+    if type(ready_only) is not bool or type(limit) is not int or not 1 <= limit <= 500:
+        raise ValueError('Task 조회 옵션이 올바르지 않습니다.')
+    resolved_user_id = _require_user_id(user_id)
+    return _require_list(_request_json('GET', _user_path(resolved_user_id, '/future-tasks'),
+        query={'task_date': task_date, 'ready_only': str(ready_only).lower(), 'limit': limit}), '미래 일정 목록')
+
+
 def list_tasks(
     user_id: str | None,
     limit: int = 10,

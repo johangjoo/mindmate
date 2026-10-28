@@ -1,0 +1,6 @@
+# 설치는 선택 사항. 하드웨어 없는 자동 회귀용.
+-r requirements.txt
+-r proactive_v1/requirements-laptop.txt
+pytest>=8.4,<10
+# 기존 Tk 대시보드 테스트의 이미지 처리.
+Pillow>=10,<13

@@ -3,7 +3,7 @@ from __future__ import annotations
 """운영체제·보드별 카메라와 마이크 API를 격리하는 하드웨어 경계.
 
 Raspberry Pi CSI 카메라를 지원할 때는 이 파일의 Protocol을 구현한 별도 backend를
-추가하면 됩니다. devices.py나 판단 파이프라인을 수정할 필요가 없습니다.
+추가하면 됩니다. 메인 파이프라인이 사용하는 기존 import 경로를 유지합니다.
 """
 
 import os

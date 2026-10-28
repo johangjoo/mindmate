@@ -1,0 +1,9 @@
+.venv/
+.deps/
+.cache/
+.tmp/
+models/
+data/
+runs/
+__pycache__/
+.pytest_cache/

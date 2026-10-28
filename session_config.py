@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 if __package__:
+    from .agent_mode_router import normalize_agent_mode
     from .config import (
         AGENT_MODE,
         AUDIO_FORMAT,
@@ -15,6 +16,7 @@ if __package__:
     from . import local_tools
     from .local_tools import TOOL_DEFINITIONS
 else:
+    from agent_mode_router import normalize_agent_mode
     from config import (
         AGENT_MODE,
         AUDIO_FORMAT,
@@ -27,8 +29,6 @@ else:
     import local_tools
     from local_tools import TOOL_DEFINITIONS
 
-
-_VALID_AGENT_MODES = {"chef", "study"}
 
 _SPECIALIZED_MEMORY_QUERIES = {
     "chef": [
@@ -236,12 +236,7 @@ def _normalize_agent_mode(agent_mode: str | None) -> str:
     알 수 없는 값은 학습도우미 모드로 돌려서 기본 동작을 안정적으로 유지한다.
     """
 
-    normalized = str(agent_mode or AGENT_MODE or "").strip().lower()
-    if normalized in {"cook", "cooking", "chef", "요리", "요리사"}:
-        return "chef"
-    if normalized in {"study", "learning", "tutor", "학습", "공부", "학습도우미"}:
-        return "study"
-    return "study"
+    return normalize_agent_mode(agent_mode or AGENT_MODE)
 
 
 def _build_specialized_memory_block(agent_mode: str, facts: list[dict] | None) -> str:

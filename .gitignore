@@ -6,6 +6,8 @@ __pycache__/
 # 로컬 환경 변수 파일
 .env
 .env.*
+!.env.example
+!.env.sample
 
 # 구글 캘린더 OAuth 비밀 정보와 사용자 토큰
 credentials.json
@@ -14,3 +16,52 @@ token.json
 client_secret*.json
 *_credentials.json
 *_token.json
+
+# 모든 실행 환경/도구 캐시 (하위 프로젝트에도 적용)
+.venv/
+.cache/
+.tmp/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+*.egg-info/
+/build/
+/dist/
+
+# 모델 가중치와 로컬 실행 DB. 예제 JSON 및 소스는 제외하지 않는다.
+*.safetensors
+*.gguf
+*.caffemodel
+*.onnx
+*.pt
+*.pth
+*.sqlite
+*.sqlite-*
+*.sqlite3
+*.sqlite3-*
+*.db
+*.db-*
+*.log
+*.bak
+*.backup
+
+# 기존 파일은 로컬에 보존. 공개용 템플릿은 별도 이름으로 제공한다.
+/proactive/data/memory.json
+/proactive/data/gaze_calibration.json
+/proactive/logs/
+
+# 참가자 시험 원본 보고서와 개발 세션 기록 (공개 요약은 docs/)
+/VISUAL_INTENT_*REPORT.md
+/VISUAL_INTENT_LIVE_TEST.md
+/VLM_*.md
+/docs/refactoring.md
+/docs/superpowers/plans/
+/experiments/activity_recognition/REPORT.md
+/experiments/activity_recognition/GUIDED_REPORT.md
+/experiments/activity_recognition/environment.json
+/experiments/activity_recognition/validation.json
+/experiments/activity_recognition/guided_validation.json
+/proactive_v1/VLM_VERIFICATION.md
+
+# 프로젝트 루트의 선택적 로컬 설정 사본
+/proactive_v1/*.local.json

@@ -1,0 +1,27 @@
+{
+  "mobilenet.prototxt": {
+    "url": "https://raw.githubusercontent.com/chuanqi305/MobileNet-SSD/master/deploy.prototxt",
+    "sha256": "2d180f723b3109e21f8287f6b3c691390d07b60eed998327cd3259ffa0e50608",
+    "bytes": 44667
+  },
+  "mobilenet.caffemodel": {
+    "url": "https://raw.githubusercontent.com/chuanqi305/MobileNet-SSD/master/mobilenet_iter_73000.caffemodel",
+    "sha256": "52eed8be80522c152a17fb56740de705b79881bde1a167e0e747310523685fc7",
+    "bytes": 23306119
+  },
+  "MobileNet-SSD-LICENSE": {
+    "url": "https://raw.githubusercontent.com/chuanqi305/MobileNet-SSD/master/LICENSE",
+    "sha256": "5de433821cfe672af2fca73c3005f48af16121c95f6a11e1031b07807ea59905",
+    "bytes": 1067
+  },
+  "pose_landmarker_lite.task": {
+    "url": "https://storage.googleapis.com/mediapipe-models/pose_landmarker/pose_landmarker_lite/float16/1/pose_landmarker_lite.task",
+    "bytes": 5777746,
+    "sha256": "59929e1d1ee95287735ddd833b19cf4ac46d29bc7afddbbf6753c459690d574a"
+  },
+  "yamnet.tflite": {
+    "url": "https://storage.googleapis.com/mediapipe-models/audio_classifier/yamnet/float32/1/yamnet.tflite",
+    "bytes": 4126810,
+    "sha256": "4d8b4a53282dc83ef04e3e7dbc4fbc98082e34e44ed798e16c3a0cdd4c584faf"
+  }
+}

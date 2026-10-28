@@ -1,255 +1,128 @@
 # MindMate
 
-MindMate는 OpenAI Realtime API와 로컬 도구를 연결해 대화, 메모리 저장, 날씨 조회, 구글 캘린더 일정 관리를 처리하는 콘솔 기반 어시스턴트입니다.
+MindMate는 Realtime 대화, Task·Memory, 상황에 따른 선제 알림을 연결하는 Python 연구·개발 프로젝트입니다. V1은 단일 사진의 집안 상황 규칙과 JHJ 서버 일정 날짜를 사용해 직접 알립니다. V2인 Visual Intent 실사용 모드는 활동·휴식 가설과 안전 조건을 확인한 뒤 저장된 Task·기억에 근거하여 직접 말을 겁니다. Low·Medium·High 강도를 실행 중 변경할 수 있습니다.
 
-## 핵심 기능
+**현재는 개발 단계입니다.** 이전 허락 질문 경로의 장치 연결은 확인했지만, 새 직접 발화와 후속 음성 대화는 실제 사용자 통합 시험이 필요합니다. 행동 전환 후 5초 이내 발화를 달성했다고 주장하지 않습니다. 모델 판단은 시각적 가설이며 사용자의 실제 의도를 확정하지 않습니다.
 
-- OpenAI Realtime API를 통한 실시간 텍스트/오디오 응답
-- 요리사 캐릭터와 학습도우미 캐릭터 에이전트 전환
-- 사용자 발화 자동 저장
-- 메모리 API를 통한 프로필, 원본 세션, 장기 기억 관리
-- 구글 캘린더 일정 생성, 조회, 수정, 삭제
-- 현재 날씨와 예보 조회
+## 기능과 실행 경로
 
-## 디렉터리 구조
+| 기능 | 저장소 루트에서 실행 | 상태 |
+|---|---|---|
+| Realtime 콘솔, 기억·Task, 캘린더·날씨 | `python main.py` | 키보드 입력과 서버 응답 처리. 기본 콘솔에는 마이크·스피커 연결 없음 |
+| V1 규칙 기반 일정 알림 | `python main.py --proactive-v1` | 단일 사진 → WORK/REST 규칙 → 서버 future_tasks → 직접 음성 |
+| 기존 VLM 선제 알림 | `python main.py --proactive` | 별도 GPU 관측·누적 휴식 근거·허락 질문 |
+| V2 Visual Intent | `python main.py --visual-intent` | 과거·현재 세 이미지의 단일 Qwen 판단과 실제 음성 경로 |
+| 허락 기반 Agent 합성 데모/GUI | `python -m proactive_v1 --demo` | 합성 센서·응답·출력. 실제 사용자 검증 아님 |
+
+콘솔은 `--agent study`와 `--agent chef`를 지원합니다. 기억 검색·Task 작성, Google Calendar 일정 관리, Open-Meteo 날씨 도구가 연결되어 있습니다. Calendar·Memory는 각각의 인증과 외부 서비스가 필요합니다.
+
+## 시스템 구조
+
+```mermaid
+flowchart LR
+    User[콘솔 텍스트] --> Main[main.py / RealtimeClient]
+    Main <--> RT[OpenAI Realtime API]
+    RT --> Handlers[이벤트와 도구 핸들러]
+    Handlers --> Memory[외부 Memory HTTP API]
+    Handlers --> Calendar[Google Calendar]
+    Handlers --> Weather[Open-Meteo]
+    Sensors[LaptopSensors 카메라·마이크] --> Frames[최근 프레임 버퍼]
+    Frames --> Worker[별도 GPU worker / Qwen3-VL-4B]
+    Worker --> Bridge[VisualIntentBridge]
+    Memory --> Agent[ProactiveAgent / Task·안전 검사]
+    Bridge --> Agent
+    Agent --> Voice[LaptopVoice / 직접 발화·후속 대화·ACK]
+    Voice <--> RT
+    Voice --> Speaker[스피커 / 재생 완료 ACK]
+```
+
+`main.py`는 WebSocket 연결과 콘솔, `handlers/`는 응답과 tool 호출을 담당합니다. Task·Memory는 `db/remote_memory_helper.py`의 HTTP 클라이언트로 외부 서버와 연동됩니다. **이 저장소에는 FastAPI Memory 서버 구현이나 서버 DB 배포 구성이 없습니다.** Proactive Agent의 로컬 SQLite는 서버 DB와 별개이며 전달·중복 방지 이력을 보관합니다.
+
+## V1 규칙 기반 일정 알림
+
+현재 사진에서 컴퓨터 앞 착석은 WORK, 침대에 누움은 REST로 분류합니다. REST일 때만 서버의 오늘 Task를 확인해 알릴 시점이 된 일정을 바로 읽습니다. 시각이 있으면 그 시각부터 당일 안에, 날짜만 있으면 당일 휴식 시점에 한 번 알립니다. 완료·취소·날짜 미정은 제외하고 재생 전에 서버를 다시 조회합니다. 자세한 규칙·서버 계약·실행 방법은 [V1 가이드](docs/proactive-v1.md)에 있습니다.
+
+## V2 Visual Intent
+
+1. 기존 LaptopSensors가 카메라를 계속 수집합니다.
+2. 기본 T−10/T−5/T의 세 이미지를 실제 캡처 시각으로 선택합니다.
+3. 별도 GPU worker의 **Qwen3-VL-4B-Instruct / NF4 4-bit**가 `past`, `now`, `intent`, `decision`, `reason` JSON을 생성합니다.
+4. Bridge와 ProactiveAgent가 Task, 사람 존재, 발화·대화, DND, 관측 최신성, 쿨다운과 중복을 검사합니다.
+5. 강도 정책에 맞는 Task·기억을 직접 발화하고 실제 출력 완료 ACK를 기록합니다. 사용자가 답하면 같은 LaptopVoice 연결로 후속 대화를 처리합니다.
+
+활동 의미 판단에는 Qwen 하나를 사용합니다. 기존 사람 존재 센서는 보조 안전 검사이며, 기존 하드웨어 어댑터는 `proactive/app/hardware.py`에 남겨 import 호환성을 유지합니다. `--visual-intent-permission`을 추가하면 기존 허락 질문·YES/NO 실험 경로를 사용할 수 있습니다. 직접 모드는 질문을 사전 생성하거나 가짜 YES를 만들지 않습니다.
+
+현재 한계는 장면 변화의 반복 보류, 추론 지연, 활동·휴식의 오판, 실제 음성 YES 누락입니다. 활동 중 오개입률이나 시선에 독립적인 휴식 인식률은 충분한 정답 라벨로 검증되지 않았습니다. [상세 구조와 검증 한계](docs/visual-intent.md)를 참고하세요.
+
+## 기술 스택과 폴더
+
+Python, WebSocket Realtime API, NumPy/OpenCV/sounddevice, PyTorch/Transformers/bitsandbytes, SQLite, Tkinter를 사용합니다. 실제 검증 환경은 Windows 11/Python 3.12/CUDA GPU이며 다른 OS의 장치 실행은 보장하지 않습니다.
 
 ```text
 mindmate/
-  .env
-  .gitignore
-  README.md
-  __init__.py
-  auto_persistence.py
-  config.py
-  event_router.py
-  google_calendar_helper.py
-  local_tools.py
-  main.py
-  realtime_client.py
-  session_config.py
-  state.py
-  db/
-    __init__.py
-    remote_memory_helper.py
-  handlers/
-    __init__.py
-    function_call_handler.py
-    response_handler.py
-    session_handler.py
-  venv/
+├─ main.py, realtime_client.py, session_config.py
+├─ config.py, .env.example, requirements*.txt
+├─ handlers/                 # 서버 이벤트와 tool 호출
+├─ db/                       # 외부 Memory HTTP 클라이언트
+├─ proactive_v1/             # Agent·장치·GUI·VLM·Visual Intent·tests
+│  └─ runtime/               # 로컬 DB·모델·로그·감사 결과, Git 제외
+├─ proactive/app/hardware.py # 공유 카메라·마이크 어댑터만 유지
+├─ experiments/activity_recognition/
+│  ├─ vlm_ab/                # V2가 재사용하는 필수 backend/유틸리티
+├─ tests/                    # 콘솔·연동·기존 proactive 테스트
+├─ tools/publication_audit.py
+└─ docs/                     # 공개 가이드와 상태 설명
 ```
 
-## 실행 흐름
+`experiments/` 일부는 운영 import에 필요하므로 통째로 지우면 안 됩니다. 가상환경·모델·실제 DB·시험 원본은 로컬에 보존하며 Git에는 포함하지 않습니다. 개인 기록이 담긴 기존 연구 보고서는 공개 요약과 분리했습니다.
 
-### 1. 앱 시작
+## 설치 및 실행
 
-- `main.py`가 콘솔 입력 루프를 시작합니다.
-- 실행 옵션이나 환경 변수로 사용할 캐릭터 에이전트를 선택합니다.
-- `RealtimeClient`가 OpenAI Realtime API와 WebSocket 연결을 맺습니다.
-- 연결 직후 `session.update`를 보내 모델 지침과 tool 목록을 등록합니다.
+환경별 설치, 모델 준비, 선택적 Calendar 설정은 [설치 가이드](docs/setup.md)에 있습니다. 아래는 **앱·GPU 환경과 인증이 이미 준비된 경우**의 실행 명령입니다. 저장소를 받는 것만으로 모델이나 외부 Memory 서버가 준비되지는 않습니다.
 
-### 2. 사용자 입력 처리
-
-- 사용자가 텍스트를 입력하면 `conversation.item.create` 이벤트로 서버에 전송합니다.
-- 같은 입력은 `auto_persistence.py`를 통해 백그라운드에서 단일 turn 세션으로 저장합니다.
-- 이어서 `response.create`를 보내 모델 응답 생성을 요청합니다.
-- 콘솔 세션이 끝나면 전체 원문을 `/users/{user_id}/sessions`에 저장하고 `/users/{user_id}/sessions/{session_id}/extract`로 장기 기억 추출을 요청합니다.
-
-### 3. 모델 응답 처리
-
-- 텍스트 응답은 `handlers/response_handler.py`가 스트리밍 출력합니다.
-- 오디오 전사 이벤트도 같은 핸들러에서 누적하고 출력합니다.
-- 응답 안에 function call이 있으면 `handlers/function_call_handler.py`가 로컬 tool을 실행합니다.
-
-### 4. 로컬 tool 실행
-
-- `local_tools.py`가 모델이 호출할 수 있는 모든 tool 정의와 실제 Python 함수 매핑을 가지고 있습니다.
-- 캘린더 관련 작업은 `google_calendar_helper.py`를 통해 Google Calendar API로 전달됩니다.
-- 메모리 관련 작업은 `db/remote_memory_helper.py`를 통해 외부 메모리 API 서버로 전달됩니다.
-
-## 주요 파일 설명
-
-### `main.py`
-
-- 콘솔 입력을 받습니다.
-- 사용자 입력을 Realtime API로 보냅니다.
-- 자동 저장을 예약합니다.
-- 응답 완료 전까지 간단한 대기 루프를 관리합니다.
-
-### `realtime_client.py`
-
-- WebSocket 연결 생성과 종료를 담당합니다.
-- `session.update`를 전송합니다.
-- 서버 이벤트를 라우터에 전달합니다.
-- 연결이 끊기면 재연결을 시도합니다.
-
-### `session_config.py`
-
-- Realtime 세션에 보낼 모델 지침을 정의합니다.
-- 요리사 캐릭터와 학습도우미 캐릭터의 지침을 분리해 관리합니다.
-- 선택한 캐릭터에 맞는 장기 기억을 검색해 세션 시작 맥락에 포함합니다.
-- 현재 등록된 tool 목록을 세션에 포함합니다.
-
-### `event_router.py`
-
-- 이벤트 타입별 핸들러를 등록하고 호출합니다.
-
-### `state.py`
-
-- 연결 상태, 응답 상태, 누적 텍스트, 오디오 버퍼 등을 저장합니다.
-- 공용 `send_event()` 함수를 제공합니다.
-
-### `auto_persistence.py`
-
-- 사용자 발화를 자동 저장합니다.
-- 세션 종료 시 원본 세션 저장과 장기 기억 추출을 요청합니다.
-- 사용자 프로필은 자동 생성하지 않고 `.env`의 `MINDMATE_USER_ID`, `MINDMATE_API_KEY`가 맞는지 확인합니다.
-
-### `local_tools.py`
-
-- 모델이 사용할 수 있는 tool 정의를 담고 있습니다.
-- tool 이름과 실제 Python 함수를 연결합니다.
-- 메모리, 캘린더, 날씨, 센서, 시간 관련 기능을 제공합니다.
-
-### `google_calendar_helper.py`
-
-- 구글 OAuth 인증을 처리합니다.
-- 액세스 토큰과 리프레시 토큰을 로컬 파일에 저장합니다.
-- 일정 생성, 조회, 수정, 삭제를 담당합니다.
-- 타임존이 없는 입력도 `Asia/Seoul` 기준 ISO 8601 형태로 정규화합니다.
-
-### `db/remote_memory_helper.py`
-
-- 외부 메모리 API 서버와 HTTP로 통신합니다.
-- 사용자 프로필, 원본 세션, 장기 기억, 메모리 블록 조회/저장을 담당합니다.
-
-## 현재 등록된 tool 목록
-
-현재 모델이 사용할 수 있는 tool은 총 `14개`입니다.
-
-### 메모리/사용자 관련
-
-- `get_user_profile`
-- `search_memory_facts`
-- `list_memory_facts`
-- `get_memory_block`
-- `create_memory_note`
-- `create_task`
-
-프로필 생성, 예전 대화/일기/할 일 조회 함수, 감정 분석 조회/저장 함수는 내부 호환용으로 남아 있지만 세션 tool 목록에는 노출하지 않습니다.
-
-### 구글 캘린더 관련
-
-- `create_calendar_event`
-- `list_calendar_events`
-- `update_calendar_event`
-- `delete_calendar_event`
-
-### 일반 도구
-
-- `get_current_time`
-- `get_weather`
-- `get_daily_weather`
-
-## 구글 캘린더 연동
-
-구글 캘린더 기능은 다음 파일과 환경 변수에 의존합니다.
-
-### 필요한 파일
-
-- `credentials.json`
-  - 구글 클라우드에서 발급한 OAuth 클라이언트 정보
-- `google_calendar_token.json`
-  - 첫 로그인 후 생성되는 사용자 토큰 파일
-
-이 파일들은 민감 정보이므로 `.gitignore`에 포함되어 있으며 저장소에 올리면 안 됩니다.
-
-### 관련 환경 변수
-
-- `GOOGLE_CALENDAR_CREDENTIALS_PATH`
-- `GOOGLE_CALENDAR_TOKEN_PATH`
-- `GOOGLE_CALENDAR_ID`
-- `GOOGLE_CALENDAR_TIMEZONE`
-- `GOOGLE_CALENDAR_DEFAULT_DURATION_MINUTES`
-
-기본값은 `config.py`에 정의되어 있고, 별도 지정이 없으면 프로젝트 내부 파일 경로와 `Asia/Seoul` 타임존을 사용합니다.
-
-## 환경 변수
-
-### 필수
-
-- `OPENAI_API_KEY`
-
-### 자주 사용하는 값
-
-- `OPENAI_REALTIME_MODEL`
-- `OPENAI_VOICE`
-- `ROBOT_NAME`
-- `MINDMATE_AGENT_MODE`
-- `MINDMATE_SERVER_URL`
-- `MINDMATE_USER_ID`
-- `MINDMATE_API_KEY`
-- `MEMORY_API_TIMEOUT_SECONDS`
-- `AUTO_SAVE_USER_UTTERANCES`
-- `AUTO_ORGANIZE_SESSION_ON_EXIT`
-- `DEFAULT_WEATHER_LOCATION`
-
-## 실행 방법
-
-### 가상환경 활성화
-
-PowerShell 기준:
+`.env.example`을 `.env`로 복사하고 본인의 인증·Memory 주소를 설정하세요. 기존 `.env`는 덮어쓰지 마세요. 예제는 대화 자동 저장을 꺼 둡니다. 필요할 때 해당 설정을 직접 선택할 수 있습니다.
 
 ```powershell
-cd d:\Mind\mindmate
-.\venv\Scripts\Activate.ps1
+# 저장소 루트에서 각각 실행
+.\venv\Scripts\python.exe main.py
+.\venv\Scripts\python.exe main.py --proactive-v1
+.\venv\Scripts\python.exe main.py --proactive-v2
+.\venv\Scripts\python.exe main.py --visual-intent
 ```
 
-### 직접 실행
+카메라를 사용하는 시험을 동시에 실행하지 마세요. 원격 기억에 저장하지 않는 명시적 테스트 Task도 지원합니다.
 
 ```powershell
-python main.py
+.\venv\Scripts\python.exe main.py --visual-intent --visual-intent-test-task "통합 검증용 알림"
 ```
 
-### 캐릭터 선택 실행
+`--proactive-v1`, `--proactive-v2`(=`--visual-intent`), 기존 `--proactive`는 서로 동시에 지정할 수 없습니다. 기본 설정에서 장치 서비스는 비활성입니다. `--no-proactive`는 설정과 관계없이 비활성화합니다. 종료는 콘솔의 `q`이며 실장치에서는 `live_closed`와 worker 종료를 확인합니다.
+
+V2 Visual Intent 실행 중 `you >`에서 다음 명령을 사용할 수 있습니다.
+
+```text
+/proactive settings
+/proactive level low
+/proactive level medium
+/proactive level high
+/proactive pause
+/proactive on
+```
+
+기본 강도는 Medium입니다. `pause`는 개입만 끄고 장치는 유지하며, `on`으로 재개합니다. `off`는 개입 끄기를 저장하고 장치까지 종료합니다. 다음 실행에서도 설정을 유지하므로 필요하면 `on`을 입력하세요. 강도 변경만으로 Off가 해제되지는 않습니다. [강도 정책·로컬 설정·검증 범위](docs/proactive-companion.md)를 참고하세요. 설정 서버와 모바일 앱은 이번 범위에서 제외했습니다.
+
+## 테스트와 공개 준비
+
+테스트는 API·카메라·GPU를 Mock하는 회귀와 실제 장치 검증을 구분합니다. [테스트 가이드](docs/testing.md)에 환경별 명령과 기존 실패가 있습니다. 자동 테스트 성공을 실제 사용자 검증으로 해석하지 않습니다.
 
 ```powershell
-python main.py --agent chef
-python main.py --agent study
+.\venv\Scripts\python.exe tools/publication_audit.py --history
 ```
 
-환경 변수로 기본 캐릭터를 고정할 수도 있습니다.
+감사 도구는 Git 후보, 파일별 분류·용량, 중복·검토 후보, 제한된 비밀값 검사를 수행합니다. 결과는 Git 제외 `proactive_v1/runtime/publication-audit/`에만 기록하며 원본 데이터·Git index·이력을 변경하지 않습니다. 정규식 검사는 민감 정보 부재를 보증하지 않습니다.
 
-```powershell
-$env:MINDMATE_AGENT_MODE="chef"
-python main.py
-```
+- [문서 목록](docs/README.md)
+- [구현별 책임과 외부 서비스](docs/architecture.md)
+- [제3자 구성요소와 라이선스](THIRD_PARTY_NOTICES.md)
 
-### 모듈 실행
-
-```powershell
-python -m mindmate.main
-```
-
-## 동작 확인 팁
-
-### 메모리 API 확인
-
-- `GET /users`
-- `GET /users/{user_id}`
-- `POST /users/{user_id}/sessions`
-- `GET /users/{user_id}/facts`
-- `GET /users/{user_id}/facts/search`
-- `GET /users/{user_id}/memory-block`
-
-### 구글 캘린더 확인
-
-- 일정 생성 후 `html_link`가 반환되는지 확인
-- 일정 조회 시 날짜 범위를 ISO 8601 형식으로 넘기는지 확인
-- 일정 수정/삭제 전에는 먼저 `list_calendar_events`로 대상 이벤트를 찾는 흐름을 권장
-
-## 주의 사항
-
-- `.env`, `credentials.json`, `google_calendar_token.json`은 저장소에 올리지 않도록 유지해야 합니다.
-- 구글 캘린더 시간 입력은 가능한 한 ISO 8601 형식으로 전달하는 것이 안전합니다.
-- Realtime 세션 지침이 바뀌었으면 앱을 재시작해야 새 설정이 반영됩니다.
+프로젝트 자체의 배포 라이선스는 아직 지정하지 않았습니다. 제3자 라이선스가 프로젝트 전체에 적용되는 것으로 해석하면 안 됩니다. 공개 전 소유자가 코드의 배포 권한 및 라이선스를 확인해야 합니다.

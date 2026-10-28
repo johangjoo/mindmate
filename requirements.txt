@@ -1,0 +1,4 @@
+# 기본 Realtime 콘솔. 장치/GPU 의존성은 docs/setup.md 참고.
+websocket-client>=1.6,<2
+python-dotenv>=1,<2
+tzdata>=2024.1

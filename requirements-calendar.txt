@@ -1,0 +1,4 @@
+# Calendar 기능을 사용하는 경우에만 설치한다.
+google-api-python-client>=2,<3
+google-auth>=2,<3
+google-auth-oauthlib>=1,<2
