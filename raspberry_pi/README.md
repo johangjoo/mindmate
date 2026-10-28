@@ -7,6 +7,8 @@ CosyVoice를 선택하면 합성은 GPU 서버에서 실행합니다.
 64비트 Raspberry Pi OS, Python 3.11 이상, 네트워크, 마이크·스피커가 필요합니다.
 화면 자동실행에는 데스크톱과 Chromium이 필요합니다. **데스크톱 사용자로 실행하며 명령 앞에 sudo를 붙이지 않습니다.**
 설치기가 필요한 시스템 패키지에만 sudo를 사용합니다.
+비공개 저장소를 받으려면 먼저 GitHub 인증 또는 저장소 읽기 전용 SSH deploy key가 필요합니다.
+이미 설정된 Pi의 인증과 origin 주소는 업데이트할 때 유지됩니다.
 
 ## 처음 설치
 
@@ -98,6 +100,12 @@ journalctl --user -u mindmate-voice.service -n 60 --no-pager
 systemctl --user restart mindmate-voice.service
 ```
 
+`No journal files were found`가 나오면 다음으로 확인합니다.
+
+```bash
+sudo journalctl _SYSTEMD_USER_UNIT=mindmate-voice.service -n 60 --no-pager
+```
+
 화면 주소는 Pi 안의 `http://127.0.0.1:8766/`입니다. 대기 중 캐릭터 선택은 다음 대화에 적용되며,
 대화 중 전환은 이전 캐릭터로 저장한 후 새 캐릭터로 연결합니다.
 수동 실행하려면 서비스를 먼저 중지하고 `bash raspberry_pi/run.sh`를 실행하세요.
@@ -110,3 +118,7 @@ system 서비스 `mindmate-pi.service`와 사용자 음성 서비스가 중복 �
 Git 버전 복구 시 개인 설정을 백업한 뒤 대상 커밋을 별도 checkout하여 설치합니다.
 기억 DB는 Pi 설치·업데이트 대상이 아닙니다. PC 서버의 최신 mini 저장 모델은 서버 배포 설정을 따릅니다.
 설치 검사만으로 실제 발화 인식률·스피커 음질·전체 대화 저장 성공을 보장하지 않으므로 장치에서 대화를 확인하세요.
+
+2026-10-28 실제 Debian 13 aarch64/labwc 장치에서 설치·반복 업데이트·기억 서버 인증·
+호출어 대기·1280×720 화면·캐릭터 전환·서비스 재시작을 확인했습니다.
+배포 소스의 오프라인 테스트는 64개 중 59 통과/선택 DB 5 건너뜀입니다.

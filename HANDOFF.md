@@ -1,5 +1,18 @@
 # 현재 상태 — 2026-09-27
 
+## 2026-10-28 Raspberry Pi 실기기 배포 완료
+
+- `JHJ`에 로컬 제품 변경(화면/터치, 한국어 숫자, PC 음성 비교, 미래 일정, mini 저장)과 Pi 통합 설치를 반영했다. 실행 코드 커밋 `1f5ceb4`, 실기기 보완 `beca04e`. 연구 원문·데이터셋·모델·키·하드웨어 CAD는 새 커밋에 포함하지 않았다.
+- `raspberry_pi/setup.sh`: 설치 → 기존 설정 보존/누락 설정 입력 → 오디오·모델·사용자 GET 인증 → 자동실행·즉시 음성 시작. `update.sh`: JHJ fast-forward 및 재설치. 수정된 추적 파일이 있으면 중단한다. cone sparse-checkout은 디렉터리 단위로 정정했다.
+- Pi 전용 `settings/assistant_profile.pi.local.json`을 우선 읽는다. 기존 `.env`, 사용자/키/서버/Realtime 모델, Python 3.12.10 가상환경, 호출어 모델을 유지했다. sherpa-onnx 1.13.2. 새 환경은 64비트 OS와 Python 3.11 이상 필요.
+- 실제 Pi: Debian 13 aarch64, labwc, DSI-2 90도 가로 화면. 옛 file:// 키오스크를 HTTP/WebSocket 화면으로 교체했고 기존 터치 설정은 보존했다. 실행 상태는 study/realtime_audio/idle, HTTP 200, 서비스 active·자동 재시작 0. 부팅 자동로그인·user 서비스 enable·linger·labwc autostart 확인. 전원 재부팅과 실제 발화/스피커 청취는 아직 별도 확인이 필요하다.
+- 기존 기억 서버 사용자 인증과 `/health/memory`의 mini/medium/100000 확인. schema 실행·extract-all·memory-pack 재구축·테스트 대화 저장·유료 API 생성은 이번 설치 점검에서 수행하지 않았다. idle 캐릭터 전환 cooking→study 왕복 확인.
+- 실기기에서 Chromium의 HTTP 연결 재사용 오류를 발견해 응답에 Connection: close를 명시했다. 호출어 큐 대기에는 시간 제한을 넣어 서비스 종료 시 executor가 남지 않도록 했다. 최종 서비스 재시작 0.21초, 약 3초 후 idle 복귀. 이후 로그에서 기존 연결 오류 재발 없음.
+- 검증: 최종 커밋을 별도 폴더에 export한 깨끗한 소스에서 64개 테스트 중 59 통과/선택 DB 5 건너뜀. 셸 구문, 새 설치/반복 설정, 실제 Pi `update.sh`, 인증 유지, 마이크/스피커 설정 호환성, 화면 1280×720 캡처 확인. 기록은 로컬 `outputs/pi-release-final-tests.txt`, `outputs/pi-deployment-screen.png`.
+- 비공개 GitHub 인증이 없던 Pi에는 저장소 한정 읽기 전용 deploy key `MindMate Pi (readonly, 2026-10-28)`를 등록했다. 개인키는 Pi `~/.ssh/mindmate_github`에만 있으며 core.sshCommand와 공식 GitHub host key 파일을 사용한다. origin은 SSH URL. PC GitHub 토큰은 Pi에 복사하지 않았다.
+- Pi 복구 자료: `~/mindmate-backups/before-deploy-20261028-162745/`에 이전 .env·Pi 프로필·labwc 자동실행·옛 화면 시작 스크립트·원래 Git HEAD. 개인 설정 백업은 권한 600. 이후 자동실행 재등록도 기존 파일을 백업한다.
+- 다음 업데이트: Pi의 `~/mindmate`에서 `bash raspberry_pi/update.sh`. 대화를 종료하고 대기 화면에서 실행한다. 실제 장치에서 user journal이 비어 있으면 `sudo journalctl _SYSTEMD_USER_UNIT=mindmate-voice.service -n 60 --no-pager`로 확인한다.
+
 ## 2026-10-28 기억 저장 mini 운영 전환 완료
 
 - 사용자 요청으로 일반 세션 추출·갱신을 `gpt-5.4-mini-2026-03-17`/medium/출력상한100000으로 전환. 실행 중 8000 서버 `/health/memory`에서 확인. P1 유지, P5 미적용. 운영 정책에 맞춘 mini v4 프롬프트 사용, 실험 원본 불변.
