@@ -2,7 +2,12 @@ from __future__ import annotations
 
 import sys
 import importlib
+import argparse
+import json
 from pathlib import Path
+from urllib.request import Request, urlopen
+from urllib.error import HTTPError
+from urllib.parse import quote
 
 import sounddevice as sd
 
@@ -14,9 +19,44 @@ for path in (PROJECT_ROOT, SRC_DIR):
         sys.path.insert(0, str(path))
 
 from src.config import load_config
+from raspberry_pi.configure import valid_remote_url
+
+
+def check_network(config) -> bool:
+    """GET-only verification. Never build memory packs or extract sessions."""
+    if not (valid_remote_url(config.memory_server_url) and config.memory_user_id and config.memory_api_key):
+        print("[memory] Set a remote server URL, registered user ID and API key in .env")
+        return False
+    targets = [(
+        "memory", config.memory_server_url + "/users/" + quote(config.memory_user_id, safe=""),
+        {"X-API-Key": config.memory_api_key},
+    )]
+    if config.output_mode == "cosyvoice_tts":
+        if not valid_remote_url(config.tts_server_url):
+            print("[tts] Set the remote GPU server URL in .env")
+            return False
+        targets.append(("tts", config.tts_server_url + "/health", {}))
+    ok = True
+    for name, url, headers in targets:
+        try:
+            request = Request(url, headers={"Accept": "application/json", "User-Agent": "MindmateRaspberryPi/1.0", **headers})
+            with urlopen(request, timeout=10) as response:
+                body = json.load(response)
+            if not isinstance(body, dict) or (name == "tts" and body.get("status") != "ready"):
+                raise ValueError("Service not ready")
+            print(f"[{name}] authenticated user OK" if name == "memory" else "[tts] ready")
+        except (OSError, ValueError) as exc:
+            # Never print response bodies, URLs containing credentials, or keys.
+            detail = f"HTTP {exc.code}" if isinstance(exc, HTTPError) else type(exc).__name__
+            print(f"[{name}] failed ({detail}); check .env and server availability")
+            ok = False
+    return ok
 
 
 def main() -> int:
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--network", action="store_true", help="Verify remote user auth and optional TTS via GET only")
+    args = parser.parse_args()
     try:
         config = load_config()
     except Exception as exc:
@@ -80,12 +120,25 @@ def main() -> int:
             ok = ok and exists
 
     try:
+        from src.audio.sounddevice_io import choose_stream_settings
         devices = sd.query_devices()
         default_input, default_output = sd.default.device
         print(f"[audio] devices={len(devices)} default_input={default_input} default_output={default_output}")
+        for kind, selected in (("input", profile.input_device), ("output", profile.output_device)):
+            rate, device = choose_stream_settings(kind, selected, profile.sample_rate, 1)
+            checker = sd.check_input_settings if kind == "input" else sd.check_output_settings
+            checker(device=device, samplerate=rate, channels=1, dtype="int16")
+            print(f"[audio] {kind}: {sd.query_devices(device, kind)['name']} ({rate} Hz)")
+        if profile.wake_engine == "sherpa":
+            # Wakeword uses 16 kHz directly, unlike the resampling voice stream.
+            sd.check_input_settings(device=None if profile.input_device == "default" else profile.input_device,
+                                    samplerate=16000, channels=1, dtype="float32")
     except Exception as exc:
         print(f"[audio] fail: {exc}")
         ok = False
+
+    if args.network:
+        ok = check_network(config) and ok
 
     print(f"[result] {'ready' if ok else 'not ready'}")
     return 0 if ok else 1

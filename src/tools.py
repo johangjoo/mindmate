@@ -8,7 +8,7 @@ DB 저장은 별도 경로(MemoryServerClient)로 처리하고,
 - get_daily_weather : 내일/주간 예보 (open-meteo)
 - get_user_profile  : 사용자 프로필 조회
 - list_diaries      : 최근 사건/감정 기억 조회
-- list_tasks        : 장기기억에 저장된 할 일 조회
+- list_tasks        : future_tasks에 저장된 일정과 시각 조회
 - end_session       : 사용자 요청으로 세션 종료
 """
 
@@ -196,7 +196,8 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "name": "list_tasks",
         "description": (
-            "장기기억에 task 타입으로 저장된 사용자의 할 일이나 예정 작업을 조회한다. "
+            "사용자의 할 일을 조회한다. future_tasks는 날짜/시각을 보존한 미완료 일정이고, "
+            "tasks는 기존 장기기억의 할 일이다. 같은 일정이 겹치면 future_tasks의 시각을 우선한다. "
             "특정 날짜의 할 일을 보고 싶으면 task_date='YYYY-MM-DD' 형식으로 지정한다. "
             "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다."
         ),
@@ -205,7 +206,7 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "properties": {
                 "task_date": {
                     "type": "string",
-                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 최근 task 기억을 가져온다.",
+                    "description": "조회할 날짜다. YYYY-MM-DD 형식이다. 생략하면 미완료 일정을 가져온다.",
                 },
             },
             "required": [],
@@ -526,21 +527,22 @@ def list_tasks(task_date: str | None = None) -> dict[str, Any]:
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
         return {"ok": False, "message": "memory server is not configured"}
     try:
-        facts: list[dict[str, Any]] = _memory_get(
-            f"/users/{_MEMORY_USER_ID}/facts",
-            {"include_expired": "false"},
-        )
+        params: dict[str, Any] = {"limit": 100, "character_id": _MEMORY_CHARACTER_ID}
+        if task_date:
+            params["task_date"] = task_date
+        future_tasks = _memory_get(f"/users/{_MEMORY_USER_ID}/future-tasks", params)
+        facts = _memory_get(f"/users/{_MEMORY_USER_ID}/facts", {"include_expired": "false"})
         tasks = [
-            {
-                "event_time": item.get("event_time"),
-                "content": item.get("summary_for_prompt") or item.get("content"),
-            }
+            {"event_time": item.get("event_time"),
+             "content": item.get("summary_for_prompt") or item.get("content")}
             for item in facts
             if item.get("memory_type") == "task"
             and item.get("selection_status") in {"candidate", "selected"}
             and (not task_date or item.get("event_time") == task_date)
         ]
-        return {"ok": True, "count": len(tasks), "tasks": tasks[:10]}
+        return {"ok": True, "count": len(tasks), "tasks": tasks[:10],
+                "future_tasks": future_tasks, "future_task_count": len(future_tasks),
+                "note": "세션 종료 후 추출된 일정입니다. needs_clarification=true이면 날짜/시각 확인이 필요합니다. 알람 재생은 아직 연결되지 않았습니다."}
     except HTTPError as exc:
         return {"ok": False, "message": f"server error: {exc.code}"}
     except URLError as exc:

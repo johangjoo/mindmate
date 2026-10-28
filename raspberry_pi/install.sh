@@ -9,6 +9,16 @@ else
 fi
 cd "$ROOT"
 
+if [ "$(id -u)" = 0 ]; then
+  echo "[error] Run as the desktop user, without sudo. The installer uses sudo when needed."
+  exit 1
+fi
+if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != aarch64 ]; then
+  echo "[error] This installer requires 64-bit Raspberry Pi OS (aarch64)."
+  exit 1
+fi
+python3 -c 'import sys; assert sys.version_info >= (3, 11), "Python 3.11+ is required"'
+
 echo "[1/6] MindMate Pi runtime install"
 echo "  root: $ROOT"
 
@@ -35,7 +45,10 @@ else
 fi
 
 echo "[4/6] Creating Python virtual environment"
-python3 -m venv "$ROOT/.venv-pi"
+if [ ! -x "$ROOT/.venv-pi/bin/python" ]; then
+  python3 -m venv "$ROOT/.venv-pi"
+fi
+"$ROOT/.venv-pi/bin/python" -c 'import sys; assert sys.version_info >= (3, 11), "Existing venv needs Python 3.11+"'
 "$ROOT/.venv-pi/bin/python" -m pip install --upgrade pip wheel setuptools
 "$ROOT/.venv-pi/bin/python" -m pip install -r "$ROOT/raspberry_pi/requirements-pi.txt"
 
@@ -44,12 +57,13 @@ echo "[5/6] Downloading Korean sherpa-onnx wakeword model if missing"
 
 echo "[6/6] Preparing .env"
 if [ ! -f "$ROOT/.env" ]; then
-  cp "$ROOT/raspberry_pi/.env.pi.example" "$ROOT/.env"
+  (umask 077; cp "$ROOT/raspberry_pi/.env.pi.example" "$ROOT/.env")
   echo "  created: $ROOT/.env"
   echo "  edit it before running: nano $ROOT/.env"
 else
   echo "  existing .env kept"
 fi
+chmod 600 "$ROOT/.env"
 
 echo
 echo "Done."

@@ -22,6 +22,7 @@ class MemoryServerClient:
     api_key: str = ""
     character_id: str = "study"
     timeout_seconds: int = 10
+    extraction_timeout_seconds: int = 900
 
     @property
     def enabled(self) -> bool:
@@ -97,6 +98,7 @@ class MemoryServerClient:
                     self._post_json,
                     f"{self.base_url}/users/{self.user_id}/sessions/{session_id}/extract",
                     {},
+                    timeout_seconds=self.extraction_timeout_seconds,
                 )
         return session
 
@@ -121,8 +123,7 @@ class MemoryServerClient:
     ) -> dict[str, object] | None:
         """세션 종료 시 서버에 organize 분석을 즉시 실행하라고 요청한다.
 
-        서버가 BackgroundTasks로 처리하므로 호출은 즉시 반환된다.
-        Pi는 응답을 받자마자 셧다운해도 안전하다.
+        서버의 추출·갱신이 끝날 때까지 기다린다. 원문은 정리 요청 전에 별도 저장된다.
         """
         _ = interaction_date
         return await self.save_session(transcript, extract=True)
@@ -155,7 +156,8 @@ class MemoryServerClient:
             raise RuntimeError("Memory server returned a non-object JSON response.")
         return result
 
-    def _post_json(self, url: str, payload: dict[str, object]) -> dict[str, object]:
+    def _post_json(self, url: str, payload: dict[str, object], *,
+                   timeout_seconds: int | None = None) -> dict[str, object]:
         data = json.dumps(payload).encode("utf-8")
         request = Request(
             url=url,
@@ -169,7 +171,7 @@ class MemoryServerClient:
             method="POST",
         )
         try:
-            with urlopen(request, timeout=self.timeout_seconds) as response:
+            with urlopen(request, timeout=self.timeout_seconds if timeout_seconds is None else timeout_seconds) as response:
                 body = response.read().decode("utf-8")
         except HTTPError as exc:
             detail = exc.read().decode("utf-8", errors="replace")

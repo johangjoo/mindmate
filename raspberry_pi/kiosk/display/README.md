@@ -1,81 +1,66 @@
-# Mindmate 터치 디스플레이 앱 (`display/`)
+# MindMate 터치 디스플레이
 
-라즈베리파이 터치스크린에 상시 띄우는 **캐릭터 화면 앱**입니다.
-빌드 도구·프레임워크 없이 정적 HTML/CSS/JS로만 되어 있어, 라즈베리파이의
-Chromium 으로 바로 띄웁니다.
+확인일: 2026-09-27. HTML/CSS/JavaScript 화면을 Python 음성 클라이언트의
+`src/ui_bridge.py`가 제공한다. Pi의 Chromium에서 `http://127.0.0.1:8766/`으로 연다.
+기존 공부/쿠킹 SVG 캐릭터와 800×480 레이아웃을 사용한다.
 
-- 캐릭터가 화면 가운데에 떠서 살짝 움직임(bob) + 눈 깜빡임
-- 터치로 캐릭터 전환 (하단 선택 바)
-- 상단에 캐릭터 이름 + 상태(대기 중 / 말하는 중)
-- 애니메이션은 **스프라이트 상태전환** 방식: `idle / blink / talk1 / talk2` 이미지를
-  교체해서 표현 (진짜 아트로 바꾸기 쉬움)
+## 실제 연결
 
-> 지금 단계는 **화면 앱 단독 완성**이 목표입니다. 음성 클라이언트(마이크/Realtime)와의
-> 실시간 연동은 아직 안 붙어 있고, 대신 붙이기만 하면 되도록 상태 API(`window.MindmateUI`)를
-> 미리 열어 뒀습니다. (아래 "음성 클라이언트 연동" 참고)
+1. `raspberry_pi/run.sh`로 음성 클라이언트를 실행한다. Pi 프로필은 화면 연결이 기본 활성화된다.
+2. `raspberry_pi/kiosk/chromium_kiosk.sh`를 실행하거나 자동실행을 설치한다.
+3. 화면에서 `연결됨`을 확인한다. `호출어 대기 → 연결 중 → 듣는 중 → 응답 준비 중 → 말하는 중 → 기억 저장 중` 상태를 음성 프로그램이 보낸다.
 
-## 폴더 구조
+- 대기 중 캐릭터 선택: 호출어 감지를 유지하며 다음 대화의 캐릭터를 바꾼다.
+- 대화 중 터치 전환: 재생을 중단하고 이전 캐릭터로 대화를 저장·추출한 뒤 새 캐릭터의 memory-pack으로 새 세션을 연다. 이전 대화 텍스트를 자동 재전송하지 않는다.
+- 음성 도구에 의한 전환: 기존 발화 이어가기 동작을 유지하며 화면도 전환한다.
+- 실제 출력 버퍼에 오디오가 남아 있는 동안 입 애니메이션을 표시한다. Realtime과 CosyVoice 경로 모두 적용한다.
+- 서버 연결이 끊기면 선택 버튼을 비활성화하고 자동으로 재연결한다. 새로고침·재연결 시 음성 프로그램의 현재 선택을 읽으며 기본 캐릭터를 덮어쓰지 않는다.
+- 선택은 프로세스 실행 중 유지된다. 프로그램 재시작 시 `.env`의 `MINDMATE_CHARACTER_ID`로 시작한다.
 
+기억 서버·TTS 연결 문제는 화면 하단에 안내한다. 원문 대화, 기억 내용, 사용자 ID와 API 키는 화면 통신에 포함하지 않는다.
+
+## PC에서 검증
+
+실제 음성과 연결하려면 `.env`에 `MINDMATE_UI_ENABLED=true`를 설정하고 기존처럼 `src/main.py`를 실행한다.
+
+마이크·API·DB 없이 통신과 화면만 확인하려면 프로젝트 루트에서:
+
+```powershell
+.venv/Scripts/python.exe tools/preview_kiosk.py
 ```
-display/
-├── index.html            # 화면 구조
-├── style.css             # 800x480 터치스크린 기준 스타일
-├── app.js                # 스프라이트 상태전환 + 캐릭터 전환 로직
-├── characters.js         # 캐릭터 목록/스프라이트 경로 (자동 생성, 직접 편집 가능)
-├── assets/characters/<id>/{idle,blink,talk1,talk2}.svg   # 스프라이트(임시 플레이스홀더)
-└── tools/gen_placeholder_sprites.py   # 임시 스프라이트 + characters.js 생성기
-```
 
-## 실행
+`http://127.0.0.1:8766/`에서 상태가 순환하며 캐릭터 버튼을 사용할 수 있다.
+화면에 **연동 테스트 · 실제 대화가 아닌 상태 미리보기**를 표시한다.
+실제 음성 프로그램을 실행하기 전에 Ctrl+C로 이 미리보기를 종료한다. 두 프로그램은 같은 포트를 사용한다.
 
-### PC(개발 확인)
+정적 디자인만 확인하려면:
 
 ```bash
 python -m http.server 8080 --directory raspberry_pi/kiosk/display
 ```
 
-그다음 브라우저에서 `http://localhost:8080` 접속.
-(파일을 직접 열어도 됩니다. `characters.js` 를 fetch 없이 `<script>` 로 읽기 때문에
-`file:///.../raspberry_pi/kiosk/display/index.html` 로도 동작합니다.)
+`http://localhost:8080/?demo=1`에서 말하기 미리보기 버튼을 사용할 수 있다. 이 모드는 음성 프로그램에 연결하지 않는다.
 
-### 라즈베리파이(전체화면)
+## 연결 규약
 
-```bash
-bash raspberry_pi/kiosk/chromium_kiosk.sh
+HTTP 화면과 WebSocket `/ws`는 같은 8766 포트를 쓴다. 8765는 기존 CosyVoice HTTP 서버 포트다.
+화면 서버는 `127.0.0.1`에서만 수신하고 WebSocket은 같은 로컬 출처의 브라우저만 허용한다.
+외부 웹사이트·다른 기기의 브라우저에서 원격 제어하는 구성은 제공하지 않는다.
+
+```json
+{"type":"set_character","character_id":"cooking"}
 ```
 
-부팅 자동실행(데스크톱 자동로그인 + 음성 서비스 + 화면 동시 실행)은
-상위 폴더의 `raspberry_pi/kiosk/README.md` 와 `install_autostart.sh` 에서 처리합니다.
-커서 숨김은 이 앱 CSS(`cursor: none`)에서 이미 처리됩니다.
+화면은 선택 요청만 전송한다. 프로그램이 적용한 상태를 받은 뒤 활성 캐릭터를 표시한다.
+`state` 메시지에는 `character_id`, `mode`, `pending_character_id`, `notice`가 포함된다.
+지원 캐릭터는 현재 기억 시스템과 동일하게 `study`, `cooking`이다.
 
-## 캐릭터 추가 / 진짜 아트로 교체
+## 그림 교체
 
-임시 스프라이트는 파이썬 생성기로 만든 SVG입니다. 실제 아트로 바꾸려면:
+`assets/characters/<id>/`의 idle/blink/talk 이미지를 교체하고 `characters.js` 경로를 수정한다.
+캐릭터 종류 추가는 그림뿐 아니라 음성·기억 서버의 허용 캐릭터와 섹션 정책도 함께 변경해야 한다.
 
-1. `assets/characters/<id>/` 에 `idle / blink / talk1 / talk2` 이미지를 넣습니다.
-   (PNG 도 됩니다. 정사각형에 가까운 비율 권장)
-2. `characters.js` 의 해당 캐릭터 `sprites` 경로를 실제 파일명으로 맞춥니다.
+## 확인 범위
 
-캐릭터를 새로 추가할 때는 `characters.js` 의 `characters` 배열에 항목을 추가하거나,
-`tools/gen_placeholder_sprites.py` 의 `CHARACTERS` 목록을 수정하고 다시 실행하면 됩니다:
-
-```bash
-python raspberry_pi/kiosk/display/tools/gen_placeholder_sprites.py
-```
-
-`talk` 프레임은 2장 이상 배열로 넣으면 순서대로 번갈아 재생됩니다.
-
-## 음성 클라이언트 연동 (다음 단계)
-
-앱은 아래 전역 API를 제공합니다. 나중에 음성 클라이언트(`src/`)에 로컬 WebSocket
-서버를 붙여 이 함수들만 호출하면 실시간 반응이 완성됩니다.
-
-```js
-window.MindmateUI.setSpeaking(true|false);      // 말하기 애니메이션 on/off
-window.MindmateUI.setStatus("듣는 중");          // 상태 텍스트 교체
-window.MindmateUI.selectCharacterById("mint");  // 캐릭터 전환
-window.MindmateUI.getState();                   // { mode, characterId }
-```
-
-`index.html` 의 "말하기 미리보기 (임시)" 버튼은 음성 연동 전 확인용이며,
-연동 후 삭제하면 됩니다.
+2026-09-27: 오프라인 테스트, 브라우저 선택·새로고침·연결 단절과 복구, 800×480 배치를 확인했다.
+실제 Pi 터치·재부팅·오디오 장치·유료 음성 API·운영 기억 DB는 아직 함께 검증하지 않았다.

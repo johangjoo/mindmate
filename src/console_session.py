@@ -12,10 +12,12 @@ from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient
 from spoken_response import prepare_spoken_tts_text
 from tts_client import CosyVoiceTTSClient
+from console_input import poll_console_command
+from ui_bridge import KioskBridge
 import tools as local_tools
 
 
-SessionExitReason = Literal["sleep", "exit", "switch"]
+SessionExitReason = Literal["sleep", "exit", "switch", "error"]
 
 
 async def run_console_session(
@@ -28,12 +30,19 @@ async def run_console_session(
     initial_text: str | None = None,
     tts_client: CosyVoiceTTSClient | None = None,
     tts_max_chars: int = 180,
+    ui: KioskBridge | None = None,
 ) -> tuple[SessionExitReason, list[dict[str, str]], str | None, str | None]:
     print("Connecting to OpenAI Realtime API...")
-    await client.connect()
-
-    audio_io.set_status_callback(lambda message: print(f"\n[audio] {message}"))
-    await audio_io.start()
+    try:
+        await client.connect()
+        audio_io.set_status_callback(lambda message: print(f"\n[audio] {message}"))
+        await audio_io.start()
+    except BaseException:
+        try:
+            await audio_io.stop()
+        finally:
+            await client.close()
+        raise
 
     print("Connected. Microphone audio is streaming in real time.")
     print("User transcripts and assistant transcripts will be printed here.")
@@ -61,6 +70,20 @@ async def run_console_session(
     tts_interrupted_by_user = False
     tts_stream_lock = asyncio.Lock()
     tts_tasks: set[asyncio.Task[None]] = set()
+    phase = "listening"
+
+    def set_phase(value: str) -> None:
+        nonlocal phase
+        phase = value
+        refresh_display()
+
+    def refresh_display() -> None:
+        if ui is not None:
+            # Playback can continue after response.done / the last TTS chunk.
+            mode = "speaking" if audio_io.get_buffered_output_duration() > 0 else phase
+            if mode == "listening" and tts_is_active():
+                mode = "thinking"
+            ui.update(mode=mode)
 
     def tts_is_active() -> bool:
         return any(not task.done() for task in tts_tasks)
@@ -77,6 +100,7 @@ async def run_console_session(
                 print("[tts] synthesizing...", flush=True)
                 async for pcm16 in tts_client.stream_pcm(text, character_id=character_id):
                     audio_duration = audio_io.queue_output_audio(pcm16)
+                    refresh_display()
                     now = time.monotonic()
                     last_activity_at = now
                     if not barge_in_enabled:
@@ -86,6 +110,8 @@ async def run_console_session(
             raise
         except Exception as exc:
             print(f"\n[tts error] {exc}")
+            if ui is not None:
+                ui.update(notice="음성을 재생하지 못했습니다. 음성 서버 연결을 확인해 주세요.")
         finally:
             if not barge_in_enabled:
                 assistant_block_until = max(
@@ -149,7 +175,12 @@ async def run_console_session(
                 current_assistant_item_id = None
                 current_assistant_content_index = 0
             last_activity_at = time.monotonic()
+            set_phase("listening")
             print("\n[user speech detected]")
+            return
+
+        if event_type in {"input_audio_buffer.speech_stopped", "response.created"}:
+            set_phase("thinking")
             return
 
         if event_type == "conversation.item.input_audio_transcription.completed":
@@ -158,6 +189,7 @@ async def run_console_session(
                 last_user_text = ""
                 response_requested_for_transcript = ""
                 print(f"\n[ignored transcript] {transcript}")
+                set_phase("listening")
                 return
 
             if transcript and transcript != last_user_text:
@@ -168,6 +200,7 @@ async def run_console_session(
                     tts_interrupted_by_user = False
                     response_requested_for_transcript = ""
                     print("[tts interrupted] 대화를 종료하지 않고 다음 발화를 기다립니다.")
+                    set_phase("listening")
                     return
                 tts_interrupted_by_user = False
                 session_turns.append({"role": "user", "text": transcript})
@@ -175,12 +208,14 @@ async def run_console_session(
                     should_end_session = True
                     print("[session end requested] 종료 명령을 인식했습니다.")
             if transcript and transcript != response_requested_for_transcript:
+                set_phase("thinking")
                 await client.create_response()
                 response_requested_for_transcript = transcript
             return
 
         if event_type == "conversation.item.input_audio_transcription.failed":
             print(f"\n[user transcription failed] {event}")
+            set_phase("listening")
             return
 
         if event_type == "response.output_audio.delta":
@@ -193,6 +228,7 @@ async def run_console_session(
                     current_assistant_content_index = content_index
                     audio_io.reset_output_tracking()
                 audio_duration = audio_io.queue_output_audio(base64.b64decode(delta))
+                refresh_display()
                 now = time.monotonic()
                 last_activity_at = now
                 if not barge_in_enabled:
@@ -270,6 +306,7 @@ async def run_console_session(
             outputs: list[dict[str, Any]] = event.get("response", {}).get("output", [])
             function_calls = [item for item in outputs if item.get("type") == "function_call"]
             if function_calls:
+                set_phase("thinking")
                 should_create_followup_response = True
                 for fc in function_calls:
                     tool_name = str(fc.get("name", ""))
@@ -301,10 +338,15 @@ async def run_console_session(
                     await client.create_response()
             elif should_end_session:
                 end_session_event.set()
+            else:
+                set_phase("listening")
             return
 
         if event_type == "error":
             print(f"\n[server error] {event}")
+            if ui is not None:
+                ui.update(notice="음성 응답에 오류가 발생했습니다. 다시 말씀해 주세요.")
+            set_phase("listening")
 
     receiver_task = asyncio.create_task(client.receive_forever(handle_event))
     uplink_task = asyncio.create_task(
@@ -322,29 +364,48 @@ async def run_console_session(
         )
     )
 
-    if initial_text and initial_text.strip():
-        text = initial_text.strip()
-        last_user_text = text
-        response_requested_for_transcript = text
-        session_turns.append({"role": "user", "text": text})
-        print(f"\nuser> {text}")
-        await client.send_event({
-            "type": "conversation.item.create",
-            "item": {
-                "type": "message",
-                "role": "user",
-                "content": [{"type": "input_text", "text": text}],
-            },
-        })
-        await client.create_response()
-
     exit_reason: SessionExitReason = "sleep"
-    # input() 스레드는 루프당 하나만 유지한다. shield로 재사용해 좀비 스레드 누적을 방지.
-    input_task: asyncio.Task[str] = asyncio.create_task(
-        asyncio.to_thread(input, "\ncommand> ")
-    )
     try:
+        if initial_text and initial_text.strip():
+            set_phase("thinking")
+            text = initial_text.strip()
+            last_user_text = text
+            response_requested_for_transcript = text
+            session_turns.append({"role": "user", "text": text})
+            print(f"\nuser> {text}")
+            await client.send_event({
+                "type": "conversation.item.create",
+                "item": {
+                    "type": "message",
+                    "role": "user",
+                    "content": [{"type": "input_text", "text": text}],
+                },
+            })
+            await client.create_response()
+
         while True:
+            refresh_display()
+            if ui is not None and (requested := ui.take_character_request()):
+                if requested != character_id:
+                    requested_character_id = requested
+                    switch_replay_text = ""  # Touch selects a role, not a repeated utterance.
+                    cancel_tts_playback()
+                    ui.update(mode="connecting")
+                    exit_reason = "switch"
+                    break
+                ui.activate_character(character_id)
+
+            # A disconnected receiver must not leave a microphone-only session alive.
+            for task in (receiver_task, uplink_task):
+                if task.done():
+                    error = task.exception() if not task.cancelled() else None
+                    print(f"\n[voice connection ended] {error or 'connection closed'}")
+                    if ui is not None:
+                        ui.update(mode="error", notice="음성 연결이 끊겼습니다. 호출어로 다시 시작해 주세요.")
+                    exit_reason = "error"
+                    break
+            if exit_reason == "error":
+                break
             if end_session_event.is_set():
                 if requested_character_id:
                     print(f"\n[character switch] {requested_character_id} 캐릭터로 세션을 다시 시작합니다.")
@@ -366,40 +427,34 @@ async def run_console_session(
                 break
 
             if time.monotonic() - last_activity_at >= idle_timeout_seconds:
-                if tts_is_active() or audio_io.get_buffered_output_duration() > 0:
+                if phase == "thinking" or tts_is_active() or audio_io.get_buffered_output_duration() > 0:
                     last_activity_at = time.monotonic()
                 else:
                     print("\n[idle timeout] Returning to wakeword standby mode.")
                     exit_reason = "sleep"
                     break
 
-            try:
-                line = await asyncio.wait_for(asyncio.shield(input_task), timeout=0.5)
-            except asyncio.TimeoutError:
-                continue
-            except EOFError:
-                print("\nInput stream closed. Exiting.")
-                exit_reason = "exit"
-                break
-
-            input_task = asyncio.create_task(asyncio.to_thread(input, "\ncommand> "))
-            line = line.strip()
+            line = poll_console_command()
             if not line:
+                await asyncio.sleep(0.1)
                 continue
             if line == "/exit":
                 exit_reason = "exit"
                 break
+            if line == "/sleep":
+                break
     finally:
-        input_task.cancel()
         receiver_task.cancel()
         uplink_task.cancel()
         for task in tuple(tts_tasks):
             task.cancel()
         await asyncio.gather(*tts_tasks, return_exceptions=True)
         # 태스크 취소 전에 오디오 스트림을 먼저 중단해 입력 큐 오버플로우를 방지한다.
-        await audio_io.stop()
-        await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
-        await client.close()
+        try:
+            await audio_io.stop()
+        finally:
+            await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
+            await client.close()
 
     return (
         exit_reason,

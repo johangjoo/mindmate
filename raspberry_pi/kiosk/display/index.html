@@ -9,10 +9,10 @@
 <body>
   <main class="screen">
     <header class="topbar">
-      <div class="brand">Mindmate</div>
+      <div class="brand">Mindmate <span id="connectionText" class="connection-text">연결 중</span></div>
       <div class="status">
         <span id="charName" class="char-name">–</span>
-        <span id="statusText" class="status-text">대기 중</span>
+        <span id="statusText" class="status-text" role="status">연결 중</span>
       </div>
     </header>
 
@@ -22,9 +22,10 @@
 
     <nav id="switcher" class="switcher" aria-label="캐릭터 선택"></nav>
 
-    <!-- 데모 전용(임시): 음성 연동 전, 말하기 애니메이션을 눈으로 확인하는 버튼. -->
-    <!-- 음성 클라이언트 WebSocket 연동 후 이 블록은 삭제하면 됨. -->
-    <button id="demoTalk" class="demo-talk" type="button">말하기 미리보기 (임시)</button>
+    <footer class="feedback">
+      <p id="noticeText" role="status"></p>
+      <button id="demoTalk" class="demo-talk" type="button" hidden>말하기 미리보기</button>
+    </footer>
   </main>
 
   <!-- fetch 없이 전역으로 로드 → file:// 에서도 동작 -->

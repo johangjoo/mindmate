@@ -11,6 +11,7 @@ services:
     volumes:
       - mindmate_pg_data:/var/lib/postgresql/data
       - ./server/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./server/migrations/001_future_tasks.sql:/docker-entrypoint-initdb.d/zz_future_tasks.sql:ro
     restart: unless-stopped
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U mindmate -d mindmate"]

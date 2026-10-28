@@ -10,6 +10,7 @@ from datetime import date
 from typing import Any, Literal
 
 from pydantic import BaseModel, Field
+from server.future_tasks import FutureTaskResponse
 
 
 # ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
@@ -246,6 +247,8 @@ class ExtractResult(BaseModel):
     """세션 추출 + 적재 결과 묶음."""
 
     decisions: list[ExtractDecision] = Field(description="사실별 처리 결과 목록. (`decisions`)")
+    future_tasks: list[FutureTaskResponse] = Field(default_factory=list, description="추가 저장된 미래 일정")
+    future_tasks_skipped: int = Field(default=0, description="과거/잘못된 시각/원문 검증 실패로 제외된 일정 수")
     counts: dict[str, int] = Field(
         description="action별 카운트(ADD/UPDATE/NOOP/CONFLICT). (`counts`)"
     )

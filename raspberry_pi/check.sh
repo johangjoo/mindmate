@@ -14,7 +14,7 @@ if [ ! -x "$ROOT/.venv-pi/bin/python" ]; then
   exit 1
 fi
 
-export MINDMATE_PROFILE="${MINDMATE_PROFILE:-pi}"
+export MINDMATE_PROFILE=pi
 export PYTHONPATH="$ROOT:$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 
-"$ROOT/.venv-pi/bin/python" "$ROOT/tools/check_pi_ready.py"
+"$ROOT/.venv-pi/bin/python" "$ROOT/tools/check_pi_ready.py" "$@"

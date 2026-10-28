@@ -5,7 +5,7 @@
 
 ```
 raspberry_pi/kiosk/
-├── display/              화면 앱 (정적 웹, Chromium으로 표시) — 상세는 display/README.md
+├── display/              화면 앱 (음성 프로그램의 HTTP/WebSocket에 연결)
 ├── chromium_kiosk.sh     Chromium 전체화면 실행 (autostart 가 호출, 직접 실행도 가능)
 ├── install_autostart.sh  부팅 자동실행 한 방 설치
 ├── detect_env.sh         환경 점검(읽기 전용, 아무것도 안 바꿈)
@@ -18,14 +18,24 @@ raspberry_pi/kiosk/
 전원 ON
  └─ 데스크톱 자동로그인 → 사용자 세션 시작
       ├─ mindmate-voice.service (systemd --user)  … 음성 프로세스, 오디오/재시작 자동
-      └─ Chromium --kiosk (컴포지터 autostart)     … 화면 앱 전체화면
+      └─ Chromium --kiosk (컴포지터 autostart)     … http://127.0.0.1:8766/
 ```
 
 - **음성**은 화면이 필요 없지만 오디오가 사용자 세션에 묶여 있어 `systemd --user` 서비스로 실행.
 - **화면**은 그래픽 세션 안에서만 떠서 컴포지터 autostart(wayfire/labwc/LXDE)에 등록.
 - 둘 다 자동로그인된 사용자 세션이 트리거 → 결과적으로 "부팅 시 동시 실행".
+- 음성 프로세스가 화면 HTTP/WebSocket도 제공한다. Chromium은 해당 서버가 준비될 때까지 기다린다.
+- 기존 `mindmate-pi.service`가 활성화된 경우 설치 스크립트가 이를 중지·비활성화해 마이크와 포트 중복 점유를 방지한다.
+- 서비스 실행에서는 키보드 입력을 요구하지 않는다. 상태와 캐릭터 선택은 화면 통신으로 연결한다.
 
 ## 사전 조건
+
+2026-10-28 통합 설치: 프로젝트 루트에서 `bash raspberry_pi/setup.sh`를 실행하면
+의존성·개인 설정·읽기 전용 연결 점검·이 자동실행 등록·음성 서비스 시작을 함께 처리합니다.
+아래는 이미 준비된 설치를 수동 관리하는 절차입니다. 장치별 오디오는
+`settings/assistant_profile.pi.local.json`을 편집합니다. labwc의 옛 `kiosk_display/start_kiosk.sh`
+항목은 백업 후 새 키오스크로 교체하며, DSI 회전은 `.env`의 `MINDMATE_DISPLAY_OUTPUT`과
+`MINDMATE_DISPLAY_TRANSFORM`으로 설정합니다.
 
 먼저 `raspberry_pi/install.sh` 로 `.venv-pi`, `.env`, wakeword 모델이 준비돼 있어야 합니다.
 Chromium 필요:
@@ -94,4 +104,8 @@ systemctl --user disable mindmate-voice.service   # 음성 자동시작 해제
 python3 -m http.server 8080 --directory raspberry_pi/kiosk/display
 ```
 
-→ 브라우저에서 `http://localhost:8080`
+→ 브라우저에서 `http://localhost:8080/?demo=1` (정적 디자인 확인용)
+
+실제 통신을 포함한 오프라인 검증은 프로젝트 루트에서 `python tools/preview_kiosk.py`를 실행하고
+`http://127.0.0.1:8766/`을 연다. 실제 음성 프로그램과 동시에 실행하지 않는다.
+화면 연결 상세와 검증 범위는 [display/README.md](display/README.md)를 확인한다.

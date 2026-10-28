@@ -13,6 +13,8 @@ from __future__ import annotations
 import os
 import sys
 import tarfile
+import shutil
+import tempfile
 import urllib.request
 from pathlib import Path
 
@@ -23,6 +25,28 @@ MODEL_URL = (
 MODELS_DIR = Path(__file__).resolve().parent.parent / "models"
 TAR_FILE   = MODELS_DIR / "korean_model.tar.bz2"
 FINAL_DIR  = MODELS_DIR / "sherpa-onnx-streaming-zipformer-korean-2024-06-16"
+REQUIRED_FILES = tuple(f"{part}-epoch-99-avg-1.int8.onnx" for part in ("encoder", "decoder", "joiner")) + ("tokens.txt",)
+
+
+def model_complete(directory: Path) -> bool:
+    return all((directory / name).is_file() and (directory / name).stat().st_size > 0 for name in REQUIRED_FILES)
+
+
+def unpack_model(archive: Path, destination: Path) -> None:
+    # Stage/validate first: an interrupted extraction must not look installed.
+    with tempfile.TemporaryDirectory(prefix=".sherpa-", dir=destination.parent) as temporary:
+        stage = Path(temporary)
+        with tarfile.open(archive, "r:bz2") as tar:
+            members = tar.getmembers()
+            for member in members:
+                target = (stage / member.name).resolve()
+                if not target.is_relative_to(stage.resolve()) or not (member.isfile() or member.isdir()):
+                    raise ValueError("Unsafe model archive entry")
+            tar.extractall(stage, members=members, filter="data")
+        extracted = stage / destination.name
+        if not model_complete(extracted):
+            raise ValueError("Model archive is missing required files")
+        shutil.copytree(extracted, destination, dirs_exist_ok=True)
 
 
 def _progress_hook(block_num: int, block_size: int, total_size: int) -> None:
@@ -38,7 +62,7 @@ def _progress_hook(block_num: int, block_size: int, total_size: int) -> None:
 def main() -> None:
     MODELS_DIR.mkdir(parents=True, exist_ok=True)
 
-    if FINAL_DIR.exists():
+    if model_complete(FINAL_DIR):
         print(f"[OK] 모델이 이미 있습니다: {FINAL_DIR}")
         return
 
@@ -56,8 +80,7 @@ def main() -> None:
         sys.exit(1)
 
     print(f"\n\n[압축 해제 중] {TAR_FILE.name} → {MODELS_DIR}")
-    with tarfile.open(TAR_FILE, "r:bz2") as tar:
-        tar.extractall(MODELS_DIR)
+    unpack_model(TAR_FILE, FINAL_DIR)
 
     TAR_FILE.unlink()
     print(f"[완료] 모델 경로: {FINAL_DIR}")

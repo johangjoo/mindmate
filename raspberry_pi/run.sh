@@ -19,7 +19,7 @@ if [ ! -f "$ROOT/.env" ]; then
   exit 1
 fi
 
-export MINDMATE_PROFILE="${MINDMATE_PROFILE:-pi}"
+export MINDMATE_PROFILE=pi
 export PYTHONPATH="$ROOT:$ROOT/src${PYTHONPATH:+:$PYTHONPATH}"
 
 exec "$ROOT/.venv-pi/bin/python" "$ROOT/src/main.py"

@@ -9,6 +9,11 @@ else
 fi
 SERVICE_NAME="mindmate-pi.service"
 SERVICE_PATH="/etc/systemd/system/$SERVICE_NAME"
+if [ "$(id -u)" = 0 ]; then
+  echo "[error] Run without sudo, as the Pi user."
+  exit 1
+fi
+case "$ROOT" in *[[:space:]%]*) echo "[error] Install path must not contain whitespace or %."; exit 1;; esac
 
 if [ ! -x "$ROOT/.venv-pi/bin/python" ]; then
   echo "[error] .venv-pi not found. Run install.sh first."
@@ -16,6 +21,9 @@ if [ ! -x "$ROOT/.venv-pi/bin/python" ]; then
 fi
 
 echo "[systemd] installing $SERVICE_NAME"
+if systemctl --user is-enabled --quiet mindmate-voice.service 2>/dev/null || systemctl --user is-active --quiet mindmate-voice.service 2>/dev/null; then
+  systemctl --user disable --now mindmate-voice.service
+fi
 sudo tee "$SERVICE_PATH" >/dev/null <<EOF
 [Unit]
 Description=MindMate Raspberry Pi Realtime Client
@@ -27,10 +35,13 @@ Type=simple
 WorkingDirectory=$ROOT
 EnvironmentFile=$ROOT/.env
 Environment=MINDMATE_PROFILE=pi
+Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=$ROOT:$ROOT/src
 ExecStart=$ROOT/.venv-pi/bin/python $ROOT/src/main.py
 Restart=on-failure
 RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=960
 User=$USER
 
 [Install]

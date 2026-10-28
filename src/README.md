@@ -34,6 +34,8 @@ main.py 시작
 | `session_prompt.py` | DB 컨텍스트 → 동적 세션 지시문 생성 (`build_instructions`) |
 | `memory_server_client.py` | FastAPI 메모리 서버 HTTP 클라이언트 |
 | `tts_client.py` | CosyVoice HTTP 연결, PCM 스트리밍 |
+| `ui_bridge.py` | Pi 화면 HTTP/WebSocket, 상태 동기화와 캐릭터 선택 요청 |
+| `console_input.py` | 서비스에서는 비활성인 터미널 명령 입력 |
 | `spoken_response.py` | 외부 TTS용 발화 지시문 및 텍스트 정리 |
 | `tools.py` | Realtime 함수 도구 정의 (시간, 날씨, 센서) |
 

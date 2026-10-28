@@ -1,102 +1,112 @@
-# MindMate Raspberry Pi Runtime
+# Raspberry Pi 설치와 업데이트
 
-라즈베리파이에서 음성 클라이언트만 실행하기 위한 전용 폴더입니다.
-서버는 PC/클라우드에서 계속 실행하고, 라즈베리파이는 아래 역할만 담당합니다.
+`JHJ`의 최신 음성·터치 화면 클라이언트를 설치합니다. Pi는 호출어 감지, 마이크·스피커,
+Realtime 연결과 화면을 실행합니다. 기억 API/PostgreSQL은 기존 PC/서버에서,
+CosyVoice를 선택하면 합성은 GPU 서버에서 실행합니다.
 
-- wakeword 감지
-- 마이크 입력과 스피커 출력
-- OpenAI Realtime 세션 실행
-- 세션 종료 후 memory server에 raw session 저장 및 extract 요청
+64비트 Raspberry Pi OS, Python 3.11 이상, 네트워크, 마이크·스피커가 필요합니다.
+화면 자동실행에는 데스크톱과 Chromium이 필요합니다. **데스크톱 사용자로 실행하며 명령 앞에 sudo를 붙이지 않습니다.**
+설치기가 필요한 시스템 패키지에만 sudo를 사용합니다.
 
-## 1. 폴더만 받는 방법
-
-`JHJ` 브랜치에서 라즈베리파이 전용 폴더만 먼저 받습니다.
+## 처음 설치
 
 ```bash
-git clone --filter=blob:none --no-checkout -b JHJ <YOUR_REPO_URL> mindmate-pi
-cd mindmate-pi
-git sparse-checkout init --cone
+git clone --filter=blob:none --sparse --branch JHJ https://github.com/johangjoo/mindmate.git ~/mindmate
+cd ~/mindmate
 git sparse-checkout set raspberry_pi
-git checkout
+bash raspberry_pi/setup.sh
 ```
 
-그 다음 설치 스크립트를 실행하면 `src`, `settings`, 필요한 `tools`만 추가로 받습니다.
+설치기가 필요한 소스 폴더, 시스템 패키지, `.venv-pi`, 한국어 호출어 모델을 준비하고
+설정이 없는 경우 터미널에서 아래 값을 묻습니다. 키 입력은 화면에 표시하지 않습니다.
+
+- OpenAI API 키
+- Pi에서 접속할 기억 서버 URL (예: `http://192.168.0.10:8000`)
+- 기존 서버에 등록된 사용자 ID와 사용자 API 키
+
+기존 `.env`에 유효한 값이 있으면 그대로 유지합니다. 새 사용자 계정은 자동으로 만들지 않습니다.
+비대화식 SSH 설치에서는 `.env`에 위 값을 먼저 넣어야 합니다. 키를 Git에 올리지 않습니다.
+초기 음성은 Realtime, 캐릭터는 study입니다. 기존에 선택한 음성 모드와 캐릭터는 유지합니다.
+
+설정·모델·오디오·서버 인증 검사에 통과하면 음성 서비스를 바로 시작하고 부팅 자동실행을 등록합니다.
+데스크톱 터미널이면 화면도 바로 열립니다. SSH로 설치하면 다음 데스크톱 로그인/재부팅 때 화면이 열립니다.
+부팅 시 자동로그인 및 화면 꺼짐 방지를 설정합니다. 재부팅은 사용자가 준비됐을 때 `sudo reboot`로 실행합니다.
+
+`setup.sh`는 여러 번 실행해도 키·장치 프로필을 덮어쓰지 않습니다. 키 없이 완전 무설정 실행은 불가능합니다.
+패키지/모델만 준비하려면 기존 `bash raspberry_pi/install.sh`를 사용할 수 있습니다.
+화면이 없는 장치의 신규 설치는 `bash raspberry_pi/setup.sh --headless`입니다.
+
+## 기존 Pi 업데이트
+
+이 설치기가 아직 없는 예전 checkout에서는 한 번:
 
 ```bash
-cd raspberry_pi
-bash install.sh
+cd ~/mindmate
+git pull --ff-only origin JHJ
+bash raspberry_pi/setup.sh
 ```
 
-## 2. 환경 변수 설정
-
-설치 후 루트에 생성된 `.env`를 편집합니다.
+그 다음부터:
 
 ```bash
-nano ../.env
+cd ~/mindmate
+bash raspberry_pi/update.sh
 ```
 
-필수 값:
+업데이트는 `JHJ`만 fast-forward로 받고 설치·점검 후 음성 서비스를 재시작합니다.
+대화를 종료하고 화면이 대기 상태가 된 뒤 업데이트하세요. 서비스 재시작은 진행 중 대화 저장을 보장하지 않습니다.
+추적 파일에 로컬 수정이 있으면 중단합니다. 수정본을 별도로 백업하고 차이를 반영한 후 다시 실행하세요.
+`git reset --hard`나 강제 덮어쓰기는 수행하지 않습니다.
+
+기존 마이크/스피커 수정이 `settings/assistant_profile.pi.json`에 있다면 우선
+`settings/assistant_profile.pi.local.json`에 복사해 보관하세요. 설치기는 로컬 프로필이 없을 때만 생성합니다.
+이후 Pi는 로컬 프로필을 우선 읽습니다. `.env`, 로컬 프로필, 모델, 가상환경, 로그는 Git 업데이트 대상이 아닙니다.
+
+## 오디오·화면·음성 선택
 
 ```bash
-OPENAI_API_KEY=...
-MINDMATE_SERVER_URL=http://<server-ip>:8000
-MINDMATE_USER_ID=johangjoo
-MINDMATE_API_KEY=...
-MINDMATE_CHARACTER_ID=study
+bash raspberry_pi/list_audio_devices.sh
+nano settings/assistant_profile.pi.local.json
+bash raspberry_pi/check.sh --network
 ```
 
-`MINDMATE_SERVER_URL`은 라즈베리파이에서 접근 가능한 서버 주소여야 합니다.
-PC에서 서버를 켰다면 `127.0.0.1`이 아니라 PC의 LAN IP를 넣습니다.
+기본 입력/출력은 사용자 세션의 `default`입니다. 장치를 바꾸려면 로컬 JSON의 `input_device`,
+`output_device`에 장치 이름을 넣으세요. 호출어 마이크는 16 kHz 입력을 지원해야 합니다.
+`check.sh`는 장치 열거뿐 아니라 실제 스트림 설정 호환성을 검사합니다.
+`--network`는 사용자 인증 GET과 선택한 TTS의 health GET만 수행하며 대화 생성·추출·DB 재구축은 하지 않습니다.
 
-## 3. 준비 상태 확인
+CosyVoice를 쓰려면 `.env`를 다음처럼 설정하고 `setup.sh`를 다시 실행합니다.
+
+```dotenv
+MINDMATE_OUTPUT_MODE=cosyvoice_tts
+MINDMATE_TTS_SERVER_URL=http://GPU-PC-IP:8765
+```
+
+Pi에서 `127.0.0.1`은 Pi 자신입니다. PC의 TTS/기억 서버 주소로 사용하지 않습니다.
+GPU 서버 설치는 [CosyVoice 안내](../tts_experiments/cosyvoice3/README.md)를 참고하세요.
+
+Wayland DSI 화면 회전이 필요한 경우 `wlr-randr`로 출력 이름을 확인하고 `.env`에 설정합니다.
+예: `MINDMATE_DISPLAY_OUTPUT=DSI-2`, `MINDMATE_DISPLAY_TRANSFORM=90`.
+기존 `kiosk_display/start_kiosk.sh`로 실행하던 labwc 화면은 자동실행 파일을 백업하고 새 화면으로 전환합니다.
+기존 터치 보정과 화면 폴더는 보존합니다. 이미 떠 있는 옛 화면은 닫거나 재로그인하세요.
+
+## 실행 상태와 복구
 
 ```bash
-bash check.sh
+systemctl --user status mindmate-voice.service
+journalctl --user -u mindmate-voice.service -n 60 --no-pager
+systemctl --user restart mindmate-voice.service
 ```
 
-확인 항목:
+화면 주소는 Pi 안의 `http://127.0.0.1:8766/`입니다. 대기 중 캐릭터 선택은 다음 대화에 적용되며,
+대화 중 전환은 이전 캐릭터로 저장한 후 새 캐릭터로 연결합니다.
+수동 실행하려면 서비스를 먼저 중지하고 `bash raspberry_pi/run.sh`를 실행하세요.
+system 서비스 `mindmate-pi.service`와 사용자 음성 서비스가 중복 실행되지 않도록 설치기가 기존 서비스를 전환합니다.
 
-- `.env` 로드 여부
-- `settings/assistant_profile.pi.json` 로드 여부
-- sherpa-onnx wakeword 모델 존재 여부
-- 마이크/스피커 장치 조회 가능 여부
+화면 없는 system 서비스의 상태/로그는 `sudo systemctl status mindmate-pi.service`,
+`journalctl -u mindmate-pi.service -f`로 확인합니다. 이미 키오스크를 설치한 장치를 headless로 바꾸는 경우
+기존 compositor autostart의 `chromium_kiosk.sh` 항목도 제거하세요.
 
-오디오 장치 번호를 확인하려면:
-
-```bash
-bash list_audio_devices.sh
-```
-
-필요하면 `settings/assistant_profile.pi.json`의 `input_device`, `output_device`를 장치 번호나 이름으로 수정합니다.
-
-## 4. 실행
-
-```bash
-bash run.sh
-```
-
-기본 흐름:
-
-1. wakeword `진석` 계열 감지
-2. memory server에서 active character memory pack 조회
-3. OpenAI Realtime 세션 시작
-4. 대화 종료 시 raw session 저장 및 extract 요청
-
-## 5. 업데이트
-
-라즈베리파이에서 최신 `JHJ` 브랜치를 받을 때:
-
-```bash
-git pull origin JHJ
-cd raspberry_pi
-bash install.sh
-```
-
-`install.sh`는 기존 `.env`를 덮어쓰지 않습니다.
-
-## 6. 주의
-
-- 라즈베리파이는 memory server/PostgreSQL을 실행하지 않습니다.
-- 서버가 꺼져 있거나 `MINDMATE_API_KEY`가 틀리면 기억 저장과 조회가 실패합니다.
-- sherpa 한국어 모델은 약 560MB입니다. 첫 설치 때 시간이 걸립니다.
-- Realtime API 사용량은 OpenAI 계정 과금 대상입니다.
+Git 버전 복구 시 개인 설정을 백업한 뒤 대상 커밋을 별도 checkout하여 설치합니다.
+기억 DB는 Pi 설치·업데이트 대상이 아닙니다. PC 서버의 최신 mini 저장 모델은 서버 배포 설정을 따릅니다.
+설치 검사만으로 실제 발화 인식률·스피커 음질·전체 대화 저장 성공을 보장하지 않으므로 장치에서 대화를 확인하세요.

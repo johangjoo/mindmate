@@ -1,0 +1,32 @@
+"""Optional Wayland panel rotation, configured locally in .env."""
+from pathlib import Path
+import shutil
+import subprocess
+import time
+
+from dotenv import dotenv_values
+
+
+def main():
+    values = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
+    output = values.get("MINDMATE_DISPLAY_OUTPUT")
+    transform = values.get("MINDMATE_DISPLAY_TRANSFORM", "normal")
+    if not output:
+        return
+    if transform not in {"normal", "90", "180", "270", "flipped", "flipped-90", "flipped-180", "flipped-270"}:
+        print("[display] Invalid MINDMATE_DISPLAY_TRANSFORM")
+        return
+    if not shutil.which("wlr-randr"):
+        print("[display] Rotation requires wlr-randr and a Wayland desktop")
+        return
+    for _ in range(6):
+        result = subprocess.run(["wlr-randr", "--output", output, "--transform", transform],
+                                capture_output=True, timeout=5)
+        if result.returncode == 0:
+            return
+        time.sleep(1)
+    print("[display] Could not apply panel rotation; check output name with wlr-randr")
+
+
+if __name__ == "__main__":
+    main()

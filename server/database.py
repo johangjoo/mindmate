@@ -41,6 +41,8 @@ def ensure_schema() -> None:
     sql = SCHEMA_PATH.read_text(encoding="utf-8")
     with psycopg.connect(DATABASE_URL, autocommit=True) as conn:
         conn.execute(sql)
+        for migration in sorted((SCHEMA_PATH.parent / "migrations").glob("*.sql")):
+            conn.execute(migration.read_text(encoding="utf-8"))
     if pool.closed:
         pool.open()
 

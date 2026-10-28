@@ -6,7 +6,7 @@ from datetime import datetime
 from pathlib import Path
 
 from audio.sounddevice_io import SoundDeviceAudioIO
-from config import load_config
+from config import AppConfig, load_config, read_bool_env
 from console_session import run_console_session
 from memory_server_client import MemoryServerClient
 from realtime_client import RealtimeClient, RealtimeClientOptions
@@ -15,10 +15,27 @@ from spoken_response import add_spoken_tts_instructions
 from tts_client import CosyVoiceTTSClient
 from tools import TOOL_DEFINITIONS, set_default_location, set_memory_server_config
 from wakeword.factory import create_wakeword_detector
+from ui_bridge import KioskBridge, wait_for_wake
 
 
 async def _main() -> None:
-    config = load_config()
+    ui = KioskBridge(os.getenv("MINDMATE_CHARACTER_ID", "study").strip() or "study")
+    enabled = read_bool_env("MINDMATE_UI_ENABLED", os.getenv("MINDMATE_PROFILE", "pc").lower() == "pi")
+    if enabled:
+        await ui.start()
+        print(f"[display] http://127.0.0.1:{ui.port}")
+    try:
+        await _run(load_config(), ui)
+    except Exception:
+        ui.update(mode="error", notice="음성 프로그램 설정이나 장치 연결을 확인해 주세요.")
+        if enabled:
+            await asyncio.sleep(3)
+        raise
+    finally:
+        await ui.close()
+
+
+async def _run(config: AppConfig, ui: KioskBridge) -> None:
     tts_client: CosyVoiceTTSClient | None = None
     if config.output_mode == "cosyvoice_tts":
         tts_client = CosyVoiceTTSClient(
@@ -42,8 +59,9 @@ async def _main() -> None:
     barge_in_enabled = profile_barge_in_enabled or tts_barge_in_enabled
     if tts_barge_in_enabled and not config.profile.aec_enabled:
         print("[barge-in] TTS interruption enabled without AEC; use a headset to avoid echo.")
-    current_character_id = config.memory_character_id
+    current_character_id = ui.character_id
     pending_text: str | None = None
+    continue_session = False
     memory_server_client = MemoryServerClient(
         base_url=config.memory_server_url,
         user_id=config.memory_user_id,
@@ -65,130 +83,149 @@ async def _main() -> None:
         if await memory_server_client.verify():
             print("[memory] user verified OK")
         else:
-            print("[memory] WARNING: user_id not found on server — memory disabled")
-            memory_server_client = MemoryServerClient(base_url="", user_id="")
+            print("[memory] WARNING: verification failed; will retry at session start")
+            ui.update(notice="기억 서버 연결을 확인해 주세요. 대화 시작 시 다시 연결합니다.")
     else:
         missing = [k for k, v in [("MINDMATE_SERVER_URL", config.memory_server_url), ("MINDMATE_USER_ID", config.memory_user_id), ("MINDMATE_API_KEY", config.memory_api_key)] if not v]
         print(f"[memory] sync disabled — 설정 누락: {', '.join(missing)}")
-    wake_detector = create_wakeword_detector(config)
+        ui.update(notice="기억 서버 설정이 없어 기억을 불러오거나 저장할 수 없습니다.")
+    wake_detector = await asyncio.to_thread(create_wakeword_detector, config)
 
     print(
         f"[idle] waiting for {config.profile.wake_engine}: "
         f"{', '.join(config.profile.wake_phrases)}"
     )
 
-    while True:
-        if pending_text:
-            print(f"[character] continuing with {current_character_id}")
-        else:
-            detected_phrase = await wake_detector.wait_for_wake_phrase()
-            print(f"[wakeword] {detected_phrase}")
+    try:
+        while True:
+            if continue_session:
+                print(f"[character] continuing with {current_character_id}")
+            else:
+                ui.update(mode="idle")
+                detected_phrase = await wait_for_wake(wake_detector, ui)
+                print(f"[wakeword] {detected_phrase}")
+            continue_session = False
+            if requested := ui.take_character_request():
+                ui.activate_character(requested)
+                pending_text = None
+            current_character_id = ui.character_id
+            ui.update(mode="connecting")
 
-        memory_server_client = MemoryServerClient(
-            base_url=config.memory_server_url,
-            user_id=config.memory_user_id,
-            api_key=config.memory_api_key,
-            character_id=current_character_id,
-        )
-        set_memory_server_config(
-            base_url=config.memory_server_url,
-            user_id=config.memory_user_id,
-            api_key=config.memory_api_key,
-            character_id=current_character_id,
-        )
+            memory_server_client = MemoryServerClient(
+                base_url=config.memory_server_url,
+                user_id=config.memory_user_id,
+                api_key=config.memory_api_key,
+                character_id=current_character_id,
+            )
+            set_memory_server_config(
+                base_url=config.memory_server_url,
+                user_id=config.memory_user_id,
+                api_key=config.memory_api_key,
+                character_id=current_character_id,
+            )
 
-        # 세션 시작 전에 active character memory pack을 가져와 instructions를 동적으로 생성한다.
-        context = None
-        if memory_server_client.enabled:
-            try:
-                context = await memory_server_client.get_memory_pack()
-            except Exception as exc:
-                print(f"[memory] memory pack fetch failed, using fallback instructions: {exc}")
+            # 세션 시작 전에 active character memory pack을 가져와 instructions를 동적으로 생성한다.
+            context = None
+            if memory_server_client.enabled:
+                try:
+                    context = await memory_server_client.get_memory_pack()
+                    ui.update(notice="" if context else "기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
+                except Exception as exc:
+                    print(f"[memory] memory pack fetch failed, using fallback instructions: {exc}")
+                    ui.update(notice="기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
 
-        instructions, user_location = build_instructions(
-            context,
-            fallback_instructions=config.profile.instructions,
-        )
-        if config.output_mode == "cosyvoice_tts":
-            instructions = add_spoken_tts_instructions(instructions)
-        prompt_log_path = write_realtime_prompt_log(
-            profile_name=config.profile_name,
-            model=config.model,
-            voice=config.profile.voice,
-            user_id=config.memory_user_id,
-            character_id=current_character_id,
-            server_url=config.memory_server_url,
-            instructions=instructions,
-        )
-        if prompt_log_path:
-            print(f"[prompt] saved -> {prompt_log_path}")
-
-        if user_location:
-            set_default_location(user_location)
-
-        client = RealtimeClient(
-            RealtimeClientOptions(
-                api_key=config.api_key,
+            instructions, user_location = build_instructions(
+                context,
+                fallback_instructions=config.profile.instructions,
+            )
+            if config.output_mode == "cosyvoice_tts":
+                instructions = add_spoken_tts_instructions(instructions)
+            prompt_log_path = write_realtime_prompt_log(
+                profile_name=config.profile_name,
                 model=config.model,
                 voice=config.profile.voice,
+                user_id=config.memory_user_id,
+                character_id=current_character_id,
+                server_url=config.memory_server_url,
                 instructions=instructions,
-                language=config.profile.language,
-                transcription_prompt=config.profile.transcription_prompt,
-                barge_in_enabled=barge_in_enabled,
-                vad_threshold=config.profile.vad_threshold,
-                vad_prefix_padding_ms=config.profile.vad_prefix_padding_ms,
-                vad_silence_duration_ms=config.profile.vad_silence_duration_ms,
-                transcribe_model=config.transcribe_model,
-                reasoning_effort=config.reasoning_effort,
-                tools=tuple(TOOL_DEFINITIONS),
-                output_modality=(
-                    "text" if config.output_mode == "cosyvoice_tts" else "audio"
-                ),
             )
-        )
-        audio_io = SoundDeviceAudioIO(
-            sample_rate=config.profile.sample_rate,
-            chunk_ms=config.profile.chunk_ms,
-            input_device=config.profile.input_device,
-            output_device=config.profile.output_device,
-        )
+            if prompt_log_path:
+                print(f"[prompt] saved -> {prompt_log_path}")
 
-        reason, transcript, requested_character_id, replay_text = await run_console_session(
-            client,
-            audio_io,
-            idle_timeout_seconds=config.profile.awake_idle_seconds,
-            barge_in_enabled=barge_in_enabled,
-            character_id=current_character_id,
-            memory_server_client=memory_server_client,
-            initial_text=pending_text,
-            tts_client=tts_client,
-            tts_max_chars=config.tts_max_chars,
-        )
-        pending_text = None
+            if user_location:
+                set_default_location(user_location)
 
-        if memory_server_client.enabled and transcript:
-            try:
-                await memory_server_client.save_session(transcript, extract=True)
-                print("[memory] session saved and extraction requested")
-            except Exception as exc:
-                print(f"[memory] session save/extract failed: {exc}")
+            client = RealtimeClient(
+                RealtimeClientOptions(
+                    api_key=config.api_key,
+                    model=config.model,
+                    voice=config.profile.voice,
+                    instructions=instructions,
+                    language=config.profile.language,
+                    transcription_prompt=config.profile.transcription_prompt,
+                    barge_in_enabled=barge_in_enabled,
+                    vad_threshold=config.profile.vad_threshold,
+                    vad_prefix_padding_ms=config.profile.vad_prefix_padding_ms,
+                    vad_silence_duration_ms=config.profile.vad_silence_duration_ms,
+                    transcribe_model=config.transcribe_model,
+                    reasoning_effort=config.reasoning_effort,
+                    tools=tuple(TOOL_DEFINITIONS),
+                    output_modality=(
+                        "text" if config.output_mode == "cosyvoice_tts" else "audio"
+                    ),
+                )
+            )
+            audio_io = SoundDeviceAudioIO(
+                sample_rate=config.profile.sample_rate,
+                chunk_ms=config.profile.chunk_ms,
+                input_device=config.profile.input_device,
+                output_device=config.profile.output_device,
+            )
 
-        if reason == "switch" and requested_character_id:
-            current_character_id = requested_character_id
-            pending_text = replay_text or turns_to_text(transcript)
-            print(f"[character] switched -> {current_character_id}")
-            await asyncio.sleep(0.2)
-            continue
+            reason, transcript, requested_character_id, replay_text = await run_console_session(
+                client,
+                audio_io,
+                idle_timeout_seconds=config.profile.awake_idle_seconds,
+                barge_in_enabled=barge_in_enabled,
+                character_id=current_character_id,
+                memory_server_client=memory_server_client,
+                initial_text=pending_text,
+                tts_client=tts_client,
+                tts_max_chars=config.tts_max_chars,
+                ui=ui,
+            )
+            pending_text = None
 
-        if reason == "exit":
-            break
+            if memory_server_client.enabled and transcript:
+                ui.update(mode="saving")
+                try:
+                    await memory_server_client.save_session(transcript, extract=True)
+                    print("[memory] session saved and extraction requested")
+                except Exception as exc:
+                    print(f"[memory] session save/extract failed: {exc}")
+                    ui.update(notice="대화 저장 또는 기억 추출을 완료하지 못했습니다. 로그를 확인해 주세요.")
 
-        await asyncio.sleep(0.8)
+            if reason == "switch" and requested_character_id:
+                current_character_id = requested_character_id
+                ui.activate_character(current_character_id)
+                # Touch switches return an empty string: don't replay private dialogue.
+                pending_text = replay_text if replay_text is not None else turns_to_text(transcript)
+                continue_session = True
+                print(f"[character] switched -> {current_character_id}")
+                await asyncio.sleep(0.2)
+                continue
 
-        print(
-            f"[idle] waiting for {config.profile.wake_engine}: "
-            f"{', '.join(config.profile.wake_phrases)}"
-        )
+            if reason == "exit":
+                break
+
+            await asyncio.sleep(0.8)
+
+            print(
+                f"[idle] waiting for {config.profile.wake_engine}: "
+                f"{', '.join(config.profile.wake_phrases)}"
+            )
+    finally:
+        wake_detector.close()
 
 
 def turns_to_text(turns: list[dict[str, str]]) -> str:

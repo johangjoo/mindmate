@@ -3,6 +3,8 @@
 !.env.example
 !.env.pi.example
 .venv/
+.venv-pi/
+settings/assistant_profile.pi.local.json
 __pycache__/
 *.pyc
 node_modules/
@@ -45,9 +47,14 @@ logs/
 /tmp/
 /output/
 /tts_test_program/
-/docs/*.docx
-/docs/*.pdf
-/docs/*.pptx
+/docs/**/*.docx
+/docs/**/*.pdf
+/docs/**/*.pptx
+# Historical local research text and presentation images
+/docs/기억/이전연구/
+/docs/기억/논문자료/
+/docs/기억/발표자료/
+/docs/전체발표/이전발표/
 *.pt
 *.pth
 *.ckpt

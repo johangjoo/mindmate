@@ -1,5 +1,7 @@
 -- MindMate 장기기억 스키마 (PostgreSQL + pgvector)
 -- 멱등: 서버 startup(ensure_schema)과 docker init 양쪽에서 안전하게 재실행 가능.
+-- 미래 일정 테이블은 migrations/001_future_tasks.sql에서 추가한다.
+-- ensure_schema와 docker init은 이 파일 다음에 해당 마이그레이션을 실행한다.
 
 CREATE EXTENSION IF NOT EXISTS vector;
 

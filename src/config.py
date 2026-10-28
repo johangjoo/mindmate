@@ -158,6 +158,9 @@ def resolve_assistant_profile_path() -> tuple[str, Path]:
         return "default", DEFAULT_ASSISTANT_PROFILE_PATH
 
     candidate = SETTINGS_DIR / f"assistant_profile.{profile_name}.json"
+    # Device-specific Pi settings survive git updates; PC behavior is unchanged.
+    if profile_name == "pi" and (SETTINGS_DIR / "assistant_profile.pi.local.json").is_file():
+        candidate = SETTINGS_DIR / "assistant_profile.pi.local.json"
     if not candidate.exists():
         raise RuntimeError(f"No assistant profile matched MINDMATE_PROFILE={profile_name!r}: {candidate}")
     return profile_name, candidate

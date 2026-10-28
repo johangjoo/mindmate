@@ -16,6 +16,12 @@ else
 fi
 USER_NAME="$(whoami)"
 KIOSK_SH="$SCRIPT_DIR/chromium_kiosk.sh"
+if [ "$(id -u)" = 0 ]; then
+  echo "[error] Run without sudo, as the desktop user."
+  exit 1
+fi
+case "$ROOT" in *[[:space:]%]*) echo "[error] Install path must not contain whitespace or %."; exit 1;; esac
+systemctl --user show-environment >/dev/null
 
 echo "== MindMate 부팅 자동실행 설치 =="
 echo "  repo root : $ROOT"
@@ -50,10 +56,13 @@ Type=simple
 WorkingDirectory=$ROOT
 EnvironmentFile=$ROOT/.env
 Environment=MINDMATE_PROFILE=pi
+Environment=PYTHONUNBUFFERED=1
 Environment=PYTHONPATH=$ROOT:$ROOT/src
 ExecStart=$ROOT/.venv-pi/bin/python $ROOT/src/main.py
 Restart=on-failure
 RestartSec=5
+KillSignal=SIGINT
+TimeoutStopSec=960
 
 [Install]
 WantedBy=default.target
@@ -63,12 +72,20 @@ systemctl --user daemon-reload
 systemctl --user enable mindmate-voice.service
 echo "[ok] mindmate-voice.service (user) 등록"
 
+# 이전 시스템 서비스와 함께 실행하면 두 프로세스가 마이크/8766을 점유한다.
+if systemctl is-enabled --quiet mindmate-pi.service 2>/dev/null || systemctl is-active --quiet mindmate-pi.service 2>/dev/null; then
+  sudo systemctl disable --now mindmate-pi.service
+  echo "[ok] 이전 mindmate-pi.service를 사용자 서비스로 전환"
+fi
+
 # 로그인 전에도 사용자 서비스가 부팅 시 시작되도록 linger 허용
 sudo loginctl enable-linger "$USER_NAME" || true
 
 # ── 2) 화면 앱: Chromium 키오스크 autostart (컴포지터 자동 감지) ──
 COMPOSITOR="xdg"
-if pgrep -x wayfire >/dev/null 2>&1 || [ -f "$HOME/.config/wayfire.ini" ] || command -v wayfire >/dev/null 2>&1; then
+if pgrep -x labwc >/dev/null 2>&1; then
+  COMPOSITOR="labwc"
+elif pgrep -x wayfire >/dev/null 2>&1; then
   COMPOSITOR="wayfire"
 elif pgrep -x labwc >/dev/null 2>&1 || [ -d "$HOME/.config/labwc" ] || command -v labwc >/dev/null 2>&1; then
   COMPOSITOR="labwc"
@@ -93,7 +110,10 @@ case "$COMPOSITOR" in
     TARGET="$HOME/.config/labwc/autostart"
     mkdir -p "$(dirname "$TARGET")"
     touch "$TARGET"
+    cp -p "$TARGET" "$TARGET.mindmate-backup-$(date +%Y%m%d%H%M%S)"
     sed -i '\#chromium_kiosk.sh#d' "$TARGET"
+    # Migrate the original standalone MindMate display, preserving its files.
+    sed -i '\#kiosk_display/start_kiosk.sh#d' "$TARGET"
     echo "$KIOSK_SH &" >> "$TARGET"
     chmod +x "$TARGET" || true
     ;;

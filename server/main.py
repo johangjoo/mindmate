@@ -24,7 +24,7 @@ from server.database import ensure_schema, get_conn, ping_database, pool
 from server.memory import (
     MemoryConfigError,
     build_memory_block,
-    extract_facts,
+    extract_session_memories,
     extract_facts_bulk,
     reflect,
     retrieve,
@@ -33,6 +33,10 @@ from server.memory import (
     store_facts,
 )
 from server.memory_policy import apply_memory_policy
+from server import memory as memory_config
+from server import memory_writer
+from server.memory_lifecycle import server_today
+from server.future_tasks import FutureTaskResponse, list_future_tasks, store_future_tasks
 from server.schemas import (
     ExtractResult,
     FactResponse,
@@ -127,6 +131,18 @@ def require_api_key(
 )
 def health() -> dict[str, str]:
     return {"status": "ok"}
+
+
+@app.get("/health/memory", tags=["health"], summary="현재 기억 저장 모델 설정")
+def health_memory() -> dict:
+    mini = memory_writer.is_mini(memory_config.MODEL_EXTRACTION)
+    return {
+        "model": memory_config.MODEL_EXTRACTION,
+        "prompt_version": memory_writer.PROMPT_VERSION if mini else "legacy",
+        "save_policy": "per_session",
+        "maintenance_model": memory_config.MODEL_MAINTENANCE,
+        **(memory_writer.settings() if mini else {}),
+    }
 
 
 @app.get(
@@ -252,7 +268,7 @@ def create_session(
     require_user_profile(user_id)
     turns = [turn.model_dump() for turn in payload.turns]
     raw_text = "\n".join(f"{turn['role']}: {turn['text']}" for turn in turns)
-    session_date = payload.session_date or date.today()
+    session_date = payload.session_date or server_today()
     with get_conn() as conn:
         row = conn.execute(
             """
@@ -333,6 +349,7 @@ def list_facts(
     description=(
         "지정한 원본 세션의 `raw_text`에서 장기기억 사실을 LLM으로 추출하고, "
         "각 사실에 대해 Mem0식으로 ADD/UPDATE/NOOP/CONFLICT를 판단해 `memory_facts`에 반영합니다. "
+        "같은 LLM 요청에서 미래 일정도 추출해 `future_tasks`에 날짜/시/분을 추가 저장합니다. "
         "UPDATE/CONFLICT면 기존 사실의 `valid_until`을 오늘로 만료시키고 새 사실을 추가하며, "
         "NOOP은 스킵합니다. `OPENAI_API_KEY`가 필요합니다."
     ),
@@ -346,7 +363,7 @@ def extract_session(
     with get_conn() as conn:
         session = conn.execute(
             """
-            SELECT session_id, character_id, session_date, raw_text
+            SELECT session_id, character_id, session_date, raw_text, transcript
             FROM raw_sessions WHERE session_id = %s AND user_id = %s
             """,
             (session_id, user_id),
@@ -354,12 +371,15 @@ def extract_session(
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found.")
     try:
-        facts = extract_facts(
-            session["raw_text"],
+        facts, task_candidates = extract_session_memories(
+            session["transcript"] or [],
             session["session_date"],
             active_character_id=session.get("character_id"),
         )
         with get_conn() as conn:
+            # Serialize retries for this session so the task upserts share one transaction.
+            conn.execute("SELECT session_id FROM raw_sessions WHERE session_id = %s AND user_id = %s FOR UPDATE",
+                         (session_id, user_id))
             results = store_facts(
                 conn,
                 user_id,
@@ -367,6 +387,10 @@ def extract_session(
                 session["session_date"],
                 facts,
                 active_character_id=session.get("character_id"),
+            )
+            future_result = store_future_tasks(
+                conn, user_id, session_id, session.get("character_id"),
+                task_candidates, session["transcript"] or [],
             )
             updated_memory_sections = refresh_memory_sections_after_fact_update(
                 conn,
@@ -377,6 +401,8 @@ def extract_session(
             )
     except MemoryConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=502, detail="Invalid memory/task extraction response.") from exc
     except OpenAIError as exc:
         raise HTTPException(status_code=502, detail=f"OpenAI 호출 실패: {exc}") from exc
 
@@ -394,9 +420,33 @@ def extract_session(
     return {
         "decisions": decisions,
         "counts": counts,
+        "future_tasks": future_result["tasks"],
+        "future_tasks_skipped": future_result["skipped"],
         "updated_memory_sections": updated_memory_sections,
         "updated_prompt_caches": updated_memory_sections,
     }
+
+
+@app.get(
+    "/users/{user_id}/future-tasks",
+    tags=["memory"], summary="미래 일정/알람 후보 조회", response_model=list[FutureTaskResponse],
+)
+def get_future_tasks(
+    user_id: str,
+    task_date: date | None = None,
+    ready_only: bool = False,
+    character_id: Literal["study", "cooking"] | None = None,
+    limit: int = Query(default=100, ge=1, le=500),
+    _: None = Depends(require_api_key),
+) -> list[dict[str, Any]]:
+    """pending 일정을 반환한다. ready_only는 날짜와 시각이 확정된 행만 선택한다.
+
+    알람 실행기는 scheduled_at을 기준으로 별도로 만기 판단해야 한다.
+    미처리된 지난 일정도 반환하여 재시작 후 누락 여부를 판단할 수 있게 한다.
+    """
+    with get_conn() as conn:
+        return list_future_tasks(conn, user_id, task_date=task_date, ready_only=ready_only,
+                                 character_id=character_id, limit=limit)
 
 
 @app.post(

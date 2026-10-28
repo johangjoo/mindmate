@@ -1,18 +1,9 @@
-/* Mindmate 터치 디스플레이 앱 — 스프라이트 상태전환 + 캐릭터 전환
- *
- * 상태 모델:
- *   mode : "idle" | "speaking"   (지금은 데모 버튼, 나중에 음성 클라이언트가 제어)
- *   현재 캐릭터는 window.CHARACTERS.characters[currentIndex]
- *
- * 스프라이트 전환:
- *   idle    → 평소엔 idle, 2~5초마다 잠깐 blink 로 깜빡임
- *   speaking→ talk 프레임(talk1/talk2)을 번갈아 교체해 입 움직임
- *
- * 나중에 음성 클라이언트(WebSocket) 연동은 맨 아래 window.MindmateUI 만 호출하면 됨.
- */
+/* Kiosk view: voice runtime snapshots are the source of truth. */
 (function () {
   "use strict";
 
+  var demo = new URLSearchParams(window.location.search).get("demo") === "1";
+  var connected = false;
   var chars = (window.CHARACTERS && window.CHARACTERS.characters) || [];
   var el = {
     sprite: document.getElementById("sprite"),
@@ -20,6 +11,8 @@
     statusText: document.getElementById("statusText"),
     switcher: document.getElementById("switcher"),
     demoTalk: document.getElementById("demoTalk"),
+    connection: document.getElementById("connectionText"),
+    notice: document.getElementById("noticeText"),
   };
 
   var currentIndex = 0;
@@ -120,8 +113,6 @@
 
     updateSwitcherActive();
 
-    // 활성 캐릭터를 백엔드에 통지 (연결 직전까지 stub — 실제 서버 호출은 아직 안 함)
-    Backend.setActiveCharacter(ch.id);
 
     if (wasSpeaking) {
       startSpeaking();
@@ -149,7 +140,7 @@
       btn.appendChild(chip);
       btn.appendChild(label);
       btn.addEventListener("click", function () {
-        selectCharacter(i);
+        requestCharacter(ch.id);
       });
       el.switcher.appendChild(btn);
     });
@@ -162,50 +153,90 @@
     });
   }
 
-  // ── 백엔드 연동 (연결 직전까지만: 실제 서버/음성 클라이언트 호출은 아직 안 함) ──
-  // 캐릭터를 바꾸면 음성 클라이언트/메모리 서버에 "지금 활성 캐릭터"를 알려야 한다.
-  // 실제 연결 시 아래 TODO 두 곳만 채우면 끝난다. character_id 는 서버와 동일(study/cooking).
-  var Backend = {
-    voiceClientWsUrl: "ws://127.0.0.1:8765", // 음성 클라이언트(같은 Pi)가 띄울 로컬 WS (예정)
-    userId: null,                             // TODO(연결): .env/설정에서 주입 (MINDMATE_USER_ID)
-    ws: null,                                 // TODO(연결): new WebSocket(voiceClientWsUrl)
-    activeCharacterId: null,
-
-    // 활성 캐릭터를 백엔드에 통지 (지금은 stub — 상태만 저장하고 로그)
-    setActiveCharacter: function (characterId) {
-      this.activeCharacterId = characterId;
-      // TODO(연결): 음성 클라이언트에 전송 → 다음 Realtime 세션이 이 캐릭터로 열림
-      //   if (this.ws && this.ws.readyState === 1) {
-      //     this.ws.send(JSON.stringify({ type: "set_character", character_id: characterId }));
-      //   }
-      // 음성 클라이언트는 이 값으로 서버 memory-pack 요청:
-      //   GET /users/{userId}/characters/{characterId}/memory-pack
-      console.log("[backend stub] active character =", characterId, "(서버 미연결)");
-    }
+  var labels = {
+    idle: "호출어 대기", connecting: "연결 중", listening: "듣는 중",
+    thinking: "응답 준비 중", speaking: "말하는 중", saving: "기억 저장 중",
+    error: "연결 확인 필요"
   };
+  var ws = null;
+  var retryDelay = 500;
 
-  // ── 공개 API: 나중에 음성 클라이언트(WebSocket)가 호출 ──
-  // 예) 서버에서 {type:"state", mode:"speaking"} 수신 → MindmateUI.setSpeaking(true)
-  window.MindmateUI = {
-    setSpeaking: function (on) {
-      if (on) startSpeaking();
-      else stopSpeaking();
-    },
-    setStatus: function (text) {
-      el.statusText.textContent = text;
-    },
-    selectCharacterById: function (id) {
-      for (var i = 0; i < chars.length; i++) {
-        if (chars[i].id === id) {
-          selectCharacter(i);
-          return true;
-        }
+  function selectById(id) {
+    for (var i = 0; i < chars.length; i++) {
+      if (chars[i].id === id) {
+        if (i !== currentIndex) selectCharacter(i);
+        return true;
       }
-      return false;
-    },
+    }
+    return false;
+  }
+
+  function requestCharacter(id) {
+    if (demo) return selectById(id);
+    if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return false;
+    ws.send(JSON.stringify({ type: "set_character", character_id: id }));
+    return true;
+  }
+
+  function setConnected(on) {
+    connected = on;
+    el.connection.textContent = demo ? "화면 미리보기" : (on ? "연결됨" : "다시 연결 중");
+    el.switcher.querySelectorAll("button").forEach(function (button) {
+      button.disabled = !on && !demo;
+    });
+    if (!on && !demo) {
+      stopSpeaking();
+      el.statusText.textContent = "음성 프로그램 대기";
+      el.notice.textContent = "음성 프로그램에 연결되면 자동으로 시작합니다.";
+    }
+  }
+
+  function applyState(state) {
+    if (!selectById(state.character_id)) return;
+    if (state.mode === "speaking") startSpeaking();
+    else stopSpeaking();
+    el.statusText.textContent = labels[state.mode] || "대기 중";
+    el.notice.textContent = state.pending_character_id ? "캐릭터를 전환하고 있습니다…" : (state.notice || "");
+    el.switcher.querySelectorAll("button").forEach(function (button, i) {
+      button.classList.toggle("pending", chars[i].id === state.pending_character_id);
+      button.setAttribute("aria-pressed", String(chars[i].id === state.character_id));
+    });
+  }
+
+  function connect() {
+    if (window.location.protocol === "file:") {
+      el.notice.textContent = "음성 연결은 http://127.0.0.1:8766 에서 열어 주세요.";
+      return;
+    }
+    var socket = new WebSocket("ws://" + window.location.host + "/ws");
+    ws = socket;
+    socket.onmessage = function (event) {
+      if (ws !== socket) return;
+      var state;
+      try { state = JSON.parse(event.data); } catch (_) { return; }
+      if (state.type === "state") {
+        retryDelay = 500;
+        setConnected(true);
+        applyState(state);
+      } else if (state.type === "error") {
+        el.notice.textContent = state.message;
+      }
+    };
+    socket.onerror = function () { socket.close(); };
+    socket.onclose = function () {
+      if (ws !== socket) return;
+      setConnected(false);
+      setTimeout(connect, retryDelay);
+      retryDelay = Math.min(5000, retryDelay * 2);
+    };
+  }
+
+  // Commands go through the voice runtime; server snapshots never echo commands.
+  window.MindmateUI = {
+    selectCharacterById: requestCharacter,
     getState: function () {
-      return { mode: mode, characterId: currentChar() ? currentChar().id : null };
-    },
+      return { mode: mode, characterId: currentChar().id, connected: connected, demo: demo };
+    }
   };
 
   // ── 데모 버튼(임시): 음성 연동 전 말하기 애니메이션 확인용 ──
@@ -224,8 +255,12 @@
     }
     preload();
     buildSwitcher();
-    wireDemo();
+    el.demoTalk.hidden = !demo;
+    if (demo) wireDemo();
     selectCharacter(0);
+    setConnected(false);
+    if (demo) el.statusText.textContent = "대기 중";
+    else connect();
   }
 
   init();

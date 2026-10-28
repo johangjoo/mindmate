@@ -49,3 +49,8 @@ GET /health의 status=ready 이후 POST /v1/tts를 사용한다.
 - [REALTIME_INTEGRATION.md](REALTIME_INTEGRATION.md): 연동 흐름.
 
 CosyVoice 모델의 스트리밍 지원과 MindMate 전체 응답 지연은 다르다. 현재 클라이언트는 완성된 응답 텍스트를 받은 뒤 TTS 요청을 시작한다.
+
+MindMate 클라이언트는 한국어 숫자를 합성 전에 한글 발음으로 변환한다(`src/korean_numbers.py`).
+예: `2026년 → 이천이십육년`. 기본 CosyVoice 전처리가 한국어의 숫자도 영어로 변환할 수 있기 때문이다.
+이 처리는 `/v1/tts` 서버 자체가 아닌 클라이언트의 `prepare_spoken_tts_text()`에 적용되므로,
+외부에서 API를 직접 호출할 때는 원하는 한국어 발음으로 숫자를 풀어 써야 한다.
