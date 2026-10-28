@@ -6,6 +6,7 @@
 - PC 터널을 재시작하고 Pi에서 개인 study_voice를 합성·sounddevice 재생했다(5.88초, 재생 완료 반환 확인; 청취 평가는 사용자 확인 필요).
 - 로그인 바로가기만 쓰던 실행을 현재 Windows 사용자/Interactive/Limited의 `MindMate Pi TTS Bridge` 작업으로 전환했다. 로그온 및 1분 반복 시작, IgnoreNew(실행 중 중복 없음), 실행 시간 제한 없음, 배터리 허용, 실패 재시작 1분/999회. 실패 재시작 옵션만으로는 강제 종료 테스트에서 복구되지 않아 반복 시작을 추가했다. 기존 SSH 연결 단절은 도우미 내부에서 5초 후 재접속한다.
 - 기존 Startup 바로가기는 `%LOCALAPPDATA%/MindMate/MindMate Pi TTS.before-task.lnk`로 백업 후 제거. 작업 XML도 같은 폴더에 `pi-tts-task.xml`로 보관했다. 중지 유지가 필요하면 작업을 Disable해야 하며, 단순 Stop은 다음 반복 시 다시 시작한다. PC 로그인 및 CosyVoice 서버가 켜져 있어야 개인 음성을 사용할 수 있다.
+- 복구 검증: 18:45 KST 작업을 중지한 뒤 다음 반복 트리거로 새 pythonw 프로세스가 자동 실행됨을 확인했다. 남아 있던 이전 SSH를 정리한 후 새 도우미의 재접속으로 Pi TTS health ready 확인. 최신 코드를 Pi에 적용하고 idle에서 서비스 재시작, active/재시작 0/notice 빈 값 확인.
 - 도우미 로그에 시간/PID/예외를 남기고 SSH stderr 디코딩 실패로 종료되지 않도록 보완했다. 음성 재생 성공 시 기존 TTS 오류 알림만 지우도록 클라이언트를 수정했다. 화면/세션 연동 13개 테스트 통과, 도우미 컴파일 확인.
 
 ## 2026-10-28 Realtime2 일상 대화 말투 적용
