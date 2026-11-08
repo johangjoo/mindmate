@@ -107,6 +107,7 @@ vector search까지 바로 실험하려면 OpenAI key 설정 후 `--embed`를 �
 | `POST` | `/users/{user_id}/extract-all` | 전체 session bulk fact 추출 |
 | `GET` | `/users/{user_id}/facts` | memory fact 조회 |
 | `GET` | `/users/{user_id}/facts/search` | embedding 기반 fact 검색 |
+| `DELETE` | `/users/{user_id}/facts/{memory_id}` | fact 1건 영구 삭제 + 영향 섹션 캐시 재구성 |
 | `POST` | `/users/{user_id}/recall-detail` | MAP 필터를 적용한 function calling용 상세 기억 검색 |
 | `POST` | `/users/{user_id}/reflect` | reflection 생성 |
 | `GET` | `/users/{user_id}/reflections` | reflection 조회 |

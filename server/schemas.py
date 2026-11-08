@@ -225,6 +225,13 @@ class FactResponse(BaseModel):
     created_at: str = Field(description="생성 시각. ISO 8601. (`created_at`)")
 
 
+class FactDeleteResponse(BaseModel):
+    deleted: FactResponse = Field(description="삭제된 사실의 삭제 직전 값. (`deleted`)")
+    updated_memory_sections: list[str] = Field(
+        description="삭제 후 다시 구성한 기억 섹션 캐시 키 목록. (`updated_memory_sections`)"
+    )
+
+
 class ExtractDecision(BaseModel):
     """fact 추출 결과 + Mem0식 업데이트 의사결정."""
 

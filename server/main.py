@@ -39,6 +39,7 @@ from server.memory_lifecycle import server_today
 from server.future_tasks import FutureTaskResponse, list_future_tasks, store_future_tasks
 from server.schemas import (
     ExtractResult,
+    FactDeleteResponse,
     FactResponse,
     FactSearchResult,
     CharacterMemoryPackResponse,
@@ -82,6 +83,14 @@ TEST_USER_FILE = BASE_DIR / "fixtures" / "test_user.json"
 USER_COLUMNS = (
     "user_id, user_name, age, birth_date, persona, robot_name, "
     "job, living_info, location, habit, api_key, created_at"
+)
+FACT_COLUMNS = (
+    "memory_id, external_id, user_id, content, summary_for_prompt, "
+    "memory_type, scope, owner_character_id, domain_tags, importance, "
+    "event_time, valid_until, validity_status, confidence, sensitivity, "
+    "conflict_group_id, selection_status, selection_score, "
+    "selected_count, selection_miss_count, last_selected_at, "
+    "last_reviewed_at, parked_reason, source_session_id, created_at"
 )
 
 
@@ -328,18 +337,51 @@ def list_facts(
     with get_conn() as conn:
         rows = conn.execute(
             f"""
-            SELECT memory_id, external_id, user_id, content, summary_for_prompt,
-                   memory_type, scope, owner_character_id, domain_tags, importance,
-                   event_time, valid_until, validity_status, confidence, sensitivity,
-                   conflict_group_id, selection_status, selection_score,
-                   selected_count, selection_miss_count, last_selected_at,
-                   last_reviewed_at, parked_reason, source_session_id, created_at
+            SELECT {FACT_COLUMNS}
             FROM memory_facts {where}
             ORDER BY memory_id
             """,
             (user_id,),
         ).fetchall()
     return [serialize_fact(row) for row in rows]
+
+
+@app.delete(
+    "/users/{user_id}/facts/{memory_id}",
+    tags=["memory"],
+    summary="사실 1건 삭제",
+    description=(
+        "`memory_id`로 지정한 사용자의 장기기억 사실 1건을 `memory_facts`에서 영구 삭제합니다. "
+        "다른 사용자의 사실은 삭제할 수 없습니다. 같은 트랜잭션에서 영향받은 기억 섹션 캐시를 "
+        "다시 구성하므로 다음 memory-pack에는 삭제된 내용이 포함되지 않습니다. "
+        "raw_sessions 원문과 이미 만들어진 reflections는 변경하지 않습니다."
+    ),
+    response_description="삭제된 사실과 다시 구성한 섹션 목록",
+    response_model=FactDeleteResponse,
+)
+def delete_fact(
+    user_id: str,
+    memory_id: int,
+    _: None = Depends(require_api_key),
+) -> dict[str, Any]:
+    require_user_profile(user_id)
+    with get_conn() as conn:
+        row = conn.execute(
+            f"""
+            DELETE FROM memory_facts
+            WHERE user_id = %s AND memory_id = %s
+            RETURNING {FACT_COLUMNS}
+            """,
+            (user_id, memory_id),
+        ).fetchone()
+        if row is None:
+            raise HTTPException(status_code=404, detail="Fact not found.")
+        updated_memory_sections = refresh_memory_sections_after_fact_update(
+            conn,
+            user_id=user_id,
+            results=[{"fact": row}],
+        )
+    return {"deleted": serialize_fact(row), "updated_memory_sections": updated_memory_sections}
 
 
 @app.post(
