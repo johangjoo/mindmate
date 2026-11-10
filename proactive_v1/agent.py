@@ -54,6 +54,10 @@ class ProactiveAgent:
         self._refresh_lock = threading.Lock()
         self._last_refresh: datetime | None = None
         self.last_memory_error: str | None = None
+        # 상시 실행 호스트만 켠다. 같은 WAIT/IGNORE(행동·사유·후보·예측)가 이어지면 DB에 다시 쓰지 않고
+        # 직전 기록 ID를 돌려준다. 기존 연구/데모 경로의 tick별 기록은 기본값 False로 유지한다.
+        self.dedup_wait_records = False
+        self._last_wait: tuple[tuple, str] | None = None
         self.companion = None  # Visual Intent 실사용에서만 주입한다. 기존 경로는 허락 정책을 유지한다.
         self.dialogue = None
         self.permission = PermissionManager(store, clock, self.settings)
@@ -146,6 +150,7 @@ class ProactiveAgent:
         # 외부 출력 함수가 다른 thread의 ACK를 기다릴 수 있으므로 Agent lock 밖에서 실행한다.
         receipt = self._deliver(result)
         with self._lock:
+            self._last_wait = None  # 출력 시도 뒤의 첫 보류는 다시 기록한다.
             self.logger.finish_delivery(result.output_id, receipt.status, detail=receipt.detail, at=self.clock.now())
             self.permission.on_delivery(result.output_id)
             record = self.logger.get(result.output_id)
@@ -209,15 +214,23 @@ class ProactiveAgent:
             else:
                 assert candidate is not None
                 return self._request_output(DecisionAction.ASK_PERMISSION, candidate, features, prediction)
-            decision_id = uuid4().hex
-            record = self._record(decision_id, features, prediction, action, candidate, reason)
-            self.logger.log(record)
+            decision_id = self._log_hold(action, features, prediction, candidate, reason)
             return DecisionResult(decision_id, action, candidate.candidate_id if candidate else None, prediction, reason)
+
+    def _log_hold(self, action: DecisionAction, features: InterruptibilityFeatures, prediction: Prediction,
+                  candidate: InterventionCandidate | None, reason: str, probe_id: str | None = None) -> str:
+        """보류 판단을 기록하고 ID를 반환한다. 중복 제거가 켜져 있으면 같은 상태는 한 번만 쓴다."""
+        key = (action.value, reason, candidate.candidate_id if candidate else None, probe_id, prediction.value.value)
+        if self.dedup_wait_records and self._last_wait and self._last_wait[0] == key:
+            return self._last_wait[1]
+        decision_id = uuid4().hex
+        self.logger.log(self._record(decision_id, features, prediction, action, candidate, reason, probe_id=probe_id))
+        self._last_wait = (key, decision_id)
+        return decision_id
 
     def _wait(self, candidate: InterventionCandidate | None, features: InterruptibilityFeatures,
               prediction: Prediction, reason: str, probe_id: str | None = None) -> DecisionResult:
-        decision_id = uuid4().hex
-        self.logger.log(self._record(decision_id, features, prediction, DecisionAction.WAIT, candidate, reason, probe_id=probe_id))
+        decision_id = self._log_hold(DecisionAction.WAIT, features, prediction, candidate, reason, probe_id)
         return DecisionResult(decision_id, DecisionAction.WAIT, candidate.candidate_id if candidate else None,
                               prediction, reason, probe_id=probe_id)
 
@@ -280,6 +293,7 @@ class ProactiveAgent:
                 status = DeliveryStatus.UNKNOWN
             self.logger.finish_delivery(decision_id, status, at=self.clock.now())
             self.permission.on_delivery(decision_id)
+            self._last_wait = None
 
     def prepare_playback(self, output_id: str) -> bool:
         """호스트가 첫 오디오를 재생하기 직전에 호출한다. 지연된 출력의 상황을 재검사한다.

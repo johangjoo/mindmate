@@ -40,8 +40,10 @@ def main() -> None:
     try:
         options=json.loads(sys.argv[1]) if len(sys.argv)>1 else dict(max_pixels=262144,max_new_tokens=640)
         with redirect_stdout(sys.stderr):backend=DiagnosticBackend('4b','nf4',max_pixels=options['max_pixels'])
-        estimator=VisualIntentEstimator(backend,max_new_tokens=options['max_new_tokens'])
+        estimator=VisualIntentEstimator(backend,max_new_tokens=options['max_new_tokens'],
+                                        decision_policy=options.get('decision_policy','rest_only'))
         backend.metadata['max_new_tokens']=options['max_new_tokens']
+        backend.metadata['decision_policy']=estimator.decision_policy
         emit(dict(type='ready',metadata=backend.metadata))
     except Exception as error:
         emit(dict(type='fatal',error=type(error).__name__));return

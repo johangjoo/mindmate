@@ -153,6 +153,7 @@ class LaptopVoice:
         self._playing = False
         self._ready_since = 0.0
         self._requested_output: str | None = None
+        self._requested_at = 0.0
         self._input_cutoff: datetime | None = None
         self._audio = ResponseAudioBuffer(round(settings.max_output_seconds * 24000 * 2))
         self._play_queue: Queue[tuple[str, bytes]] = Queue(maxsize=2)
@@ -206,6 +207,7 @@ class LaptopVoice:
                 if self._requested_output is not None or self._playing or not self._play_queue.empty():
                     raise ConnectionError('기존 음성을 생성하거나 재생 중입니다.')
                 self._requested_output = event.get('event_id') or 'pending-output'
+                self._requested_at = time.monotonic()
         try:
             with self._send_lock:
                 self._ws.send(json.dumps(event, ensure_ascii=False))
@@ -329,6 +331,34 @@ class LaptopVoice:
                 self.last_error = type(exc).__name__
                 self.emit({'type': 'playback_error', 'error': self.last_error})
                 self.stop.set()
+
+    def release_stale_output(self, timeout: float) -> str | None:
+        """response.done이 오지 않은 출력 예약을 timeout 뒤 해제한다. 재생 중/재생 대기 출력은 건드리지 않는다.
+
+        해제한 출력은 미전달로 확정되어 이후 도착한 생성 음성이 재생 gate를 통과하지 못한다.
+        허락 질문 사전 생성(prepare-)은 별도 timeout이 처리한다.
+        """
+        with self._state_lock:
+            output = self._requested_output
+            if (output is None or output.startswith('prepare-') or self._playing or not self._play_queue.empty()
+                    or time.monotonic() - self._requested_at < timeout):
+                return None
+            self._requested_output = None
+            response_id = self._audio.response_id if self._audio.output_id == output else None
+            if response_id:
+                self._audio.finish(response_id, False)
+        if response_id and self._connection_ready():
+            try:
+                self.send_event({'type': 'response.cancel', 'response_id': response_id})
+            except Exception:
+                pass
+        if self.runtime:
+            try:
+                self.reject_unplayed(output)
+            except ValueError:
+                pass  # 기록이 없는 예약(호스트 placeholder)은 해제만 한다.
+        self.emit({'type': 'output_request_expired', 'output_id': output})
+        return output
 
     def reject_unplayed(self, output_id: str) -> None:
         """이 호스트가 한 번도 재생하지 않은 출력만 미전달로 확정한다.

@@ -31,11 +31,22 @@ class IntentBridgeSettings:
     max_new_tokens: int = 160
     voice_recheck_timeout_seconds: float = 8.0
     save_test_frames: bool = False
+    decision_policy: str = 'focus_aware'
+    focus_scene_change_threshold: float = .08
+    max_invalid_results: int = 3          # 연속 형식 오류가 이 수에 이르면 worker/연결을 다시 만든다.
+    inference_requires_task: bool = False  # True: 지금 전달 가능한 Task가 있을 때만 GPU 추론을 요청한다.
 
     def __post_init__(self) -> None:
+        if type(self.max_invalid_results) is not int or not 1<=self.max_invalid_results<=20:
+            raise ValueError('invalid max_invalid_results')
+        if type(self.inference_requires_task) is not bool:raise ValueError('inference_requires_task must be bool')
         if type(self.enabled) is not bool or self.route not in ('legacy','visual_intent_experimental'):
             raise ValueError('invalid route/enabled')
         if type(self.save_test_frames) is not bool:raise ValueError('save_test_frames must be bool')
+        if self.decision_policy not in ('rest_only','focus_aware'):raise ValueError('invalid decision policy')
+        if (type(self.focus_scene_change_threshold) not in (int,float)
+                or not math.isfinite(self.focus_scene_change_threshold)
+                or not 0<self.focus_scene_change_threshold<=1):raise ValueError('invalid focus scene threshold')
         if self.observation_window_seconds not in (5,10):raise ValueError('window must be 5 or 10 seconds')
         if self.frame_sampling not in ('uniform','recent'):raise ValueError('invalid frame sampling')
         for value in (self.analysis_interval_seconds,self.scene_change_threshold):
@@ -56,6 +67,10 @@ class IntentBridgeSettings:
     @classmethod
     def from_json(cls,path: str | Path) -> 'IntentBridgeSettings':
         return cls(**json.loads(Path(path).read_text(encoding='utf-8-sig')))
+
+    @property
+    def effective_scene_change_threshold(self) -> float:
+        return self.focus_scene_change_threshold if self.decision_policy=='focus_aware' else self.scene_change_threshold
 
 
 class VisualIntentPredictor:
@@ -128,7 +143,7 @@ class VisualIntentBridge:
     def situation(self) -> dict:
         with self._lock:
             current=self._current
-            return dict(route=self.settings.route,model_decision=self.latest(),
+            return dict(route=self.settings.route,decision_policy=self.settings.decision_policy,model_decision=self.latest(),
                 observation_at=current['at'].isoformat() if current else None,
                 raw=current['raw'] if current else None,validation_issues=current['issues'] if current else [],
                 intent_is_hypothesis=True,rest_vote_policy_applied=False)
@@ -146,8 +161,11 @@ class VisualIntentBridge:
             if self.dnd_active():return 'DND'
             if self._current is None:return '유효한 의도 관측 없음'
             if not 0<=(now-self._current['at']).total_seconds()<=s.observation_max_age_seconds:return '의도 관측 만료'
-            if any(issue in self._current['issues'] for issue in ('review_engaged_ask','review_unknown_ask','review_ending_ask','length_contract')):
+            if any(issue in self._current['issues'] for issue in ('review_attention_ask','review_engaged_ask','review_unknown_ask','review_ending_ask','length_contract')):
                 return 'VLM 일관성 검토 필요; 원문 Decision 보존'
+            if (s.decision_policy=='rest_only' and
+                    self._current['prediction']['intent'] not in ('TAKING_BREAK','RESTING')):
+                return '휴식 전용 정책: 명확한 휴식 근거 대기'
             if self._current['prediction']['decision']!='ASK_PERMISSION':return 'VLM WAIT'
             return None
 

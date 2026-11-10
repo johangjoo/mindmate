@@ -137,8 +137,16 @@ class CompanionPolicy:
         if agent.dialogue and agent.dialogue.origin and agent.dialogue.until and now <= agent.dialogue.until:
             return 'active_companion_dialogue'
         # 예약/ACK 이력은 재시작과 강도 변경 후에도 그대로 유지한다.
+        # 판단 결과에 영향을 줄 수 있는 직접 출력만 읽는다: 간격 안의 최근 출력, 미확정 출력, 거절 보류.
+        # 전달 시각(delivered_at)은 예약 시각 뒤이므로 ACK 기한과 재생 여유만큼 창을 넓힌다.
+        window = (max(policy.min_interval_seconds, policy.no_response_seconds)
+                  + agent.settings.output_ack_timeout_seconds + 60)
+        since = (now - timedelta(seconds=window)).isoformat()
         with agent.store.lock:
-            rows = agent.store.connection.execute("SELECT payload FROM decisions WHERE json_extract(payload,'$.output_kind')='DIRECT'").fetchall()
+            rows = agent.store.connection.execute("""SELECT payload FROM decisions
+                WHERE json_extract(payload,'$.output_kind')='DIRECT'
+                AND (timestamp>=? OR json_extract(payload,'$.delivery_status') IN ('SENDING','ACCEPTED')
+                     OR json_extract(payload,'$.direct_declined_until')>?)""", (since, now.isoformat())).fetchall()
         for row in rows:
             record = json.loads(row['payload'])
             if record['output_id'] == exclude:

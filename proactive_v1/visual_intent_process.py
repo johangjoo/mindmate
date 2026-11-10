@@ -57,7 +57,9 @@ class B10FrameBuffer:
 
 
 class VisualIntentProcess(VLMProcess):
-    def __init__(self,settings: VLMSettings | None = None) -> None:
+    def __init__(self,settings: VLMSettings | None = None,*,decision_policy: str = 'rest_only') -> None:
+        if decision_policy not in ('rest_only','focus_aware'):raise ValueError('invalid decision policy')
+        self.decision_policy=decision_policy
         config=settings or replace(VLMSettings(),max_pixels=262144,max_new_tokens=640)
         if config.quantization!='nf4' or not 65536<=config.max_pixels<=262144 or not 128<=config.max_new_tokens<=640:
             raise ValueError('Visual Intent requires nf4, pixels 65536..262144, tokens 128..640')
@@ -73,7 +75,8 @@ class VisualIntentProcess(VLMProcess):
             directory.mkdir(parents=True,exist_ok=True)
             env['TEMP']=env['TMP']=str(directory)
             self._log=(directory/'worker.log').open('a',encoding='utf-8')
-            options=json.dumps(dict(max_pixels=self.settings.max_pixels,max_new_tokens=self.settings.max_new_tokens))
+            options=json.dumps(dict(max_pixels=self.settings.max_pixels,max_new_tokens=self.settings.max_new_tokens,
+                                    decision_policy=self.decision_policy))
             self.process=subprocess.Popen([str((ROOT/self.settings.python_executable).resolve()),'-m','proactive_v1.visual_intent_worker',options],
                 cwd=ROOT,env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self._log,
                 text=True,encoding='utf-8',bufsize=1,creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))

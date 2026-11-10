@@ -1,0 +1,23 @@
+{
+  "presence": {
+    "enabled": false,
+    "hold_seconds": 600,
+    "absence_confirm_seconds": 60,
+    "poll_seconds": 0.2,
+    "sensor_error_after": 5,
+    "source": "none",
+    "path": "",
+    "pin": null
+  },
+  "retention": {
+    "enabled": true,
+    "decision_days": 7,
+    "observation_days": 7,
+    "error_days": 30,
+    "stats_days": 30,
+    "task_history_days": 30,
+    "interval_seconds": 86400,
+    "max_idle_wait_seconds": 43200,
+    "batch_size": 500
+  }
+}

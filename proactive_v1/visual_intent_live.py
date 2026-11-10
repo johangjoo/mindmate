@@ -24,8 +24,13 @@ from .runtime import ProactiveRuntime,local_path
 from .service import ProactiveService
 from .storage import SQLiteStore
 from .visual_intent_bridge import IntentBridgeSettings,VisualIntentBridge
-from .visual_intent_process import B10FrameBuffer,VisualIntentProcess
+from .visual_intent_process import B10FrameBuffer
+from .remote_intent import create_intent_worker
 from .vlm_frames import LatestFrame
+from .presence import IDLE, PresenceGate, PresenceSettings, create_source
+from .lifecycle import RetentionSettings, cleanup_database, cleanup_due, cleanup_run_folders
+
+EVENT_LOG_MAX_BYTES = 10 * 1024 * 1024
 
 
 class TestTaskOverlay:
@@ -207,12 +212,15 @@ class VisualIntentLiveService(ProactiveService):
     def __init__(self,settings,session,*,intent_settings: IntentBridgeSettings | None = None,
                  memory=None,store=None,clock=None,voice=None,emit=None,agent_settings=None,
                  device_settings=None,test_task: str | None = None,run_directory: Path | None = None,
-                 permission_mode: bool = False) -> None:
+                 permission_mode: bool = False,presence_settings: PresenceSettings | None = None,
+                 retention: RetentionSettings | None = None,presence_source=None) -> None:
         self.settings,self.session=settings,session
         intent_settings=intent_settings or IntentBridgeSettings(enabled=settings.enabled)
+        if permission_mode:intent_settings=replace(intent_settings,decision_policy='rest_only')
         self.intent_settings=intent_settings
         self.clock=clock or SystemClock();self.devices=device_settings or replace(LaptopSettings(),semantic_models=False)
         self.stop=threading.Event();self.dialogue_lock=threading.RLock();self._scene_lock=threading.RLock()
+        self._resource_lock=threading.Lock()
         self._decision_wakeup=threading.Event()
         self._event_lock=threading.Lock();self._threads=[];self._started=False;self._closed=False
         self._user_at=None;self._speaking=False;self._last_published=None
@@ -223,6 +231,12 @@ class VisualIntentLiveService(ProactiveService):
         self._scene_rechecks=0;self._recheck_pending=False;self._last_started_monotonic=None
         self._last_analysis=None;self._scenario='unassigned';self._analysis_ids=set()
         self._sensor_diagnostic=None
+        # 현재 재실/활성 상태는 메모리에만 둔다. 재시작 시 IDLE에서 시작한다(presence 비활성은 항상 활성).
+        self.presence=PresenceGate(presence_settings or PresenceSettings())
+        self._presence_source=presence_source;self._presence_state=self.presence.state()
+        self.retention=retention or RetentionSettings()
+        self._invalid_results=0;self._inference_succeeded=False;self._work_available=True
+        self.inference_requests=0
         self._recent_analysis_ids=deque()
         self._test_frames_saved=False
         self._analysis_by_observation={};self._epochs_by_observation={}
@@ -256,10 +270,11 @@ class VisualIntentLiveService(ProactiveService):
                   local_path(task_database(memory.user_id)) if task_memory else
                   local_path('runtime/visual-intent-live/agent-'+identity+'.sqlite3'))
         self.store=store or SQLiteStore(database)
-        self.worker=VisualIntentProcess(settings)
+        self.worker=self._create_worker()
         self.frames=LatestFrame(settings,QualityGuard())
         self.buffer=B10FrameBuffer(intent_settings.observation_window_seconds,sampling=intent_settings.frame_sampling)
-        self.voice=voice or LiveIntentVoice(self.devices,self._emit_voice,play=self._play,on_general_speech=self.note_general_speech)
+        self._owns_voice=voice is None
+        self.voice=voice or self._new_voice()
         self._output=RealtimeOutputAdapter(self.voice.send_event,self.voice.is_ready)
         policy=replace(agent_settings or Settings(),require_sound_features=True,require_motion_features=False,
                        sound_block_rms=self.devices.sound_block_rms)
@@ -269,6 +284,7 @@ class VisualIntentLiveService(ProactiveService):
         self.bridge.model_ready=False
         self.agent=self.bridge.agent;self.agent.intervention_gate=self.block_reason
         self.agent.situation_provider=self.situation
+        self.agent.dedup_wait_records=True  # 상시 실행: 같은 보류 상태를 매 tick DB에 쓰지 않는다.
         self._preferences_store=None
         if task_memory:
             configure_task_notifications(self.agent)
@@ -284,14 +300,20 @@ class VisualIntentLiveService(ProactiveService):
                 from .companion_dialogue import CompanionDialogue
                 self.agent.dialogue=CompanionDialogue(self.voice)
         self.emit(dict(type='live_created',enabled=settings.enabled,task_mode=self.task_mode,run_directory=str(self.run_directory),
-                       participant_evaluation=None,scene_change_threshold=intent_settings.scene_change_threshold,
+                       participant_evaluation=None,decision_policy=intent_settings.decision_policy,
+                       scene_change_threshold=intent_settings.effective_scene_change_threshold,
                        observation_window_seconds=intent_settings.observation_window_seconds,
                        analysis_interval_seconds=settings.inference_interval_seconds))
 
     def _emit(self,event: dict) -> None:
         row=dict(event,recorded_at=utc(self.clock.now()).isoformat(),scenario=self._scenario,task_mode=self.task_mode)
         with self._event_lock:
-            with (self.run_directory/'events.jsonl').open('a',encoding='utf-8') as handle:
+            path=self.run_directory/'events.jsonl'
+            if path.exists() and path.stat().st_size>=EVENT_LOG_MAX_BYTES:
+                older=self.run_directory/'events.jsonl.1'
+                if older.exists():older.replace(self.run_directory/'events.jsonl.2')
+                path.replace(older)
+            with path.open('a',encoding='utf-8') as handle:
                 handle.write(json.dumps(jsonable(row),ensure_ascii=False,allow_nan=False)+'\n')
         self._console(jsonable(row))
 
@@ -315,7 +337,7 @@ class VisualIntentLiveService(ProactiveService):
             if accepted and self._anchor is not None:
                 import numpy as np
                 difference=float(np.mean(np.abs(self._latest_signature-self._anchor)))
-                changed=difference>self.intent_settings.scene_change_threshold
+                changed=difference>self.intent_settings.effective_scene_change_threshold
             if changed and not self._changed:
                 self._epoch+=1;self._changed=True
                 transition=dict(type='scene_invalidated',epoch=self._epoch,captured_at=captured_at.isoformat(),
@@ -332,7 +354,7 @@ class VisualIntentLiveService(ProactiveService):
             # 선택 이후 들어온 최신 프레임을 잊으면 이미 지난 장면을 허가할 수 있다.
             if self._latest_signature is not None:
                 import numpy as np
-                if float(np.mean(np.abs(self._latest_signature-self._anchor)))>self.intent_settings.scene_change_threshold:
+                if float(np.mean(np.abs(self._latest_signature-self._anchor)))>self.intent_settings.effective_scene_change_threshold:
                     self._epoch+=1;self._changed=True
                     self._awaiting_scene_confirmation=True
             started=time.monotonic()
@@ -416,6 +438,7 @@ class VisualIntentLiveService(ProactiveService):
         return usable
 
     def block_reason(self) -> str | None:
+        if not self.presence.active():return 'presence_idle'
         if isinstance(self.agent.memory, FutureTaskMemory):
             if self.agent.last_memory_error or not self.agent.memory.fresh():
                 return 'task_snapshot_unavailable_or_stale'
@@ -440,7 +463,9 @@ class VisualIntentLiveService(ProactiveService):
                 or not self.session.is_session_configured or getattr(self.session,'agent_mode_switch_requested',False)):return 'conversation_unavailable'
         if self.agent.companion and not self.agent.companion.preferences.get()['proactive_enabled']:return 'proactive_off'
         if self.voice.speech_active():return 'user_speaking'
-        features=self.agent.extractor.extract(self.agent.context)
+        if not self.presence.active():return 'presence_idle'
+        # ContextManager는 Agent lock 안의 단일 작성자 계약이다. 재생 thread도 같은 lock으로 읽는다.
+        with self.agent._lock:features=self.agent.extractor.extract(self.agent.context)
         if (features.person_count!=1 or features.speech_active_now is not False
                 or features.camera_data_age_sec is None or features.audio_data_age_sec is None
                 or not 0<=features.camera_data_age_sec<=self.agent.settings.sensor_max_age_seconds
@@ -463,7 +488,9 @@ class VisualIntentLiveService(ProactiveService):
             memory_error=self.agent.last_memory_error,latency_s=(self.last_inference or {}).get('latency_s'),
             frame_error=self.frame_error,sensors=self._sensor_diagnostic,
             current_epoch=self._epoch,awaiting_scene_confirmation=self._awaiting_scene_confirmation,
-            frame_sampling=self.intent_settings.frame_sampling,frame_buffer=self.buffer.diagnostic(self.clock.now()))
+            frame_sampling=self.intent_settings.frame_sampling,frame_buffer=self.buffer.diagnostic(self.clock.now()),
+            presence=self.presence.snapshot(),inference_work_available=self._work_available,
+            inference_requests=self.inference_requests)
 
     def _deliver(self,message):
         with self.dialogue_lock:
@@ -494,7 +521,8 @@ class VisualIntentLiveService(ProactiveService):
                 candidate=self.agent.queue.get(record['candidate_id'])
                 if not companion or not candidate or not companion.eligible(candidate) or companion.hold_reason(self.agent,exclude=output_id):return False
                 if not self.agent.queue.is_valid(candidate.candidate_id,self.clock.now()):return False
-                if self.agent.predictor.predict(self.agent.extractor.extract(self.agent.context)).value.value!='YES':return False
+                with self.agent._lock:features=self.agent.extractor.extract(self.agent.context)
+                if self.agent.predictor.predict(features).value.value!='YES':return False
             if record.get('output_kind')=='PERMISSION' and (record.get('situation') or {}).get('scene_epoch')!=self._epoch:return False
             self._speaking=True
             def started(timing):
@@ -575,52 +603,158 @@ class VisualIntentLiveService(ProactiveService):
             self.emit(dict(type='participant_label_saved',analysis_id=parts[2]));return True
         return super().handle_text(text)
 
+    def _create_worker(self):
+        return create_intent_worker(self.settings,self.intent_settings.decision_policy)
+
+    def _new_voice(self):
+        return LiveIntentVoice(self.devices,self._emit_voice,play=self._play,on_general_speech=self.note_general_speech)
+
+    def _retry_wait(self,attempt: int) -> bool:
+        return self.stop.wait(min(30,2**min(attempt,5)))
+
+    def start(self,*,own_sensors: bool = True) -> None:
+        if self._started or self._closed or not self.settings.enabled:return
+        super().start(own_sensors=own_sensors)
+        extra=[]
+        # Voice reconnect must not pause the camera/microphone sampling loop.
+        if own_sensors:extra.append((self._voice_start,'ProactiveVoiceRecovery'))
+        if self.presence.enabled:extra.append((self._presence_loop,'ProactivePresence'))
+        if self.retention.enabled:extra.append((self._maintenance_loop,'ProactiveMaintenance'))
+        for target,name in extra:
+            with self._resource_lock:
+                if self.stop.is_set():return
+                thread=threading.Thread(target=target,daemon=True,name=name)
+                self._threads.append(thread);thread.start()
+
+    def _voice_start(self) -> None:
+        if not self._owns_voice:
+            # An injected host adapter owns its connection and reconnection policy.
+            super()._voice_start();return
+        attempt=0
+        while not self.stop.is_set():
+            voice=self.voice
+            try:
+                voice.connect()
+                if self.stop.is_set():return
+                attempt=0
+                while not self.stop.wait(1):
+                    if not voice._connection_ready():raise ConnectionError('voice_disconnected')
+            except Exception as error:
+                if self.stop.is_set():return
+                self.bridge.invalidate('voice_unavailable')
+                self.emit(dict(type='voice_unavailable',error=type(error).__name__))
+            finally:
+                voice.close()
+            if self._retry_wait(attempt):return
+            attempt+=1
+            with self._resource_lock:
+                if self.stop.is_set():return
+                with self.dialogue_lock:
+                    self.voice=self._new_voice()
+                    self.voice.runtime=self.runtime;self.voice.live_service=self
+                    self._output=RealtimeOutputAdapter(self.voice.send_event,self.voice.is_ready)
+                    if self.agent.dialogue:self.agent.dialogue.clear()
+                    if self.agent.companion:
+                        from .companion_dialogue import CompanionDialogue
+                        self.agent.dialogue=CompanionDialogue(self.voice)
+
     def _sensor_loop(self) -> None:
         from .laptop_sensors import LaptopSensors
-        sensors=None
-        try:
-            sensors=LaptopSensors(self.devices,frame_sink=self.publish_frame)
-            self.emit(dict(type='devices_opened',camera_count=1,microphone_count=1))
-            self._voice_start()
-            while not self.stop.is_set():
-                snapshots,diagnostic=sensors.read(self.voice)
-                for snapshot in snapshots:self.agent.ingest(snapshot)
-                self._sensor_diagnostic={k:diagnostic.get(k) for k in
-                    ('camera_open','visible_faces','visible_bodies','visual_backend','audio_blocks','audio_gap','rms')}
-                self.stop.wait(self.devices.camera_interval_seconds)
-        except Exception as error:
-            self.frame_error='sensor_unavailable';self.bridge.invalidate('sensor_unavailable')
-            self.emit(dict(type='sensor_unavailable',error=type(error).__name__))
-        finally:
-            if sensors:sensors.close()
-            self.emit(dict(type='devices_closed'))
+        attempt=0
+        while not self.stop.is_set():
+            if not self.presence.active():
+                # IDLE: 카메라/마이크를 열지 않는다. 마이크 블록이 없으므로 Proactive Realtime 입력 전송도 멈춘다.
+                self.frame_error='presence_idle';self.stop.wait(self.presence.settings.poll_seconds);continue
+            sensors=None;idle=False
+            try:
+                sensors=LaptopSensors(self.devices,frame_sink=self.publish_frame)
+                self.emit(dict(type='devices_opened',camera_count=1,microphone_count=1))
+                camera_ok=audio_ok=time.monotonic()
+                while not self.stop.is_set():
+                    if not self.presence.active():idle=True;break
+                    snapshots,diagnostic=sensors.read(self.voice)
+                    for snapshot in snapshots:
+                        self.agent.ingest(snapshot)
+                        if snapshot.camera_available:self.presence.camera(snapshot.person_count)
+                    self._sensor_diagnostic={k:diagnostic.get(k) for k in
+                        ('camera_open','visible_faces','visible_bodies','visual_backend','audio_blocks','audio_gap','rms')}
+                    now=time.monotonic()
+                    if diagnostic.get('camera_open'):camera_ok=now
+                    if diagnostic.get('audio_blocks'):audio_ok=now
+                    if now-min(camera_ok,audio_ok)>5:raise OSError('sensor_stream_stalled')
+                    if diagnostic.get('camera_open') and diagnostic.get('audio_blocks'):attempt=0
+                    self.stop.wait(self.devices.camera_interval_seconds)
+            except Exception as error:
+                with self._scene_lock:
+                    self._epoch+=1
+                    self.frame_error='sensor_unavailable';self.bridge.invalidate('sensor_unavailable')
+                self.buffer.publish(None,self.clock.now(),valid=False)
+                self.emit(dict(type='sensor_unavailable',error=type(error).__name__))
+            finally:
+                if sensors:
+                    try:sensors.close()
+                    except Exception as error:self.emit(dict(type='sensor_close_error',error=type(error).__name__))
+                self.emit(dict(type='devices_closed'))
+            if idle:attempt=0;continue
+            if self.stop.is_set() or self._retry_wait(attempt):return
+            attempt+=1
 
     def _vlm_loop(self) -> None:
+        attempt=0
         try:
-            self.model_state='loading';self.worker.start()
-            if self.stop.is_set():return
-            self.model_state='ready';self.bridge.model_ready=True
-            self.emit(dict(type='vlm_ready',metadata=self.worker.metadata))
-            last_at=None;due=0.
             while not self.stop.is_set():
-                now=time.monotonic()
-                if now<due and not self._recheck_pending:
-                    self.stop.wait(min(due-now,.1));continue
-                frames=self.buffer.latest(self.clock.now())
-                if frames is None or frames[-1]['timestamp']==last_at:self.stop.wait(.1);continue
-                last_at=frames[-1]['timestamp'];ticket=self.begin_analysis(frames)
-                due=now+self.settings.inference_interval_seconds
-                self.next_analysis_at=utc(self.clock.now())+timedelta(seconds=self.settings.inference_interval_seconds)
-                result=self.worker.infer(frames)
-                if self.stop.is_set():break
-                self.accept_result(ticket,result)
-        except Exception as error:
-            if self.stop.is_set():return
-            self.model_state='failed';self.bridge.model_ready=False;self.bridge.invalidate('model_failure')
-            self.emit(dict(type='vlm_failed',error=getattr(error,'code',type(error).__name__)))
+                self._inference_succeeded=False
+                try:
+                    self._run_model()
+                except Exception as error:
+                    if self.stop.is_set():return
+                    self.model_state='failed';self.bridge.model_ready=False;self.bridge.invalidate('model_failure')
+                    self.emit(dict(type='vlm_failed',error=getattr(error,'code',type(error).__name__)))
+                finally:
+                    self.worker.close()
+                # 정상 추론 뒤의 장애는 새 장애 구간이다. 이전 장애의 대기 시간을 이어 쓰지 않는다.
+                if self._inference_succeeded:attempt=0
+                if self.stop.is_set() or self._retry_wait(attempt):return
+                attempt+=1
+                with self._resource_lock:
+                    if self.stop.is_set():return
+                    self.worker=self._create_worker()
         finally:
-            self.worker.close()
+            self.bridge.model_ready=False
             if self.stop.is_set():self.model_state='stopped'
+
+    def _run_model(self) -> None:
+        self.model_state='loading';self.worker.start()
+        if self.stop.is_set():return
+        self.model_state='ready';self.bridge.model_ready=True
+        self.emit(dict(type='vlm_ready',metadata=self.worker.metadata))
+        last_at=None;due=0.;self._invalid_results=0
+        while not self.stop.is_set():
+            now=time.monotonic()
+            if now<due and not self._recheck_pending:
+                self.stop.wait(min(due-now,.1));continue
+            # IDLE이거나 알릴 Task가 없으면 GPU 요청을 보내지 않는다. 모델 서버/연결은 유지한다.
+            if not self.presence.active() or not self._work_available:
+                self.stop.wait(.2);continue
+            frames=self.buffer.latest(self.clock.now())
+            if frames is None or frames[-1]['timestamp']==last_at:self.stop.wait(.1);continue
+            last_at=frames[-1]['timestamp'];ticket=self.begin_analysis(frames)
+            due=now+self.settings.inference_interval_seconds
+            self.next_analysis_at=utc(self.clock.now())+timedelta(seconds=self.settings.inference_interval_seconds)
+            self.inference_requests+=1
+            result=self.worker.infer(frames)
+            if self.stop.is_set():break
+            if result.get('error') or result.get('hit_token_limit'):
+                # 형식 오류 한 번은 이 분석만 버린다. 연속되면 worker/서버 장애로 보고 다시 연결한다.
+                self._invalid_results+=1
+                self.emit(dict(type='vlm_result_invalid',analysis_id=ticket['analysis_id'],consecutive=self._invalid_results,
+                               error=str(result.get('error') or 'token_limit')[:80]))
+                if self._invalid_results>=self.intent_settings.max_invalid_results:
+                    from .vlm_process import VLMWorkerError
+                    self.accept_result(ticket,result);raise VLMWorkerError('repeated_invalid_result')
+            else:
+                self._invalid_results=0;self._inference_succeeded=True
+            self.accept_result(ticket,result)
 
     def _decision_loop(self) -> None:
         previous=None;last_status=0.
@@ -628,8 +762,11 @@ class VisualIntentLiveService(ProactiveService):
             self._decision_wakeup.clear()
             try:
                 if isinstance(self.voice,LiveIntentVoice):self.voice.poll_preparation()
+                if isinstance(self.voice,LaptopVoice):
+                    self.voice.release_stale_output(self.agent.settings.output_ack_timeout_seconds)
                 if self.agent.dialogue:self.agent.dialogue.poll()
                 self.last_decision=self.agent.tick()
+                self._work_available=self._inference_needed()
                 if (self.agent.companion is None and isinstance(self.voice,LiveIntentVoice) and not self.agent.permission.active()
                         and self.agent.queue.pending(self.clock.now())):
                     self.voice.prepare_question(self.agent.settings.question_text)
@@ -639,8 +776,86 @@ class VisualIntentLiveService(ProactiveService):
             except Exception as error:self.emit(dict(type='decision_error',error=type(error).__name__))
             self._decision_wakeup.wait(self.agent.settings.tick_interval_seconds)
 
+    def _inference_needed(self) -> bool:
+        """GPU 추론이 발화 판단에 쓰일 수 있을 때만 True. 출력 대기 중에는 재생 직전 재검사를 위해 계속한다."""
+        if not self.intent_settings.inference_requires_task:return True
+        if not self.presence.active():return False
+        agent=self.agent
+        if agent.permission.active():return True
+        with agent.store.lock:
+            pending=agent.store.connection.execute("""SELECT 1 FROM candidates WHERE status='PENDING'
+                AND delivery_status IN ('SENDING','ACCEPTED') LIMIT 1""").fetchone()
+        if pending:return True
+        if agent.companion:
+            reason=agent.companion.hold_reason(agent)
+            if reason=='direct_output_pending':return True
+            if reason:return False
+        ready=agent.queue.ready(self.clock.now(),retry_seconds=agent.settings.retry_seconds)
+        if agent.companion:ready=[c for c in ready if agent.companion.eligible(c)]
+        return bool(ready)
+
+    def _presence_loop(self) -> None:
+        """센서 읽기와 시간 경과 전환을 처리한다. 장치 열기 실패는 재실로 가정하지 않고 주기적으로 재시도한다."""
+        settings=self.presence.settings;source=self._presence_source;owned=False;opened_at=None
+        last_error=False
+        try:
+            while not self.stop.is_set():
+                if source is None and settings.source!='none' and (opened_at is None or time.monotonic()-opened_at>=30):
+                    opened_at=time.monotonic()
+                    try:source=create_source(settings);owned=True
+                    except Exception as error:
+                        self.presence.sensor_failed();self.emit(dict(type='presence_sensor_error',error=type(error).__name__))
+                if source is not None:
+                    try:self.presence.motion(source.read())
+                    except Exception:self.presence.sensor_failed()
+                elif settings.source!='none':self.presence.sensor_failed()
+                if self.presence.sensor_error!=last_error:
+                    last_error=self.presence.sensor_error
+                    self.emit(dict(type='presence_sensor_error' if last_error else 'presence_sensor_recovered'))
+                self.check_presence()
+                self.stop.wait(settings.poll_seconds)
+        finally:
+            if owned and source is not None:
+                try:source.close()
+                except Exception:pass
+
+    def check_presence(self) -> str:
+        """상태가 바뀌었을 때만 기록한다. IDLE로 가면 진행 중 분석과 이전 ASK를 무효화한다."""
+        state=self.presence.state()
+        if state==self._presence_state:return state
+        previous,self._presence_state=self._presence_state,state
+        if state==IDLE:
+            with self._scene_lock:
+                # 늦게 도착한 GPU 응답은 이전 epoch라 사용할 수 없다. 활성화 뒤에는 새 관측이 필요하다.
+                self._epoch+=1;self._changed=True;self._awaiting_scene_confirmation=True
+                self.frame_error='presence_idle'
+            self.bridge.invalidate('presence_idle')
+            self.buffer.publish(None,self.clock.now(),valid=False)
+            if self.agent.dialogue:self.agent.dialogue.clear()
+        self.emit(dict(type='presence_state',state=state,previous=previous,**{k:v for k,v in self.presence.snapshot().items() if k!='state'}))
+        self._decision_wakeup.set()
+        return state
+
+    def run_maintenance(self,*,force: bool = False) -> dict | None:
+        """하루 1회 DB/실행 폴더 정리. 가능하면 IDLE에서 실행한다. 판단 thread와 별도 thread에서 호출한다."""
+        idle=self.presence.state()==IDLE if self.presence.enabled else True
+        try:
+            if not force and not cleanup_due(self.store,self.retention,self.clock.now(),idle=idle):return None
+            summary=cleanup_database(self.store,self.retention,self.clock.now())
+            summary['run_folders']=cleanup_run_folders(self.run_directory.parent,self.run_directory,self.retention,time.time())
+        except Exception as error:
+            self.emit(dict(type='maintenance_error',error=type(error).__name__));return None
+        with self.agent._lock:self.agent._last_wait=None
+        self.emit(dict(type='maintenance_complete',**summary))
+        return summary
+
+    def _maintenance_loop(self) -> None:
+        while not self.stop.wait(60):
+            self.run_maintenance()
+
     def close(self) -> None:
         if self._closed:return
+        with self._resource_lock:self.stop.set()
         self.bridge.closed=True
         self._decision_wakeup.set()
         super().close()

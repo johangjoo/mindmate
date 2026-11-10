@@ -56,6 +56,10 @@ class SQLiteStore:
                     response_id TEXT PRIMARY KEY, probe_id TEXT NOT NULL, timestamp TEXT NOT NULL
                 );
             """)
+            # 직접 출력 이력 조회(hold_reason)가 반복 WAIT 행 전체를 JSON 파싱하지 않게 한다.
+            # 기존 DB에도 IF NOT EXISTS로 추가되며 테이블/payload 형식은 그대로다.
+            self.connection.execute("""CREATE INDEX IF NOT EXISTS decisions_output_kind
+                ON decisions(json_extract(payload,'$.output_kind'), timestamp)""")
             columns = {row["name"] for row in self.connection.execute("PRAGMA table_info(candidates)")}
             if "deferred_until" not in columns:
                 self.connection.execute("ALTER TABLE candidates ADD COLUMN deferred_until TEXT")
@@ -334,7 +338,9 @@ class DecisionLogger:
     def recover_interrupted(self) -> None:
         """출력 중 재시작하면 전달 불명 상태로 보존하고 자동으로 재전송하지 않는다."""
         with self.store.transaction():
-            rows = self.store.connection.execute("SELECT payload FROM decisions").fetchall()
+            # 전체 이력을 매 시작마다 파싱하지 않는다. SENDING 행만 고른 뒤 아래에서 다시 확인한다.
+            rows = self.store.connection.execute("""SELECT payload FROM decisions
+                WHERE json_extract(payload,'$.delivery_status')='SENDING'""").fetchall()
             for row in rows:
                 record = json.loads(row["payload"])
                 if record["delivery_status"] == "SENDING":
