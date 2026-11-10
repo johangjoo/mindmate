@@ -1,9 +1,9 @@
 from datetime import timedelta
-from proactive_v1.tests.test_visual_intent_bridge import NOW
+from proactive_v2.tests.test_visual_intent_bridge import NOW
 
 
 def test_metrics_never_count_submission_or_preparation_as_actual_audio():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,seconds,**kwargs):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=seconds)).isoformat(),scenario='phone',**kwargs)
     events=[row('behavior_marker',0,intent='TAKING_BREAK',occurred_at=NOW.isoformat(),marker_id='m'),
         row('analysis_start',1,analysis_id='a',captured_at=(NOW+timedelta(seconds=1)).timestamp()),
@@ -25,7 +25,7 @@ def test_metrics_never_count_submission_or_preparation_as_actual_audio():
 
 
 def test_activity_false_intervention_and_closed_miss_require_participant_evidence():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     at=NOW.isoformat()
     rows=[dict(type='behavior_marker',recorded_at=at,occurred_at=at,intent='TAKING_BREAK',marker_id='m',scenario='rest'),
           dict(type='scenario_end',recorded_at=(NOW+timedelta(seconds=15)).isoformat(),scenario='rest')]
@@ -34,7 +34,7 @@ def test_activity_false_intervention_and_closed_miss_require_participant_evidenc
 
 
 def test_recognized_break_without_audio_is_still_a_missed_voice_opportunity():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,second,**extra):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=second)).isoformat(),scenario='rest',**extra)
     rows=[row('behavior_marker',0,occurred_at=NOW.isoformat(),intent='TAKING_BREAK',marker_id='m'),
         row('analysis_start',1,analysis_id='a',captured_at=(NOW+timedelta(seconds=1)).timestamp()),
@@ -46,7 +46,7 @@ def test_recognized_break_without_audio_is_still_a_missed_voice_opportunity():
 
 
 def test_participant_transition_marker_can_time_rest_confirmation_without_model_truth():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,second,**extra):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=second)).isoformat(),scenario='phone',**extra)
     rows=[row('behavior_marker',0,occurred_at=NOW.isoformat(),intent='TAKING_BREAK',marker_id='m',source='participant_console_entry'),
         row('analysis_start',1,analysis_id='a',captured_at=(NOW+timedelta(seconds=1)).timestamp()),
@@ -55,7 +55,7 @@ def test_participant_transition_marker_can_time_rest_confirmation_without_model_
 
 
 def test_model_recognition_latency_is_separate_from_voice_freshness_gate():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,second,**extra):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=second)).isoformat(),scenario='phone',**extra)
     rows=[row('behavior_marker',0,occurred_at=NOW.isoformat(),intent='TAKING_BREAK',marker_id='m',source='participant_console_entry'),
         row('analysis_start',1,analysis_id='a',captured_at=(NOW+timedelta(seconds=1)).timestamp()),
@@ -67,7 +67,7 @@ def test_model_recognition_latency_is_separate_from_voice_freshness_gate():
 
 
 def test_all_closed_rest_markers_count_in_latency_success_denominator():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,second,**extra):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=second)).isoformat(),scenario='rest',**extra)
     rows=[row('behavior_marker',0,occurred_at=NOW.isoformat(),intent='TAKING_BREAK',marker_id='m1',source='participant_console_entry'),
           row('analysis_start',1,analysis_id='a',captured_at=(NOW+timedelta(seconds=1)).timestamp()),
@@ -87,7 +87,7 @@ def test_all_closed_rest_markers_count_in_latency_success_denominator():
 
 
 def test_yes_notification_success_requires_actual_start_and_delivery_ack():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,second,**extra):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=second)).isoformat(),**extra)
     events=[row('permission_response',0,probe_id='p1',accepted=True,label='YES'),
             row('permission_response',1,probe_id='p2',accepted=True,label='YES'),
@@ -98,7 +98,7 @@ def test_yes_notification_success_requires_actual_start_and_delivery_ack():
 
 
 def test_resting_marker_and_blocked_ask_keep_failed_timing_evidence():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,second,**extra):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=second)).isoformat(),scenario='rest',**extra)
     rows=[row('behavior_marker',0,occurred_at=NOW.isoformat(),intent='RESTING',marker_id='m',source='participant_console_entry'),
           row('analysis_start',1,analysis_id='a',captured_at=(NOW+timedelta(seconds=1)).timestamp()),
@@ -113,7 +113,7 @@ def test_resting_marker_and_blocked_ask_keep_failed_timing_evidence():
 
 
 def test_direct_timing_separates_question_and_keeps_completion_and_misses():
-    from proactive_v1.visual_intent_metrics import summarize
+    from proactive_v2.visual_intent_metrics import summarize
     def row(kind,second,**extra):return dict(type=kind,recorded_at=(NOW+timedelta(seconds=second)).isoformat(),scenario='rest',**extra)
     rows=[row('behavior_marker',0,occurred_at=NOW.isoformat(),intent='RESTING',marker_id='m',source='participant_console_entry'),
           row('playback_approved',2,output_id='p',output_kind='PERMISSION',approved_at=(NOW+timedelta(seconds=2)).isoformat()),

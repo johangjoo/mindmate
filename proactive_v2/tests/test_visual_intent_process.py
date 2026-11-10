@@ -4,7 +4,7 @@ import pytest
 
 
 def test_b10_buffer_uses_exact_history_and_invalid_frames_clear_window():
-    from proactive_v1.visual_intent_process import B10FrameBuffer
+    from proactive_v2.visual_intent_process import B10FrameBuffer
     t=datetime(2026,10,27,tzinfo=timezone.utc);buffer=B10FrameBuffer()
     image=np.zeros((3,4,3),dtype=np.uint8)
     for second in range(11):buffer.publish(image,t+timedelta(seconds=second))
@@ -18,8 +18,8 @@ def test_b10_buffer_uses_exact_history_and_invalid_frames_clear_window():
 
 
 def test_coordinator_passes_one_call_and_clears_candidate_on_worker_failure():
-    from proactive_v1.visual_intent_process import VisualIntentCoordinator
-    from proactive_v1.tests.test_visual_intent_bridge import bridge,RAW,NOW
+    from proactive_v2.visual_intent_process import VisualIntentCoordinator
+    from proactive_v2.tests.test_visual_intent_bridge import bridge,RAW,NOW
     class Worker:
         calls=0
         def infer(self,frames):
@@ -35,7 +35,7 @@ def test_coordinator_passes_one_call_and_clears_candidate_on_worker_failure():
 
 
 def test_shared_30fps_camera_retains_ten_seconds_without_storing_every_frame():
-    from proactive_v1.visual_intent_process import B10FrameBuffer
+    from proactive_v2.visual_intent_process import B10FrameBuffer
     t=datetime(2026,10,27,tzinfo=timezone.utc);buffer=B10FrameBuffer()
     for i in range(451):buffer.publish(np.zeros((2,2,3),dtype=np.uint8),t+timedelta(seconds=i/30))
     assert buffer.latest(t+timedelta(seconds=15)) is not None
@@ -45,7 +45,7 @@ def test_shared_30fps_camera_retains_ten_seconds_without_storing_every_frame():
 def test_worker_allows_bounded_optimization_but_keeps_nf4():
     from dataclasses import replace
     from proactive_v1.vlm_config import VLMSettings
-    from proactive_v1.visual_intent_process import VisualIntentProcess
+    from proactive_v2.visual_intent_process import VisualIntentProcess
     config=replace(VLMSettings(),max_pixels=262144,max_new_tokens=640)
     assert VisualIntentProcess(config).settings==config
     assert VisualIntentProcess(replace(config,max_pixels=196608,max_new_tokens=160)).settings.max_new_tokens==160

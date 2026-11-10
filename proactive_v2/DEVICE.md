@@ -4,14 +4,14 @@
 
 ## 1. GPU PC
 
-저장소 루트에서 실행한다. 기존 CUDA/Qwen 환경과 로컬 모델 준비는 [설치 안내](setup.md)를 따른다. GPU PC에는 `proactive_v1`뿐 아니라 현재 backend가 사용하는 `experiments/activity_recognition` 코드도 필요하다. 가상환경·모델 파일·runtime 데이터는 Git으로 옮기지 않는다.
+저장소 루트에서 실행한다. 기존 CUDA/Qwen 환경과 로컬 모델 준비는 [설치 안내](../docs/setup.md)를 따른다. GPU PC에는 `proactive_v2`, `proactive_v1`(공용 VLM 설정·프로세스)뿐 아니라 현재 backend가 사용하는 `experiments/activity_recognition` 코드도 필요하다. 가상환경·모델 파일·runtime 데이터는 Git으로 옮기지 않는다.
 
 기기와 PC에서만 공유할 무작위 토큰(24자 이상)을 준비한다. 토큰은 저장소에 기록하지 않는다. 아래 `REPLACE_...`는 실제 설정값으로 바꾼다.
 
 ```powershell
 $env:MINDMATE_VLM_SERVER_TOKEN='REPLACE_WITH_SHARED_RANDOM_TOKEN'
 $env:MINDMATE_VLM_MODEL_PATH='D:\models\Qwen3-VL-4B-Instruct'
-.\experiments\activity_recognition\.venv\Scripts\python.exe -m proactive_v1.visual_intent_server --host 0.0.0.0 --port 8765
+.\experiments\activity_recognition\.venv\Scripts\python.exe -m proactive_v2.visual_intent_server --host 0.0.0.0 --port 8765
 ```
 
 실행 Python에는 기존 `requirements-vlm.txt` 환경에 더해 `numpy`와 `opencv-python-headless`가 필요하다(프레임 디코딩/worker 전송). 다른 Python에서 서버를 띄우면 `--python GPU_PYTHON_절대경로`로 worker 환경을 지정한다. Linux에서는 해당 가상환경의 `bin/python`을 사용한다. 서버 명령은 `.env`를 자동으로 읽지 않으므로 위 변수는 실행 환경에 설정한다.
@@ -36,7 +36,7 @@ python -m proactive_v1.setup_models
 ```bash
 export MINDMATE_VLM_SERVER_URL='http://GPU_PC_LAN_IP:8765'
 export MINDMATE_VLM_SERVER_TOKEN='REPLACE_WITH_SHARED_RANDOM_TOKEN'
-python -m proactive_v1.device_runtime
+python -m proactive_v2.device_runtime
 ```
 
 `device_runtime`은 콘솔 입력 없이 계속 실행하며 별도 콘솔용 Realtime 연결을 만들지 않는다. SIGTERM/Ctrl+C로 종료한다. 원격 주소/토큰이 없으면 기기에서 CUDA 실행을 시도하지 않고 시작 오류를 낸다. 주소/토큰은 기기의 `.env`에도 둘 수 있다.
@@ -44,14 +44,14 @@ python -m proactive_v1.device_runtime
 기본 장치가 다르면 `proactive_v1/laptop_settings.json`을 로컬 설정 파일로 복사하고 `camera_index`, `microphone_index`, `speaker_index`를 바꾼다. `python -m sounddevice`로 오디오 장치 번호를 확인할 수 있다.
 
 ```bash
-python -m proactive_v1.device_runtime --devices proactive_v1/laptop_settings.local.json
+python -m proactive_v2.device_runtime --devices proactive_v1/laptop_settings.local.json
 ```
 
 기존 콘솔 실행도 같은 원격 환경변수를 지정한 후 `python main.py --proactive-v2`로 사용할 수 있다. 상시 기기 실행에는 위 `device_runtime`을 사용한다. OS 자동 시작은 이 명령을 서비스 관리자로 실행하고 저장소 루트를 working directory로 지정한다.
 
 ## 재실 감지(PIR)와 데이터 보관
 
-`proactive_v1/operations_settings.json`의 `presence`/`retention`으로 설정한다. 기기별 값은 로컬 사본을 만들어
+`proactive_v2/operations_settings.json`의 `presence`/`retention`으로 설정한다. 기기별 값은 로컬 사본을 만들어
 `--operations 경로`로 지정한다. 기본 파일은 센서가 확정되지 않았으므로 `presence.enabled=false`(항상 활성)이다.
 
 - 상태: PIR 감지 중 `ACTIVE`, 마지막 감지 후 `hold_seconds`(기본 600초) 동안 `GRACE`, 그 뒤 카메라가
@@ -70,10 +70,11 @@ python -m proactive_v1.device_runtime --devices proactive_v1/laptop_settings.loc
 ## 장애와 출력 정책
 
 - 기기에서 긴 변 640px 이하의 JPEG 세 장만 전송한다. 경로 입력은 받지 않으며 인증, 요청 크기, 영상 크기, 촬영 순서·간격, 응답 ID·정책을 검사한다.
-- 촬영 시각은 기기 기준 그대로 유지한다. 느린 응답을 받은 시점으로 관측 나이를 초기화하지 않는다. 기본 관측 유효시간은 10초다.
+- 촬영 시각은 기기 기준 그대로 유지한다. 느린 응답을 받은 시점으로 관측 나이를 초기화하지 않는다. 관측 유효시간은 `proactive_v2/visual_intent_settings.json`의 `observation_max_age_seconds`(현재 실험값 20초, 코드 기본값 10초)다. 근거는 [README](README.md#관측-유효시간)를 참고한다.
 - PC 연결/모델 장애에는 이전 ASK를 폐기하고 최대 30초 간격으로 재시도한다. 새 유효 관측과 최신 Task 조회가 있어야 말한다.
 - 카메라/마이크 오류와 5초 이상 입력 중단은 장치를 닫고 다시 연다. 자체 음성 연결도 복구하며 이전 생성 음성 큐를 재사용하지 않는다.
 - 실제 재생 직전 집중·사용자 발화·사람 존재·DND·Task 유효성을 다시 확인한다. 전달 완료 ACK가 있어야 중복 방지 기록을 확정한다.
+- 사용자 발화는 Realtime 서버 VAD 상태로 판단한다. 소리 크기(RMS)만으로는 막지 않는다. 생성된 음성은 발화 종료·새 관측 같은 일시적 보류를 최대 `voice_recheck_timeout_seconds` 동안 기다린다. 서버 VAD는 사용자 본인과 TV·다른 사람 음성을 구분하지 못한다. 전체 차단 조건은 [README](README.md#발화를-막는-조건)에 있다.
 - 실행별 `proactive_v1/runtime/visual-intent-live/.../events.jsonl`은 약 10MiB씩 최대 3개로 순환한다. 재시작마다 새 실행 폴더가 생기므로 오래된 실행 폴더와 SQLite 기록은 운영 시 보관 정책에 맞춰 관리한다.
 
 ## 최종 앱에 삽입할 때

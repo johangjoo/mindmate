@@ -7,10 +7,10 @@ from unittest.mock import Mock,patch
 
 import pytest
 
-from proactive_v1.tests.test_visual_intent_live import service,ready,pixels,tmp_path,attach_voice
-from proactive_v1.tests.test_visual_intent_bridge import NOW,RAW
-from proactive_v1.visual_intent_process import B10FrameBuffer,VisualIntentProcess
-from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+from proactive_v2.tests.test_visual_intent_live import service,ready,pixels,tmp_path,attach_voice
+from proactive_v2.tests.test_visual_intent_bridge import NOW,RAW
+from proactive_v2.visual_intent_process import B10FrameBuffer,VisualIntentProcess
+from proactive_v2.visual_intent_bridge import IntentBridgeSettings
 from proactive_v1.vlm_config import VLMSettings
 
 
@@ -24,7 +24,7 @@ def test_configurable_buffer_retains_real_offsets(window):
 
 
 def test_five_second_contract_and_token_budget_reach_backend():
-    from proactive_v1.visual_intent import VisualIntentEstimator
+    from proactive_v2.visual_intent import VisualIntentEstimator
     from experiments.activity_recognition.vlm_ab.root_cause_backend import image_content
     frames=[dict(timestamp=t) for t in (10,12.5,15)]
     assert [c['text'].split(':')[0] for c in image_content(frames) if c['type']=='text']==['T-5','T-2.5','T']
@@ -48,7 +48,7 @@ def test_start_interval_does_not_add_sleep_after_slow_inference(tmp_path):
     def wait(seconds):
         mono[0]+=seconds
         return s.stop.is_set()
-    with patch('proactive_v1.visual_intent_live.time.monotonic',side_effect=lambda:mono[0]),patch.object(s.stop,'wait',side_effect=wait):
+    with patch('proactive_v2.visual_intent_live.time.monotonic',side_effect=lambda:mono[0]),patch.object(s.stop,'wait',side_effect=wait):
         s._vlm_loop()
     assert starts==[0,4]
     s.close()
@@ -134,7 +134,7 @@ def test_analysis_identity_cache_is_bounded_even_when_every_result_fails(tmp_pat
 
 
 def test_granted_notification_waits_for_fresh_rest_but_never_reuses_old_question(tmp_path):
-    from proactive_v1.tests.test_visual_intent_live import generated
+    from proactive_v2.tests.test_visual_intent_live import generated
     s=service(tmp_path);ready(s);voice,_,played=attach_voice(s)
     question=s.agent.tick();generated(voice,question,'question');voice.play_output(*voice._play_queue.get_nowait())
     s.agent.handle_permission(question.probe_id,'네',response_id='human_yes')
@@ -153,7 +153,7 @@ def test_granted_notification_waits_for_fresh_rest_but_never_reuses_old_question
 
 @pytest.mark.parametrize('resume',[True,False])
 def test_notification_recheck_cannot_override_activity_or_timeout(tmp_path,resume):
-    from proactive_v1.tests.test_visual_intent_live import generated
+    from proactive_v2.tests.test_visual_intent_live import generated
     s=service(tmp_path);ready(s);voice,_,played=attach_voice(s)
     question=s.agent.tick();generated(voice,question,'q');voice.play_output(*voice._play_queue.get_nowait())
     s.agent.handle_permission(question.probe_id,'네',response_id='yes')
@@ -167,7 +167,7 @@ def test_notification_recheck_cannot_override_activity_or_timeout(tmp_path,resum
             wait=json.dumps(dict(past='rest',now='using phone',intent='RESUMING_ACTIVITY',decision='WAIT',reason='phone in use'))
             s.accept_result(s.begin_analysis(frames),dict(raw=wait,latency_s=1))
         return False
-    with patch('proactive_v1.visual_intent_live.time.monotonic',side_effect=lambda:ticks[0]),patch.object(s.stop,'wait',side_effect=advance):
+    with patch('proactive_v2.visual_intent_live.time.monotonic',side_effect=lambda:ticks[0]),patch.object(s.stop,'wait',side_effect=advance):
         voice.play_output(*voice._play_queue.get_nowait())
     assert len(played)==1
     assert s.agent.logger.get(notification.output_id)['delivery_status']=='FAILED'

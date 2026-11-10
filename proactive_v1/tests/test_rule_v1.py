@@ -181,7 +181,7 @@ def test_real_voice_event_path_refreshes_tasks_then_acks_playback(cancel_before_
     from proactive_v1.rule_service import RuleBasedVoice
     from proactive_v1.laptop import LaptopSettings
     from proactive_v1.output import RealtimeOutputAdapter
-    from proactive_v1.tests.test_visual_intent_live import generated
+    from proactive_v2.tests.test_visual_intent_live import generated
     item, helper = service()
     played, sent = [], []
     voice = RuleBasedVoice(LaptopSettings(echo_tail_seconds=0), lambda e: None,
@@ -226,7 +226,7 @@ def attach_real_voice(item):
 
 @pytest.mark.parametrize('change', ['deleted', 'midnight', 'work', 'speech', 'pause'])
 def test_final_audio_gate_after_preparation_rechecks_task_and_sensors(change):
-    from proactive_v1.tests.test_visual_intent_live import generated
+    from proactive_v2.tests.test_visual_intent_live import generated
     item, helper = service()
     if change == 'midnight':
         item.clock._now = datetime(2026, 10, 28, 14, 59, 59, tzinfo=timezone.utc)
@@ -255,7 +255,7 @@ def test_final_audio_gate_after_preparation_rechecks_task_and_sensors(change):
 
 @pytest.mark.parametrize('started,raises', [(True, False), (True, True), (False, False)])
 def test_partial_audio_is_unknown_and_never_retried(started, raises, tmp_path):
-    from proactive_v1.tests.test_visual_intent_live import generated
+    from proactive_v2.tests.test_visual_intent_live import generated
     path = tmp_path / 'partial.sqlite3'
     item, _ = service(store=SQLiteStore(path))
     voice = attach_real_voice(item)

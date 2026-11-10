@@ -1,7 +1,7 @@
 """Failure recovery must discard an old ASK and never respawn after close."""
 import threading
 
-from proactive_v1.tests.test_visual_intent_live import service, ready, pixels, tmp_path
+from proactive_v2.tests.test_visual_intent_live import service, ready, pixels, tmp_path
 
 
 class Worker:
@@ -108,7 +108,7 @@ def test_owned_voice_reconnects_without_reusing_old_output_queue(tmp_path):
     item._owns_voice = True
     first = item.voice
     first.connect.side_effect = ConnectionError('voice disconnected')
-    from proactive_v1.visual_intent_live import LiveIntentVoice
+    from proactive_v2.visual_intent_live import LiveIntentVoice
     second = LiveIntentVoice(item.devices, item._emit_voice, play=item._play,
                              on_general_speech=item.note_general_speech)
     second.connect = lambda: item.stop.set()
@@ -126,7 +126,7 @@ def test_owned_voice_reconnects_without_reusing_old_output_queue(tmp_path):
 
 
 def test_long_running_event_log_has_bounded_rotated_history(tmp_path, monkeypatch):
-    from proactive_v1 import visual_intent_live
+    from proactive_v2 import visual_intent_live
     monkeypatch.setattr(visual_intent_live, 'EVENT_LOG_MAX_BYTES', 2048, raising=False)
     item = service(tmp_path)
     try:

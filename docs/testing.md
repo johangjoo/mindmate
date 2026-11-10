@@ -34,8 +34,8 @@ FOCUSED로 분류해, 반복 손동작만으로 강한 집중을 단정하지 �
 로컬 기록: `proactive_v1/runtime/focus-aware-20261108/gpu-smoke.json`.
 
 ```powershell
-$env:PYTHONPATH='D:/Mind/mindmate/proactive_v1/runtime/deps;D:/Mind/mindmate/mem_proactive/src'
-.\venv\Scripts\python.exe -m pytest -q tests proactive_v1/tests mem_proactive/tests --tb=short
+$env:PYTHONPATH='proactive_v1/runtime/deps'
+.\venv\Scripts\python.exe -m pytest -q tests proactive_v1/tests proactive_v2/tests --tb=short
 ```
 
 연구 suite는 `experiments/activity_recognition/.venv/Scripts/python.exe`로
@@ -111,7 +111,7 @@ git ls-files -ci --exclude-standard
 
 `test_remote_intent.py`는 localhost HTTP 서버를 실제로 띄우고 GPU만 가짜 모델로 대체해 인증·프레임 제한·정책/요청 매칭·모델 장애·초기 로딩 시간 초과를 검증한다. `test_device_recovery.py`는 모델/센서/음성 복구와 종료, 로그 순환을 검사한다. `test_device_runtime.py`는 GPU 없는 import와 자체 음성 세션 상태 연결을 검사한다.
 
-2026-11-09 별도로 실제 Qwen GPU worker와 localhost HTTP 전송을 연결했다. 저장된 타이핑/소파 영상에서 각각 FOCUSED/WAIT와 CASUAL/ASK를 받았고 왕복 약 6.05초/4.53초였다. 실제 기기 카메라·음성 출력·LAN 연결 시험은 포함하지 않았다. 배치/남은 검증은 [기기 실행 안내](proactive-device.md)를 참고한다.
+2026-11-09 별도로 실제 Qwen GPU worker와 localhost HTTP 전송을 연결했다. 저장된 타이핑/소파 영상에서 각각 FOCUSED/WAIT와 CASUAL/ASK를 받았고 왕복 약 6.05초/4.53초였다. 실제 기기 카메라·음성 출력·LAN 연결 시험은 포함하지 않았다. 배치/남은 검증은 [기기 실행 안내](../proactive_v2/DEVICE.md)를 참고한다.
 
 최종 코드 검증 결과:
 

@@ -8,8 +8,8 @@ from urllib.error import HTTPError
 import numpy as np
 import pytest
 
-from proactive_v1.tests.test_focus_aware import observation
-from proactive_v1.tests.test_visual_intent_live import tmp_path
+from proactive_v2.tests.test_focus_aware import observation
+from proactive_v2.tests.test_visual_intent_live import tmp_path
 
 TOKEN = 'test-only-remote-token-123456789'
 
@@ -33,7 +33,7 @@ class Model:
 
 @contextmanager
 def running_server(model=None):
-    from proactive_v1.visual_intent_server import create_server
+    from proactive_v2.visual_intent_server import create_server
     model = model or Model()
     server = create_server(('127.0.0.1', 0), TOKEN, lambda: model, 'focus_aware')
     thread = threading.Thread(target=server.serve_forever, daemon=True)
@@ -52,7 +52,7 @@ def frames():
 
 
 def test_device_transports_three_bounded_frames_and_preserves_capture_times():
-    from proactive_v1.remote_intent import RemoteVisualIntentProcess
+    from proactive_v2.remote_intent import RemoteVisualIntentProcess
     with running_server() as (url, model):
         client = RemoteVisualIntentProcess(url, TOKEN, decision_policy='focus_aware')
         client.start()
@@ -67,7 +67,7 @@ def test_device_transports_three_bounded_frames_and_preserves_capture_times():
 
 
 def test_authentication_and_policy_mismatch_cannot_start_device():
-    from proactive_v1.remote_intent import RemoteVisualIntentProcess
+    from proactive_v2.remote_intent import RemoteVisualIntentProcess
     with running_server() as (url, model):
         for token, policy in [('wrong-token', 'focus_aware'), (TOKEN, 'rest_only')]:
             with pytest.raises(RuntimeError):
@@ -90,7 +90,7 @@ def test_server_rejects_invalid_or_path_based_frames(body):
 
 
 def test_remote_selection_does_not_create_local_gpu_worker(monkeypatch):
-    from proactive_v1.remote_intent import create_intent_worker, RemoteVisualIntentProcess
+    from proactive_v2.remote_intent import create_intent_worker, RemoteVisualIntentProcess
     from proactive_v1.vlm_config import VLMSettings
     monkeypatch.setenv('MINDMATE_VLM_SERVER_URL', 'http://127.0.0.1:8765')
     monkeypatch.setenv('MINDMATE_VLM_SERVER_TOKEN', TOKEN)
@@ -102,9 +102,9 @@ def test_remote_selection_does_not_create_local_gpu_worker(monkeypatch):
 
 
 def test_remote_result_is_rechecked_against_current_task_and_focus(tmp_path):
-    from proactive_v1.remote_intent import RemoteVisualIntentProcess
+    from proactive_v2.remote_intent import RemoteVisualIntentProcess
     from proactive_v1.tests.test_task_reminders import task_v2
-    from proactive_v1.tests.test_focus_aware import observe
+    from proactive_v2.tests.test_focus_aware import observe
     item, _ = task_v2(tmp_path)
     try:
         with running_server() as (url, _):
@@ -128,7 +128,7 @@ def test_remote_result_is_rechecked_against_current_task_and_focus(tmp_path):
     dict(raw=observation(), hit_token_limit=True),
 ])
 def test_invalid_model_output_never_becomes_device_permission(result):
-    from proactive_v1.remote_intent import RemoteVisualIntentProcess
+    from proactive_v2.remote_intent import RemoteVisualIntentProcess
     model = Model()
     model.infer = lambda frames: result
     with running_server(model) as (url, _):
@@ -141,7 +141,7 @@ def test_invalid_model_output_never_becomes_device_permission(result):
 
 
 def test_model_crash_is_recreated_on_next_remote_request():
-    from proactive_v1.remote_intent import RemoteVisualIntentProcess
+    from proactive_v2.remote_intent import RemoteVisualIntentProcess
     model = Model()
     actual = model.infer
     def fail_once(frames):
@@ -161,8 +161,8 @@ def test_model_crash_is_recreated_on_next_remote_request():
 @pytest.mark.parametrize('field,value', [('id', 'old-request'), ('timestamps', [1, 2, 3]),
                                         ('decision_policy', 'rest_only')])
 def test_reply_must_match_request_identity_times_and_policy(monkeypatch, field, value):
-    from proactive_v1.remote_intent import RemoteVisualIntentProcess
-    from proactive_v1.visual_intent_server import _Handler
+    from proactive_v2.remote_intent import RemoteVisualIntentProcess
+    from proactive_v2.visual_intent_server import _Handler
     original = _Handler._reply
     def reply(handler, status, body):
         if 'result' in body:
@@ -178,7 +178,7 @@ def test_reply_must_match_request_identity_times_and_policy(monkeypatch, field, 
 
 
 def test_slow_initial_model_load_survives_client_timeout():
-    from proactive_v1.remote_intent import RemoteVisualIntentProcess
+    from proactive_v2.remote_intent import RemoteVisualIntentProcess
     model = Model()
     loading = threading.Event()
     release = threading.Event()
@@ -220,7 +220,7 @@ def test_slow_initial_model_load_survives_client_timeout():
 
 def test_oversize_body_is_rejected_before_read_or_inference():
     from http.client import HTTPConnection
-    from proactive_v1.intent_protocol import MAX_REQUEST_BYTES
+    from proactive_v2.intent_protocol import MAX_REQUEST_BYTES
     with running_server() as (url, model):
         connection = HTTPConnection('127.0.0.1', int(url.rsplit(':', 1)[1]), timeout=2)
         try:

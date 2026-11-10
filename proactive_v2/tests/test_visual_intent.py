@@ -3,7 +3,7 @@ import pytest
 
 
 def api():
-    from proactive_v1 import visual_intent
+    from proactive_v2 import visual_intent
     return visual_intent
 
 

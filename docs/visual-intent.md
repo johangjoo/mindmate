@@ -1,6 +1,6 @@
 # V2 Visual Intent: 현재 동작과 한계
 
-GPU PC와 실제 기기를 분리해 상시 실행하는 명령·설정은 [기기 실행 안내](proactive-device.md)를 참고한다.
+GPU PC와 실제 기기를 분리해 상시 실행하는 명령·설정은 [기기 실행 안내](../proactive_v2/DEVICE.md)를 참고한다.
 
 ## 입력에서 실제 발화까지
 
@@ -29,7 +29,7 @@ attention은 실제 정신 상태의 정답이 아닌 시각적 가설이다. �
 
 ## 현재 설정
 
-`proactive_v1/visual_intent_settings.json`은 기본 10초 uniform, 262144 pixels, max_new_tokens 160이다. `frame_sampling=recent`는 T−window/T−1/T이며 5/10초 창을 선택할 수 있지만 기본값은 아니다. 실제 timestamp 오차 ±0.25초와 최신 프레임 나이를 검사한다.
+`proactive_v2/visual_intent_settings.json`은 기본 10초 uniform, 262144 pixels, max_new_tokens 160이다. `frame_sampling=recent`는 T−window/T−1/T이며 5/10초 창을 선택할 수 있지만 기본값은 아니다. 실제 timestamp 오차 ±0.25초와 최신 프레임 나이를 검사한다.
 
 버퍼는 0.2초 이상 간격, 최대 64장으로 제한하고 관찰 창 밖 프레임을 제거한다. 실제 입력은 세 장이다. GPU 요청은 한 번에 하나이며 추론 뒤 3초 고정 대기는 없다. 최신 유효 ASK는 Agent를 즉시 깨운다.
 

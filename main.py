@@ -57,7 +57,7 @@ def _parse_args() -> Namespace:
     proactive.add_argument('--visual-intent', '--proactive-v2', dest='visual_intent', action='store_true',
                            help='단일 4B Visual Intent와 실제 공유 장치·음성 테스트 경로를 명시적으로 활성화한다.')
     parser.add_argument('--proactive-settings', default=str(Path(__file__).parent / 'proactive_v1/vlm_settings.json'))
-    parser.add_argument('--visual-intent-settings', default=str(Path(__file__).parent / 'proactive_v1/visual_intent_settings.json'))
+    parser.add_argument('--visual-intent-settings', default=str(Path(__file__).parent / 'proactive_v2/visual_intent_settings.json'))
     parser.add_argument('--visual-intent-test-task', default=None, help='이 실행에서만 쓸 명시적 테스트 Task. 원격 기억에 쓰지 않는다.')
     parser.add_argument('--visual-intent-permission', action='store_true', help='실험용 허락 질문/YES/NO 경로를 사용한다.')
     args = parser.parse_args()
@@ -130,14 +130,14 @@ def _start_rule_v1(args: Namespace):
 def _start_visual_intent(args: Namespace):
     """기존 --proactive factory를 바꾸지 않고 새 경로만 선택한다."""
     if __package__:
-        from .proactive_v1.visual_intent_live import VisualIntentLiveService
-        from .proactive_v1.visual_intent_bridge import IntentBridgeSettings
+        from .proactive_v2.visual_intent_live import VisualIntentLiveService
+        from .proactive_v2.visual_intent_bridge import IntentBridgeSettings
         from .proactive_v1.vlm_config import VLMSettings
         from .proactive_v1.laptop import LaptopSettings
         from .proactive_v1.config import Settings
     else:
-        from proactive_v1.visual_intent_live import VisualIntentLiveService
-        from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+        from proactive_v2.visual_intent_live import VisualIntentLiveService
+        from proactive_v2.visual_intent_bridge import IntentBridgeSettings
         from proactive_v1.vlm_config import VLMSettings
         from proactive_v1.laptop import LaptopSettings
         from proactive_v1.config import Settings

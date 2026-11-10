@@ -8,8 +8,8 @@ from proactive_v1.clock import FakeClock
 from proactive_v1.memory import MockMemoryAdapter
 from proactive_v1.storage import SQLiteStore
 from proactive_v1.vlm_config import VLMSettings
-from proactive_v1.visual_intent_bridge import IntentBridgeSettings
-from proactive_v1.tests.test_visual_intent_bridge import NOW,RAW
+from proactive_v2.visual_intent_bridge import IntentBridgeSettings
+from proactive_v2.tests.test_visual_intent_bridge import NOW,RAW
 from proactive_v1.models import SensorSnapshot
 import pytest
 
@@ -18,13 +18,13 @@ import pytest
 def tmp_path():
     from pathlib import Path
     from tempfile import TemporaryDirectory
-    directory=Path(__file__).resolve().parents[1]/'runtime/tmp'
+    directory=Path(__file__).resolve().parents[2]/'proactive_v1/runtime/tmp'
     directory.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(dir=directory) as path:yield Path(path)
 
 
 def service(tmp_path,permission_mode=True):
-    from proactive_v1.visual_intent_live import VisualIntentLiveService
+    from proactive_v2.visual_intent_live import VisualIntentLiveService
     voice=Mock();voice.is_ready.return_value=True;voice.audio_ready.return_value=True
     s=VisualIntentLiveService(replace(VLMSettings(),enabled=True,max_pixels=262144,max_new_tokens=640),
         SimpleNamespace(is_connected=True,is_session_configured=True,is_responding=False),
@@ -81,7 +81,7 @@ def test_participant_labels_are_separate_and_require_explicit_analysis_id(tmp_pa
 
 
 def attach_voice(s):
-    from proactive_v1.visual_intent_live import LiveIntentVoice
+    from proactive_v2.visual_intent_live import LiveIntentVoice
     from proactive_v1.laptop import LaptopSettings
     from proactive_v1.output import RealtimeOutputAdapter
     sent=[];played=[]
@@ -142,7 +142,7 @@ def test_move_during_tts_blocks_actual_audio_and_general_speech_holds(tmp_path):
 
 
 def test_no_task_not_misreported_as_model_wait_and_test_task_not_persisted(tmp_path):
-    from proactive_v1.visual_intent_live import TestTaskOverlay
+    from proactive_v2.visual_intent_live import TestTaskOverlay
     s=service(tmp_path);s.agent.memory=MockMemoryAdapter([]);ready(s)
     assert s.agent.tick().action.value=='IGNORE'
     assert s.bridge.latest()['decision']=='ASK_PERMISSION'

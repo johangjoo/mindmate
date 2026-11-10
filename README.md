@@ -12,6 +12,7 @@ MindMate는 Realtime 대화, Task·Memory, 상황에 따른 선제 알림을 연
 | V1 규칙 기반 일정 알림 | `python main.py --proactive-v1` | 단일 사진 → WORK/REST 규칙 → 서버 future_tasks → 직접 음성 |
 | 기존 VLM 선제 알림 | `python main.py --proactive` | 별도 GPU 관측·누적 휴식 근거·허락 질문 |
 | V2 Visual Intent | `python main.py --visual-intent` | 과거·현재 세 이미지의 단일 Qwen 판단과 실제 음성 경로 |
+| V2 상시 기기(Raspberry Pi + GPU PC) | 기기 `python -m proactive_v2.device_runtime`, GPU PC `python -m proactive_v2.visual_intent_server` | PIR 재실 게이트, 원격 GPU 추론. 실기기 검증 전 |
 | 허락 기반 Agent 합성 데모/GUI | `python -m proactive_v1 --demo` | 합성 센서·응답·출력. 실제 사용자 검증 아님 |
 
 콘솔은 `--agent study`와 `--agent chef`를 지원합니다. 기억 검색·Task 작성, Google Calendar 일정 관리, Open-Meteo 날씨 도구가 연결되어 있습니다. Calendar·Memory는 각각의 인증과 외부 서비스가 필요합니다.
@@ -54,6 +55,8 @@ flowchart LR
 
 현재 한계는 장면 변화의 반복 보류, 추론 지연, 활동·휴식의 오판, 실제 음성 YES 누락입니다. 활동 중 오개입률이나 시선에 독립적인 휴식 인식률은 충분한 정답 라벨로 검증되지 않았습니다. [상세 구조와 검증 한계](docs/visual-intent.md)를 참고하세요.
 
+V2 코드·설정·테스트는 `proactive_v2/`에 모여 있습니다. 기기/GPU PC 역할, 실행 경로, 발화를 막는 조건과 V1 공용 코드 의존성은 [Proactive V2 README](proactive_v2/README.md)를 참고하세요.
+
 ## 기술 스택과 폴더
 
 Python, WebSocket Realtime API, NumPy/OpenCV/sounddevice, PyTorch/Transformers/bitsandbytes, SQLite, Tkinter를 사용합니다. 실제 검증 환경은 Windows 11/Python 3.12/CUDA GPU이며 다른 OS의 장치 실행은 보장하지 않습니다.
@@ -64,8 +67,9 @@ mindmate/
 ├─ config.py, .env.example, requirements*.txt
 ├─ handlers/                 # 서버 이벤트와 tool 호출
 ├─ db/                       # 외부 Memory HTTP 클라이언트
-├─ proactive_v1/             # Agent·장치·GUI·VLM·Visual Intent·tests
-│  └─ runtime/               # 로컬 DB·모델·로그·감사 결과, Git 제외
+├─ proactive_v1/             # V1·공용 Agent·장치·GUI·VLM·tests (V2 이전 경로 호환 wrapper 포함)
+│  └─ runtime/               # 로컬 DB·모델·로그·감사 결과(V2 실행 기록 포함), Git 제외
+├─ proactive_v2/             # V2 기기 실행·GPU 서버·PIR·DB 정리·발화 정책·설정·tests
 ├─ proactive/app/hardware.py # 공유 카메라·마이크 어댑터만 유지
 ├─ experiments/activity_recognition/
 │  ├─ vlm_ab/                # V2가 재사용하는 필수 backend/유틸리티

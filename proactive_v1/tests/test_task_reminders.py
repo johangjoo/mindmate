@@ -12,8 +12,8 @@ from proactive_v1.models import DeliveryReceipt, DeliveryStatus, SensorSnapshot
 from proactive_v1.output import CallbackOutputAdapter
 from proactive_v1.storage import SQLiteStore
 from proactive_v1.tests.test_rule_v1 import NOW, task, memory_for, service
-from proactive_v1.tests.test_visual_intent_live import pixels, attach_voice, generated, tmp_path
-from proactive_v1.tests.test_visual_intent_bridge import RAW
+from proactive_v2.tests.test_visual_intent_live import pixels, attach_voice, generated, tmp_path
+from proactive_v2.tests.test_visual_intent_bridge import RAW
 
 
 def test_future_task_can_be_reminded_early_and_query_includes_future_dates():
@@ -84,9 +84,9 @@ def test_local_commands_persist_and_invalidate_reserved_audio(tmp_path):
 
 
 def task_v2(tmp_path, store=None, rows=None, save_test_frames=False, **options):
-    from proactive_v1.visual_intent_live import VisualIntentLiveService
+    from proactive_v2.visual_intent_live import VisualIntentLiveService
     from proactive_v1.vlm_config import VLMSettings
-    from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+    from proactive_v2.visual_intent_bridge import IntentBridgeSettings
     memory, helper = memory_for(rows)
     voice = Mock()
     voice.is_ready.return_value = voice.audio_ready.return_value = True
@@ -184,14 +184,14 @@ def test_invalid_commands_do_not_change_settings(command):
 
 def test_default_versions_open_same_user_database(tmp_path):
     from proactive_v1.rule_service import RuleBasedService
-    from proactive_v1.visual_intent_live import VisualIntentLiveService
+    from proactive_v2.visual_intent_live import VisualIntentLiveService
     from proactive_v1.vlm_config import VLMSettings
     memory, _ = memory_for()
     session = SimpleNamespace(is_connected=True, is_session_configured=True, is_responding=False)
     with patch('proactive_v1.service.SQLiteStore', return_value=SQLiteStore()) as v1_store:
         v1 = RuleBasedService(VLMSettings(), session, memory=memory, clock=memory.clock, voice=Mock())
     memory2, _ = memory_for()
-    with patch('proactive_v1.visual_intent_live.SQLiteStore', return_value=SQLiteStore()) as v2_store:
+    with patch('proactive_v2.visual_intent_live.SQLiteStore', return_value=SQLiteStore()) as v2_store:
         v2 = VisualIntentLiveService(VLMSettings(), session, memory=memory2, clock=memory2.clock,
             voice=Mock(), emit=lambda e: None, run_directory=tmp_path)
     try:
@@ -232,7 +232,7 @@ def test_v2_final_pcm_check_blocks_changed_task_or_context(tmp_path, change):
         item.clock.advance(seconds=9 * 3600)
     else:
         item.bridge.invalidate('working again')
-    with patch('proactive_v1.visual_intent_live.play_pcm') as play:
+    with patch('proactive_v2.visual_intent_live.play_pcm') as play:
         assert not item._play(b'\0\0', None, voice.stop)
         play.assert_not_called()
     item.close()

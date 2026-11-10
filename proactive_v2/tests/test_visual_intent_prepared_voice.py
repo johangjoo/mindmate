@@ -4,7 +4,7 @@ import json
 from unittest.mock import patch
 from datetime import timedelta
 
-from proactive_v1.tests.test_visual_intent_live import service,ready,attach_voice,tmp_path,pixels
+from proactive_v2.tests.test_visual_intent_live import service,ready,attach_voice,tmp_path,pixels
 
 
 def finish_preparation(voice,*,completed=True):
@@ -67,7 +67,7 @@ def test_closing_during_preparation_never_looks_up_fake_output(tmp_path):
 def test_preparation_timeout_releases_connection_without_fabricated_permission(tmp_path):
     s=service(tmp_path);ready(s);voice,_,_=attach_voice(s)
     voice.prepare_question(s.agent.settings.question_text)
-    with patch('proactive_v1.visual_intent_live.time.monotonic',return_value=voice._preparation_started+16):
+    with patch('proactive_v2.visual_intent_live.time.monotonic',return_value=voice._preparation_started+16):
         voice.poll_preparation()
     assert voice.stop.is_set() and not voice.is_ready()
     assert s.agent.permission.active() is None

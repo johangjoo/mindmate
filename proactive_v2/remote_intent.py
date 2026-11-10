@@ -9,7 +9,11 @@ from uuid import uuid4
 
 from .intent_protocol import (MAX_FRAME_EDGE, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
                               POLICIES, unique_pairs, validate_frames)
-from .vlm_process import VLMWorkerError
+# V1 공용 모듈 재사용. mindmate 패키지 실행(main.py 패키지 모드)과 프로젝트 루트 실행을 모두 지원한다.
+if __package__.startswith('mindmate.'):
+    from ..proactive_v1.vlm_process import VLMWorkerError
+else:
+    from proactive_v1.vlm_process import VLMWorkerError
 
 
 class _NoRedirect(HTTPRedirectHandler):

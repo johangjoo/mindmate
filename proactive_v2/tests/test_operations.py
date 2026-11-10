@@ -9,14 +9,14 @@ import time
 
 import pytest
 
-from proactive_v1.lifecycle import RetentionSettings, cleanup_database, cleanup_due, cleanup_run_folders
+from proactive_v2.lifecycle import RetentionSettings, cleanup_database, cleanup_due, cleanup_run_folders
 from proactive_v1.models import SensorSnapshot
-from proactive_v1.presence import ACTIVE, GRACE, IDLE, FilePresenceSource, PresenceGate, PresenceSettings
+from proactive_v2.presence import ACTIVE, GRACE, IDLE, FilePresenceSource, PresenceGate, PresenceSettings
 from proactive_v1.storage import SQLiteStore
-from proactive_v1.tests.test_focus_aware import observation, observe
+from proactive_v2.tests.test_focus_aware import observation, observe
 from proactive_v1.tests.test_rule_v1 import NOW, task
 from proactive_v1.tests.test_task_reminders import task_v2
-from proactive_v1.tests.test_visual_intent_live import pixels, tmp_path
+from proactive_v2.tests.test_visual_intent_live import pixels, tmp_path
 
 
 class Mono:

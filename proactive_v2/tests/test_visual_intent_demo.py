@@ -2,7 +2,7 @@ import json
 import pytest
 
 from experiments.activity_recognition.vlm_ab.intent_demo import simulate
-from proactive_v1.tests.test_visual_intent_bridge import RAW
+from proactive_v2.tests.test_visual_intent_bridge import RAW
 
 
 def test_demo_requires_permission_to_actually_happen():

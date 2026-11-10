@@ -49,6 +49,6 @@ Realtime 응답은 `conversation: none`과 명시적 대화 입력을 사용하�
 
 ## 성능과 재현
 
-`/intent scenario <이름>` → 실제 행동 → `/intent mark TAKING_BREAK` → 휴식 → 직접 발화 → 음성 응답 → `/intent end` → `q`로 기록한다. 마커 입력과 실제 동작의 오차를 기록해야 한다. `python -m proactive_v1.visual_intent_metrics <실행 폴더>`의 `direct_speech`에서 T0–T6, 실제 시작 분포와 미발화 사례를 확인한다. 최상위의 이전 허락 질문 수치와 섞지 않는다. DAC는 장치 API 추정이며 사람이 들은 시각의 직접 측정이 아니다.
+`/intent scenario <이름>` → 실제 행동 → `/intent mark TAKING_BREAK` → 휴식 → 직접 발화 → 음성 응답 → `/intent end` → `q`로 기록한다. 마커 입력과 실제 동작의 오차를 기록해야 한다. `python -m proactive_v2.visual_intent_metrics <실행 폴더>`의 `direct_speech`에서 T0–T6, 실제 시작 분포와 미발화 사례를 확인한다. 최상위의 이전 허락 질문 수치와 섞지 않는다. DAC는 장치 API 추정이며 사람이 들은 시각의 직접 측정이 아니다.
 
 새 직접 발화의 실제 사용자 행동/음성 성공률과 5초 목표는 미검증이다. 이전 허락 질문의 성공 기록을 새 기능 검증으로 재사용하지 않는다. 자동 테스트와 최종 실행 결과는 [검증 보고서](companion-validation.md)를 참고한다.

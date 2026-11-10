@@ -16,7 +16,11 @@ import shutil
 import time
 from typing import Any
 
-from .clock import utc
+# V1 공용 모듈 재사용. mindmate 패키지 실행(main.py 패키지 모드)과 프로젝트 루트 실행을 모두 지원한다.
+if __package__.startswith('mindmate.'):
+    from ..proactive_v1.clock import utc
+else:
+    from proactive_v1.clock import utc
 
 ACTIVE_PROBES = ('REQUESTED', 'AWAITING_RESPONSE', 'GRANTED', 'NOTIFICATION_PENDING', 'UNRESOLVED')
 ERROR_EVENTS = ('vlm_failed', 'vlm_result_invalid', 'sensor_unavailable', 'sensor_close_error', 'voice_unavailable',

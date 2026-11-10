@@ -16,7 +16,7 @@ RAW=json.dumps(dict(past='folding clothes',now='hands off clothes, supported bac
 
 
 def bridge(**options):
-    from proactive_v1.visual_intent_bridge import VisualIntentBridge,IntentBridgeSettings
+    from proactive_v2.visual_intent_bridge import VisualIntentBridge,IntentBridgeSettings
     settings=options.pop('settings',IntentBridgeSettings(enabled=True))
     item=VisualIntentBridge(settings,session=SimpleNamespace(is_connected=True,is_session_configured=True,is_responding=False),
         memory=MockMemoryAdapter(options.pop('facts',[dict(memory_id='test-task',memory_type='task',content='발표 준비 미완료',created_at=NOW.isoformat())])),
@@ -69,7 +69,7 @@ def test_ending_activity_without_established_rest_cannot_ask():
 
 
 def test_task_conversation_dnd_stale_disabled_and_playback_rechecks():
-    from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+    from proactive_v2.visual_intent_bridge import IntentBridgeSettings
     assert bridge(facts=[]).agent.tick().action.value=='IGNORE'
     assert bridge(settings=IntentBridgeSettings()).agent.tick().action.value=='WAIT'
     assert bridge(settings=IntentBridgeSettings(enabled=True,dnd_start='11:00',dnd_end='13:00')).agent.tick().action.value=='WAIT'
@@ -101,7 +101,7 @@ def test_shared_sensors_only_and_work_label_does_not_override_vlm():
 
 
 def test_loud_non_speech_sound_does_not_block_unless_rms_gate_enabled():
-    from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+    from proactive_v2.visual_intent_bridge import IntentBridgeSettings
     # 타이핑/생활 소음: RMS는 크지만 서버 VAD는 발화가 아니라고 판단한 상태.
     noisy=dict(person_count=1,camera_available=True,audio_available=True,speech_activity=False,sound_rms=.2)
     item=bridge();item.clock.advance(.1);item.ingest(SensorSnapshot(item.clock.now(),**noisy))
@@ -115,7 +115,7 @@ def test_loud_non_speech_sound_does_not_block_unless_rms_gate_enabled():
 
 
 def test_observation_age_limit_is_configurable_and_bounded():
-    from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+    from proactive_v2.visual_intent_bridge import IntentBridgeSettings
     item=bridge(settings=IntentBridgeSettings(enabled=True,observation_max_age_seconds=20.0))
     item.clock.advance(15)
     item.ingest(SensorSnapshot(item.clock.now(),person_count=1,camera_available=True,audio_available=True,speech_activity=False,sound_rms=.001))

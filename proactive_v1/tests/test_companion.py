@@ -6,7 +6,7 @@ import pytest
 from proactive_v1.companion import CompanionPolicy, Preferences
 from proactive_v1.models import DeliveryStatus
 from proactive_v1.storage import SQLiteStore
-from proactive_v1.tests.test_visual_intent_live import service, ready, tmp_path
+from proactive_v2.tests.test_visual_intent_live import service, ready, tmp_path
 
 
 def direct(tmp_path, level='medium'):
@@ -103,7 +103,7 @@ def test_safety_gate_identical(tmp_path, level):
 def test_direct_voice_ack_and_followup_same_connection(tmp_path):
     import time
     import json
-    from proactive_v1.tests.test_visual_intent_live import attach_voice, generated
+    from proactive_v2.tests.test_visual_intent_live import attach_voice, generated
     from proactive_v1.companion_dialogue import CompanionDialogue
     s = direct(tmp_path)
     voice, sent, played = attach_voice(s)
@@ -148,8 +148,8 @@ def test_low_allows_important_or_imminent_not_expiry_only(tmp_path):
 
 
 def test_failed_output_retry_and_unknown_never_replayed(tmp_path):
-    from proactive_v1.tests.test_visual_intent_live import pixels
-    from proactive_v1.tests.test_visual_intent_bridge import RAW
+    from proactive_v2.tests.test_visual_intent_live import pixels
+    from proactive_v2.tests.test_visual_intent_bridge import RAW
     from proactive_v1.models import SensorSnapshot
     def current(s):
         import numpy as np
@@ -186,7 +186,7 @@ def test_dnd_not_masked_by_recent_general_speech(tmp_path):
 
 def test_final_device_gate_rechecks_pause_after_dialogue_prepare(tmp_path):
     from unittest.mock import patch
-    from proactive_v1.tests.test_visual_intent_live import attach_voice
+    from proactive_v2.tests.test_visual_intent_live import attach_voice
     from proactive_v1.companion_dialogue import CompanionDialogue
     from proactive_v1.models import DecisionAction
     s=direct(tmp_path)
@@ -201,7 +201,7 @@ def test_final_device_gate_rechecks_pause_after_dialogue_prepare(tmp_path):
     assert s.agent.prepare_playback('reply')
     s.handle_text('/proactive pause')
     voice._playing_output_id='reply'
-    with patch('proactive_v1.visual_intent_live.play_pcm') as play:
+    with patch('proactive_v2.visual_intent_live.play_pcm') as play:
         assert not s._play(b'\0\0'*10,None,s.stop)
         play.assert_not_called()
     s.close()
@@ -246,7 +246,7 @@ def test_partial_audio_failure_is_unknown_not_retried(tmp_path):
 
 def test_late_transcript_started_within_window_is_accepted_and_decline_preserved(tmp_path):
     import time
-    from proactive_v1.tests.test_visual_intent_live import attach_voice
+    from proactive_v2.tests.test_visual_intent_live import attach_voice
     from proactive_v1.companion_dialogue import CompanionDialogue
     s=direct(tmp_path,'high')
     voice,_,_=attach_voice(s)
@@ -271,7 +271,7 @@ def test_late_transcript_started_within_window_is_accepted_and_decline_preserved
 @pytest.mark.parametrize('level',['low','medium','high'])
 def test_actual_vlm_activity_blocks_even_important_task(tmp_path,level):
     import json
-    from proactive_v1.tests.test_visual_intent_bridge import RAW
+    from proactive_v2.tests.test_visual_intent_bridge import RAW
     s=direct(tmp_path,level)
     s.agent.memory.facts[0]['importance']=5
     s.clock.advance(.1)

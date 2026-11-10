@@ -1,7 +1,7 @@
 """공개 checkout에서도 기존 모델 경로와 명시적 로컬 경로를 구분한다."""
 from pathlib import Path
 import pytest
-from proactive_v1.tests.test_visual_intent_live import tmp_path
+from proactive_v2.tests.test_visual_intent_live import tmp_path
 
 
 def test_unset_or_empty_override_preserves_both_existing_defaults(monkeypatch):

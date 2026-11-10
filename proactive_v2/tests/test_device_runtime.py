@@ -7,7 +7,7 @@ def test_device_import_does_not_need_experiment_package_or_torch():
     from pathlib import Path
     root = Path(__file__).resolve().parents[2]
     result = subprocess.run([sys.executable, '-B', '-S', '-c',
-        'import sys; import proactive_v1.device_runtime; '
+        'import sys; import proactive_v2.device_runtime; '
         'assert "torch" not in sys.modules; '
         'assert not any(m.startswith("experiments") for m in sys.modules)'],
         cwd=root, capture_output=True, text=True, timeout=10)
@@ -15,7 +15,7 @@ def test_device_import_does_not_need_experiment_package_or_torch():
 
 
 def test_standalone_session_follows_voice_connection():
-    from proactive_v1.device_runtime import DeviceSession
+    from proactive_v2.device_runtime import DeviceSession
     session = DeviceSession()
     assert not session.is_connected
     connection = [True]

@@ -7,9 +7,9 @@ import pytest
 
 from proactive_v1.models import SensorSnapshot
 from proactive_v1.tests.test_task_reminders import task_v2
-from proactive_v1.tests.test_visual_intent_live import pixels, service, ready, tmp_path
-from proactive_v1.visual_intent import parse_intent
-from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+from proactive_v2.tests.test_visual_intent_live import pixels, service, ready, tmp_path
+from proactive_v2.visual_intent import parse_intent
+from proactive_v2.visual_intent_bridge import IntentBridgeSettings
 
 
 def observation(attention='CASUAL', intent='CONTINUING_ACTIVITY', decision='ASK_PERMISSION'):
@@ -172,8 +172,8 @@ def test_invalid_focus_policy_settings_rejected(changes):
 
 @pytest.mark.parametrize('policy,missing_is_error', [('focus_aware', True), ('rest_only', False)])
 def test_estimator_requires_attention_only_for_new_policy(policy, missing_is_error):
-    from proactive_v1.visual_intent import VisualIntentEstimator
-    from proactive_v1.tests.test_visual_intent_bridge import RAW
+    from proactive_v2.visual_intent import VisualIntentEstimator
+    from proactive_v2.tests.test_visual_intent_bridge import RAW
     class Backend:
         def infer(self, prompt, **options):
             return dict(raw=RAW, error=None)
@@ -195,7 +195,7 @@ def test_casual_wait_is_not_promoted_to_permission(tmp_path):
 
 def test_new_focus_result_blocks_final_pcm_after_initial_approval(tmp_path):
     from unittest.mock import patch
-    from proactive_v1.tests.test_visual_intent_live import attach_voice
+    from proactive_v2.tests.test_visual_intent_live import attach_voice
     item, _ = task_v2(tmp_path)
     try:
         observe(item, observation())
@@ -205,7 +205,7 @@ def test_new_focus_result_blocks_final_pcm_after_initial_approval(tmp_path):
         assert item.agent.prepare_playback(output.output_id)
         voice._playing_output_id = output.output_id
         observe(item, observation(attention='FOCUSED', decision='WAIT'))
-        with patch('proactive_v1.visual_intent_live.play_pcm') as play:
+        with patch('proactive_v2.visual_intent_live.play_pcm') as play:
             assert not item._play(b'\0\0', None, voice.stop)
             play.assert_not_called()
     finally:

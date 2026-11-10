@@ -14,8 +14,8 @@ import pytest
 from proactive_v1.models import SensorSnapshot
 from proactive_v1.output import CallbackOutputAdapter
 from proactive_v1.tests.test_task_reminders import task_v2
-from proactive_v1.tests.test_visual_intent_bridge import RAW
-from proactive_v1.tests.test_visual_intent_live import attach_voice, generated, pixels, tmp_path  # noqa: F401
+from proactive_v2.tests.test_visual_intent_bridge import RAW
+from proactive_v2.tests.test_visual_intent_live import attach_voice, generated, pixels, tmp_path  # noqa: F401
 
 
 def live(tmp_path, *, max_age=20.0, recheck=.3):
@@ -149,7 +149,7 @@ def test_playback_yields_when_general_conversation_starts(tmp_path):
         on_started(dict(audio_started_at=item.clock.now().isoformat(), timing_source='test'))
         item.session.is_responding = True  # 재생 중 본 앱 대화 응답 시작
         return not stop.wait(2) and True
-    with patch('proactive_v1.visual_intent_live.play_pcm', side_effect=fake_play):
+    with patch('proactive_v2.visual_intent_live.play_pcm', side_effect=fake_play):
         assert not item._play(b'\0\0', None, voice.stop)
     assert item.speech_stats['yielded'] == 1 and item.speech_stats['playback_started'] == 1
     assert any(e['type'] == 'playback_yielded' and e['reason'] == 'conversation_started' for e in events)
@@ -159,7 +159,7 @@ def test_playback_yields_when_general_conversation_starts(tmp_path):
 
 
 def test_speech_latency_breakdown():
-    from proactive_v1.visual_intent_live import speech_latency
+    from proactive_v2.visual_intent_live import speech_latency
     record = dict(situation=dict(observation_at='2026-10-28T06:00:00+00:00'), timestamp='2026-10-28T06:00:06+00:00',
                   pre_playback_at='2026-10-28T06:00:09+00:00')
     value = speech_latency(record, '2026-10-28T06:00:09.200000+00:00')
