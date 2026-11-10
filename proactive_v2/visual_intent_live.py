@@ -52,6 +52,7 @@ from .visual_intent_process import B10FrameBuffer
 from .remote_intent import create_intent_worker
 from .presence import IDLE, PresenceGate, PresenceSettings, create_source
 from .lifecycle import RetentionSettings, cleanup_database, cleanup_due, cleanup_run_folders
+from .task_urgency import TimeUrgencyTaskPolicy
 
 EVENT_LOG_MAX_BYTES = 10 * 1024 * 1024
 # 생성된 음성을 버리지 않고 voice_recheck_timeout_seconds 동안 해제를 기다릴 수 있는 일시적 보류.
@@ -341,6 +342,7 @@ class VisualIntentLiveService(ProactiveService):
         self._preferences_store=None
         if task_memory:
             configure_task_notifications(self.agent)
+            self.agent.companion=TimeUrgencyTaskPolicy(self.agent.companion.preferences,memory,self.clock)
         elif not permission_mode:
             # 테스트 주입은 테스트 DB를 사용하고 실제 실행은 사용자별 영속 설정을 공유한다.
             self._preferences_store=store or SQLiteStore(local_path('runtime/companion-settings.sqlite3'))

@@ -63,6 +63,7 @@ flowchart TD
 | `visual_intent_server.py` | GPU PC HTTP 추론 서버(토큰 인증, 한 번에 하나씩 처리) |
 | `visual_intent_process.py`, `visual_intent_worker.py` | GPU worker 프로세스 관리와 Qwen 실행(`experiments/activity_recognition` backend 재사용) |
 | `visual_intent_metrics.py` | 실행 기록(`events.jsonl`)의 지연·미발화 집계 도구 |
+| `task_urgency.py` | 알림 가능한 Task를 예정 시각 기준 긴급도로 정렬. 내용 중요도는 순서에 반영하지 않음 |
 | `visual_intent_settings.json`, `operations_settings.json` | V2 전용 설정 |
 | `tests/` | V2 전용 테스트(Mock: API·카메라·마이크·GPU 없음) |
 
@@ -117,6 +118,17 @@ python main.py --proactive-v2
 GPU PC는 `proactive_v2`, `proactive_v1`, `experiments/activity_recognition`을 모두 받아야 한다. 방화벽·TLS 등은 [DEVICE.md](DEVICE.md)를 따른다.
 
 ## 5. 설정
+
+### 여러 Task의 알림 순서
+
+시간 긴급도는 매 선택마다 계산한다: **예정 시각 지남 → 2시간 이내 → 24시간 이내 → 그 이후**.
+날짜만 있는 Task는 오늘이면 보통, 미래 날짜면 낮음으로 분류하며 남은 초는 추정하지 않는다.
+같은 등급이면 예정 날짜/시각, 알림 가능 시각, 후보 ID 순이다. 날짜 전용 항목은 같은 날짜의 시각 지정 항목 뒤에 둔다.
+DB/로컬 `priority`는 보존하지만 현재 V2 순서에는 사용하지 않는다.
+
+알림 가능한 Task만 한 건씩 선택하고 최소 5분 간격과 중복 방지를 유지한다.
+`remind_at`을 따로 지정하지 않은 시각 지정 Task는 예정 시각부터 후보가 된다. 긴급도 계산만으로 사전 알림이 생기지는 않는다.
+시각이 지난 Task는 기존처럼 일정 날짜가 끝나면 만료한다.
 
 | 파일 | 주요 값 |
 |---|---|

@@ -106,11 +106,12 @@ def task_v2(tmp_path, store=None, rows=None, save_test_frames=False, **options):
     return item, helper
 
 
-def test_v2_uses_same_task_detector_policy_and_priority(tmp_path):
-    item, _ = task_v2(tmp_path, rows=[task(task_id=1), task(task_id=2, priority='high')])
+def test_v2_keeps_shared_task_settings_but_does_not_rank_by_content_priority(tmp_path):
+    item, _ = task_v2(tmp_path, rows=[task(task_id=1, remind_at='2026-10-28T14:00:00+09:00'),
+                                  task(task_id=2, priority='high')])
     result = item.agent.tick()
     assert result.action.value == 'INTERVENE'
-    assert item.agent.queue.get(result.candidate_id).source_memory_id == 'future-task:2'
+    assert item.agent.queue.get(result.candidate_id).source_memory_id == 'future-task:1'
     assert item.agent.logger.get(result.output_id)['output_kind'] == 'DIRECT'
     assert item.agent.settings.memory_refresh_seconds == 30
     assert item.handle_text('/proactive task 2 priority low')

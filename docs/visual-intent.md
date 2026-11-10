@@ -52,7 +52,7 @@ focus_aware GPU worker가 attention을 빠뜨린 새 출력은 오류로 보류�
 확실히 분리하지 못하므로 TV 소리가 말소리로 잡히면 보류될 수 있다. 음성 안전 검사는 해제하지 않았다.
 새 attention 정책의 실제 방 안 오개입률과 장시간 안정성은 아직 검증되지 않았다.
 
-기본 실행은 허락 질문 없이 `DIRECT` 출력을 생성한다. VLM의 ASK를 개입 기회로 해석하며, V1과 같은 `future_tasks` 알림 시각·중요도 정책을 사용한다. 현재 정책과 안전 조건을 예약 및 재생 직전에 다시 확인한다. `output_id`, DAC 추정, 완료 ACK를 유지하며 permission probe/가짜 YES는 만들지 않는다. 사용자 후속 응답은 같은 음성 연결에서 `DIALOGUE`로 처리한다. [공통 Task 정책](task-reminders.md)을 참고한다.
+기본 실행은 허락 질문 없이 `DIRECT` 출력을 생성한다. VLM의 ASK를 개입 기회로 해석하며, V1과 같은 `future_tasks` 알림 시각·전달 정책을 사용한다. V2의 후보 순서는 내용 중요도 대신 현재 시간 긴급도로 정한다. 현재 정책과 안전 조건을 예약 및 재생 직전에 다시 확인한다. `output_id`, DAC 추정, 완료 ACK를 유지하며 permission probe/가짜 YES는 만들지 않는다. 사용자 후속 응답은 같은 음성 연결에서 `DIALOGUE`로 처리한다. [공통 Task 정책](task-reminders.md)을 참고한다.
 
 2026-10-29 공개 사진과 보관 영상을 이용해 실제 GPU·Realtime 음성·스피커를 추가 확인했다.
 소파 휴식 사진에서 직접 알림 DELIVERED를 기록했으며, 연속 영상에서는 CPU 스레드 제한으로
