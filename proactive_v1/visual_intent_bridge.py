@@ -35,8 +35,17 @@ class IntentBridgeSettings:
     focus_scene_change_threshold: float = .08
     max_invalid_results: int = 3          # 연속 형식 오류가 이 수에 이르면 worker/연결을 다시 만든다.
     inference_requires_task: bool = False  # True: 지금 전달 가능한 Task가 있을 때만 GPU 추론을 요청한다.
+    # 소리 크기(RMS)만으로 발화를 막지 않는다. 사람 음성 여부는 Realtime 서버 VAD(speech_active)로 판단한다.
+    block_on_sound_rms: bool = False
+    # 서버 VAD 발화 종료 뒤 짧게 기다렸다가 다시 판단한다. 텍스트/허락 응답 등 일반 대화는 conversation_hold_seconds.
+    speech_end_hold_seconds: float = 3.0
 
     def __post_init__(self) -> None:
+        if type(self.block_on_sound_rms) is not bool:raise ValueError('block_on_sound_rms must be bool')
+        if (type(self.speech_end_hold_seconds) not in (int,float) or not math.isfinite(self.speech_end_hold_seconds)
+                or not 0<=self.speech_end_hold_seconds<=60):raise ValueError('invalid speech_end_hold_seconds')
+        if (type(self.observation_max_age_seconds) in (int,float) and math.isfinite(self.observation_max_age_seconds)
+                and self.observation_max_age_seconds>60):raise ValueError('observation_max_age_seconds must be <= 60')
         if type(self.max_invalid_results) is not int or not 1<=self.max_invalid_results<=20:
             raise ValueError('invalid max_invalid_results')
         if type(self.inference_requires_task) is not bool:raise ValueError('inference_requires_task must be bool')
@@ -83,7 +92,8 @@ class VisualIntentPredictor:
             return Prediction(PredictionValue.UNKNOWN,'최신 공유 센서 관측 부족')
         if f.person_count!=1 or f.person_present is not True or f.speech_active_now is not False:
             return Prediction(PredictionValue.NO,'부재/다중 인물/현재 발화로 보류')
-        if f.sound_rms_now is None or f.sound_rms_now>=self.settings.sound_block_rms:
+        # 타이핑/생활 소음은 서버 VAD가 발화로 판단하지 않으면 차단하지 않는다. 이전 동작은 설정으로만 켠다.
+        if self.bridge.settings.block_on_sound_rms and (f.sound_rms_now is None or f.sound_rms_now>=self.settings.sound_block_rms):
             return Prediction(PredictionValue.NO,'현재 소리 크기로 보류')
         p,blocked=self.bridge.decision_snapshot()
         if blocked:return Prediction(PredictionValue.UNKNOWN,blocked)
@@ -97,7 +107,7 @@ class VisualIntentBridge:
     def __init__(self,settings: IntentBridgeSettings,*,session,memory,output,store,clock,
                  agent_settings: Settings | None = None) -> None:
         self.settings,self.session,self.store,self.clock=settings,session,store,clock
-        self._lock=threading.RLock();self._last_at=None;self._current=None;self._user_at=None
+        self._lock=threading.RLock();self._last_at=None;self._current=None;self._user_at=None;self._user_until=None
         self.model_ready=True;self.closed=False
         with store.transaction():
             store.connection.execute('''CREATE TABLE IF NOT EXISTS visual_intent_observations
@@ -111,8 +121,12 @@ class VisualIntentBridge:
     def ingest(self,snapshot: SensorSnapshot) -> bool:
         return self.agent.ingest(snapshot)
 
-    def note_user_activity(self) -> None:
-        with self._lock:self._user_at=utc(self.clock.now())
+    def note_user_activity(self,hold_seconds: float | None = None) -> None:
+        """일반 대화 보류를 시작한다. 짧은 VAD 보류가 남아 있는 긴 대화 보류를 줄이지 않는다."""
+        with self._lock:
+            now=utc(self.clock.now());self._user_at=now
+            until=now+timedelta(seconds=self.settings.conversation_hold_seconds if hold_seconds is None else hold_seconds)
+            if self._user_until is None or until>self._user_until:self._user_until=until
 
     def invalidate(self,reason: str) -> None:
         with self._lock:self._current=None
@@ -156,7 +170,7 @@ class VisualIntentBridge:
             if (not self.session.is_connected or not self.session.is_session_configured or self.session.is_responding
                     or getattr(self.session,'agent_mode_switch_requested',False)):
                 return '본 앱 연결/일반 대화 상태로 보류'
-            if self._user_at is not None and (now-self._user_at).total_seconds()<s.conversation_hold_seconds:
+            if self._user_until is not None and self._user_at is not None and self._user_at<=now<self._user_until:
                 return '일반 대화 뒤 대기'
             if self.dnd_active():return 'DND'
             if self._current is None:return '유효한 의도 관측 없음'

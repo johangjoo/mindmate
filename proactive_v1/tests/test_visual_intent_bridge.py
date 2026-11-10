@@ -94,10 +94,43 @@ def test_shared_sensors_only_and_work_label_does_not_override_vlm():
     item.ingest(SensorSnapshot(NOW,person_count=1,camera_available=True,speech_activity=False,audio_available=True,
                               sound_rms=.001,activity_state='work'))
     assert item.agent.tick().action.value=='ASK_PERMISSION'
-    for changes in (dict(person_count=2),dict(speech_activity=True),dict(sound_rms=.1),dict(camera_available=False)):
+    for changes in (dict(person_count=2),dict(speech_activity=True),dict(camera_available=False)):
         blocked=bridge();blocked.clock.advance(.1)
         blocked.ingest(SensorSnapshot(blocked.clock.now(),**changes))
         assert blocked.agent.tick().action.value=='WAIT'
+
+
+def test_loud_non_speech_sound_does_not_block_unless_rms_gate_enabled():
+    from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+    # 타이핑/생활 소음: RMS는 크지만 서버 VAD는 발화가 아니라고 판단한 상태.
+    noisy=dict(person_count=1,camera_available=True,audio_available=True,speech_activity=False,sound_rms=.2)
+    item=bridge();item.clock.advance(.1);item.ingest(SensorSnapshot(item.clock.now(),**noisy))
+    assert item.agent.tick().action.value=='ASK_PERMISSION'
+    legacy=bridge(settings=IntentBridgeSettings(enabled=True,block_on_sound_rms=True))
+    legacy.clock.advance(.1);legacy.ingest(SensorSnapshot(legacy.clock.now(),**noisy))
+    assert legacy.agent.tick().action.value=='WAIT'
+    # 같은 소음이라도 서버 VAD가 발화 중이면 보류한다.
+    talking=bridge();talking.clock.advance(.1);talking.ingest(SensorSnapshot(talking.clock.now(),**dict(noisy,speech_activity=True)))
+    assert talking.agent.tick().action.value=='WAIT'
+
+
+def test_observation_age_limit_is_configurable_and_bounded():
+    from proactive_v1.visual_intent_bridge import IntentBridgeSettings
+    item=bridge(settings=IntentBridgeSettings(enabled=True,observation_max_age_seconds=20.0))
+    item.clock.advance(15)
+    item.ingest(SensorSnapshot(item.clock.now(),person_count=1,camera_available=True,audio_available=True,speech_activity=False,sound_rms=.001))
+    assert item.block_reason() is None  # 10초는 넘었지만 20초 이내
+    item.clock.advance(6);assert item.block_reason()=='의도 관측 만료'
+    with pytest.raises(ValueError):IntentBridgeSettings(observation_max_age_seconds=61)
+    with pytest.raises(ValueError):IntentBridgeSettings(speech_end_hold_seconds=-1)
+
+
+def test_vad_speech_end_hold_is_short_but_conversation_hold_is_kept():
+    item=bridge();item.note_user_activity(3.0)
+    assert item.block_reason()=='일반 대화 뒤 대기'
+    item.clock.advance(3.1);assert item.block_reason() is None
+    item.note_user_activity();item.note_user_activity(3.0)  # 짧은 VAD 보류가 긴 대화 보류를 줄이지 않는다.
+    item.clock.advance(10);assert item.block_reason()=='일반 대화 뒤 대기'
 
 
 def test_concurrent_invalidation_between_gate_and_snapshot_does_not_raise():

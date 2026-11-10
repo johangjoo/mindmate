@@ -166,6 +166,8 @@ def test_voice_delivery_keeps_origin_analysis_when_new_result_arrives(tmp_path):
 def test_general_voice_and_stale_camera_hold_but_no_answer_never_notifies(tmp_path):
     s=service(tmp_path);ready(s);voice,_,_=attach_voice(s)
     voice.handle_event(dict(type='input_audio_buffer.speech_started',item_id='ordinary-speech'))
+    assert s.block_reason()=='user_speaking'
+    voice.handle_event(dict(type='input_audio_buffer.speech_stopped',item_id='ordinary-speech'))
     assert '일반 대화' in s.block_reason()
     s.close()
     s=service(tmp_path);ready(s);voice,_,_=attach_voice(s)

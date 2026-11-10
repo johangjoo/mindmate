@@ -31,6 +31,26 @@ from .presence import IDLE, PresenceGate, PresenceSettings, create_source
 from .lifecycle import RetentionSettings, cleanup_database, cleanup_due, cleanup_run_folders
 
 EVENT_LOG_MAX_BYTES = 10 * 1024 * 1024
+# 생성된 음성을 버리지 않고 voice_recheck_timeout_seconds 동안 해제를 기다릴 수 있는 일시적 보류.
+# VLM WAIT, DND, Task 무효, 재실 없음 등은 포함하지 않는다(즉시 재생 거부).
+TRANSIENT_HOLDS = frozenset({'user_speaking', 'scene_changed_since_analysis', 'no_valid_model_observation',
+                             '의도 관측 만료', '유효한 의도 관측 없음', '일반 대화 뒤 대기'})
+
+
+def speech_latency(record: dict,audio_started_at: str) -> dict:
+    """촬영(관측) → 발화 결정 → 재생 직전 검사 → 첫 출력 표본까지 단계별 지연(초).
+
+    결정 → 재생 직전 구간에는 Realtime 음성 생성과 재확인 대기 시간이 포함된다.
+    """
+    def at(value):
+        try:return utc(datetime.fromisoformat(value)) if value else None
+        except (TypeError,ValueError):return None
+    observed=at((record.get('situation') or {}).get('observation_at'))
+    decided,checked,audio=at(record.get('timestamp')),at(record.get('pre_playback_at')),at(audio_started_at)
+    span=lambda a,b:round((b-a).total_seconds(),3) if a and b else None
+    return dict(capture_to_decision_s=span(observed,decided),decision_to_pre_playback_s=span(decided,checked),
+                pre_playback_to_audio_s=span(checked,audio),capture_to_audio_s=span(observed,audio),
+                observation_age_at_pre_playback_s=span(observed,checked))
 
 
 class TestTaskOverlay:
@@ -166,10 +186,12 @@ class LiveIntentVoice(LaptopVoice):
         if event.get('type')=='input_audio_buffer.speech_started' and self.audio_ready():
             active=self.runtime.agent.permission.active() if self.runtime else None
             if not active or active['state']!='AWAITING_RESPONSE':
-                self._general_turns.add(event.get('item_id'));self.on_general_speech()
-        if event.get('type')=='input_audio_buffer.speech_stopped' and event.get('item_id') in self._general_turns:
-            self._general_turns.discard(event.get('item_id'));self.on_general_speech()
+                self._general_turns.add(event.get('item_id'));self.on_general_speech('vad')
+        stopped=event.get('type')=='input_audio_buffer.speech_stopped' and event.get('item_id') in self._general_turns
+        if stopped:self._general_turns.discard(event.get('item_id'))
         super().handle_event(event)
+        # 발화 종료 뒤 짧은 보류를 시작하고 판단 thread를 깨운다. speech 상태가 갱신된 뒤 호출한다.
+        if stopped:self.on_general_speech('vad')
         if dialogue:dialogue.poll()
 
     def close(self) -> None:
@@ -184,23 +206,30 @@ class LiveIntentVoice(LaptopVoice):
         # 새 휴식 결과가 도착해도 이전 장면에서 만든 질문을 되살리지 않는다.
         record=self.runtime.agent.logger.get(output_id)
         service=getattr(self,'live_service',None)
+        if service:service.speech_stats['audio_generated']+=1
         if service and record['output_kind']=='PERMISSION' and (record.get('situation') or {}).get('scene_epoch')!=service._epoch:
             self.reject_unplayed(output_id)
             self.emit(dict(type='playback_rejected',output_id=output_id,reason='output_scene_epoch_changed'))
+            service.note_playback_outcome(output_id,self.runtime.agent.logger.get(output_id),'output_scene_epoch_changed')
             return
-        if service and record['output_kind']=='NOTIFICATION' and service.block_reason()=='scene_changed_since_analysis':
-            # YES는 유지하되, 새 휴식 확인 없이 음성을 통과시키지 않는다. 음성 worker만 잠깐 대기한다.
+        reason=service.block_reason() if service and record['output_kind'] in ('NOTIFICATION','DIRECT') else None
+        if reason in TRANSIENT_HOLDS:
+            # 이미 생성한 음성을 사소한 지연으로 버리지 않는다. 발화 종료/새 관측을 제한 시간만 기다리고,
+            # 판단 자체는 재생 직전 gate(prepare_playback/_play)가 최신 상태로 다시 한다. 음성 worker만 대기한다.
             deadline=time.monotonic()+service.intent_settings.voice_recheck_timeout_seconds
-            self._waiting_for_observation=True
-            self.emit(dict(type='notification_recheck_wait',output_id=output_id))
+            self._waiting_for_observation=True;started=time.monotonic()
+            self.emit(dict(type='notification_recheck_wait',output_id=output_id,output_kind=record['output_kind'],hold_reason=reason))
             try:
                 while (not self.stop.is_set() and not service.stop.is_set() and time.monotonic()<deadline
-                       and service.block_reason()=='scene_changed_since_analysis'):
+                       and service.block_reason() in TRANSIENT_HOLDS):
                     service.stop.wait(.05)
             finally:self._waiting_for_observation=False
+            self.emit(dict(type='notification_recheck_done',output_id=output_id,waited_s=round(time.monotonic()-started,3),
+                           hold_reason=service.block_reason()))
         self._playing_output_id=output_id
         super().play_output(output_id,pcm)
         record=self.runtime.agent.logger.get(output_id)
+        if service:service.note_playback_outcome(output_id,record)
         if self.runtime.agent.dialogue:self.runtime.agent.dialogue.delivered(output_id)
         self.emit(dict(type='playback_result',output_id=output_id,
                        delivery_status=record.get('delivery_status'),
@@ -237,6 +266,8 @@ class VisualIntentLiveService(ProactiveService):
         self.retention=retention or RetentionSettings()
         self._invalid_results=0;self._inference_succeeded=False;self._work_available=True
         self.inference_requests=0
+        # 생성된 음성 중 실제 재생을 시작하지 못한 빈도. 메모리에만 두며 재시작 시 초기화된다.
+        self.speech_stats=dict(audio_generated=0,playback_started=0,not_played=0,yielded=0,not_played_reasons={})
         self._recent_analysis_ids=deque()
         self._test_frames_saved=False
         self._analysis_by_observation={};self._epochs_by_observation={}
@@ -444,6 +475,8 @@ class VisualIntentLiveService(ProactiveService):
                 return 'task_snapshot_unavailable_or_stale'
         if self.stop.is_set() or self.model_state!='ready':return 'model_not_ready_or_stopped'
         if not self.bridge.model_ready:return 'model_result_invalid_or_unavailable'
+        # 서버 VAD가 지금 음성을 듣는 중이면 보류한다. TV/다른 사람 음성과 구분하지 못한다.
+        if self.user_speaking():return 'user_speaking'
         observation=self.bridge.situation()
         with self._scene_lock:
             if self.frame_error or self.last_frame_at is None or not 0<=(utc(self.clock.now())-utc(self.last_frame_at)).total_seconds()<=2:
@@ -456,6 +489,11 @@ class VisualIntentLiveService(ProactiveService):
         if reason:return reason
         if isinstance(self.voice,LiveIntentVoice) and self.voice.preparation_pending():return 'question_audio_preparing'
         return None
+
+    def user_speaking(self) -> bool:
+        """Realtime 서버 VAD의 현재 발화 상태. 주입된 Mock/호스트 Adapter는 명시적 True만 인정한다."""
+        try:return self.voice.speech_active() is True
+        except Exception:return False
 
     def dialogue_block_reason(self) -> str | None:
         """사용자가 요청한 후속 답변은 VLM 휴식 동의를 다시 요구하지 않는다."""
@@ -490,7 +528,18 @@ class VisualIntentLiveService(ProactiveService):
             current_epoch=self._epoch,awaiting_scene_confirmation=self._awaiting_scene_confirmation,
             frame_sampling=self.intent_settings.frame_sampling,frame_buffer=self.buffer.diagnostic(self.clock.now()),
             presence=self.presence.snapshot(),inference_work_available=self._work_available,
-            inference_requests=self.inference_requests)
+            inference_requests=self.inference_requests,speech_stats=self.speech_stats)
+
+    def note_playback_outcome(self,output_id: str,record: dict,reason: str | None = None) -> None:
+        """생성 음성이 재생되지 못한 경우 사유를 집계한다. 원문 음성/전사는 기록하지 않는다."""
+        if record.get('actual_audio_started_at') or record.get('delivery_status')=='DELIVERED':return
+        reason=reason or record.get('direct_hold_reason') or self.block_reason() or (
+            'pre_playback_check_failed' if record.get('pre_playback_allowed') is False else 'playback_not_started')
+        stats=self.speech_stats;stats['not_played']+=1
+        stats['not_played_reasons'][reason]=stats['not_played_reasons'].get(reason,0)+1
+        self.emit(dict(type='generated_audio_not_played',output_id=output_id,output_kind=record.get('output_kind'),
+                       reason=reason,analysis_id=self._output_analysis(output_id),
+                       audio_generated=stats['audio_generated'],not_played=stats['not_played']))
 
     def _deliver(self,message):
         with self.dialogue_lock:
@@ -530,14 +579,40 @@ class VisualIntentLiveService(ProactiveService):
                     current=self.agent.logger.get(output_id)
                     current.update(actual_audio_started_at=timing['audio_started_at'],audio_timing_source=timing['timing_source'])
                     self.agent.logger._update(current)
+                self.speech_stats['playback_started']+=1
                 self._emit_voice(dict(type='audio_playback_started',output_id=output_id,
                     output_kind=record['output_kind'],**timing))
+                self.emit(dict(type='speech_latency',output_id=output_id,output_kind=record['output_kind'],
+                    **speech_latency(current,timing['audio_started_at']),
+                    observation_max_age_seconds=self.intent_settings.observation_max_age_seconds))
+            # 재생 중 일반 대화가 시작되면 출력을 멈추고 제어권을 넘긴다. 재생 중에는 마이크를 서버로 보내지 않으므로
+            # (자기 음성 재인식 방지) 서버 VAD로 사용자의 끼어들기를 감지할 수는 없다.
+            halt=threading.Event();done=threading.Event();yielded=[]
+            def watch():
+                while not done.wait(.05):
+                    reason='voice_stopped' if stop.is_set() else self.playback_yield_reason()
+                    if reason:
+                        if reason!='voice_stopped':yielded.append(reason)
+                        halt.set();return
+            watcher=threading.Thread(target=watch,daemon=True,name='ProactivePlaybackYield');watcher.start()
             try:
-                delivered=play_pcm(pcm,device,stop,on_started=started)
+                delivered=play_pcm(pcm,device,halt,on_started=started)
+                done.set();watcher.join(1)
+                if yielded:
+                    self.speech_stats['yielded']+=1
+                    self.emit(dict(type='playback_yielded',output_id=output_id,output_kind=record['output_kind'],reason=yielded[0]))
                 self._emit_voice(dict(type='audio_playback_finished',output_id=output_id,
                     output_kind=record['output_kind'],drained=delivered))
-                return delivered
-            finally:self._speaking=False
+                return delivered and not yielded
+            finally:
+                done.set();self._speaking=False
+
+    def playback_yield_reason(self) -> str | None:
+        """재생 중 감시: 본 앱 대화 응답/모드 전환/연결 해제/종료 요청이면 재생을 멈춘다."""
+        if self.stop.is_set():return 'service_stopped'
+        if (self.session.is_responding or getattr(self.session,'agent_mode_switch_requested',False)
+                or not self.session.is_connected):return 'conversation_started'
+        return None
 
     def _output_analysis(self,output_id: str | None) -> str | None:
         if not output_id:return None
@@ -556,8 +631,10 @@ class VisualIntentLiveService(ProactiveService):
         super()._emit_voice(dict(event,analysis_id=self._output_analysis(output_id),
             latest_analysis_id=self._last_analysis,hold_reason=self.block_reason()))
 
-    def note_general_speech(self) -> None:
-        self.bridge.note_user_activity()
+    def note_general_speech(self,source: str = 'conversation') -> None:
+        """source='vad': 서버 VAD 발화(TV/다른 사람 음성도 포함될 수 있음). 그 외는 일반 대화 보류."""
+        self.bridge.note_user_activity(self.intent_settings.speech_end_hold_seconds if source=='vad' else None)
+        self._decision_wakeup.set()
 
     def submit_user_input(self,submit) -> None:
         self.note_general_speech();super().submit_user_input(submit)
