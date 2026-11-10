@@ -134,6 +134,8 @@ class InterventionQueue:
                 priority = max(row["priority"], candidate.priority)
                 if candidate.source_memory_id.startswith('future-task:'):
                     priority = candidate.priority
+                    # Task 문장은 조회 날짜 기준(오늘/내일)이므로 최신 조회 문장으로 바꾼다. 식별 키는 같다.
+                    data.update(intervention_content=candidate.intervention_content)
                 data.update(expires_at=expires_at.isoformat(), eligible_at=eligible_at.isoformat(), priority=priority)
                 # 기존 DB 후보도 새 메모리 조회의 기한/맥락 메타데이터를 반영한다.
                 data.update(context_kind=candidate.context_kind, deadline_at=candidate.deadline_at)

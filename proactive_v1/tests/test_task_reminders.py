@@ -23,7 +23,7 @@ def test_future_task_can_be_reminded_early_and_query_includes_future_dates():
     assert len(candidates) == 1
     assert candidates[0].eligible_at == NOW - timedelta(hours=1)
     assert candidates[0].priority == 5
-    assert '2026-10-29' in candidates[0].intervention_content
+    assert candidates[0].intervention_content == '내일 15시 00분 일정 알림입니다. 발표 준비'
     assert helper.list_future_tasks.call_args.kwargs.get('task_date') is None
 
 
@@ -261,3 +261,34 @@ def test_explicit_task_settings_affect_the_test_candidate(tmp_path):
         assert not item.agent.queue.ready(NOW)
     finally:
         item.close()
+
+
+@pytest.mark.parametrize('due_date,precision,expected', [
+    ('2026-10-28', 'minute', '15시 00분 일정 알림입니다. 발표 준비'),
+    ('2026-10-29', 'minute', '내일 15시 00분 일정 알림입니다. 발표 준비'),
+    ('2026-10-30', 'minute', '모레 15시 00분 일정 알림입니다. 발표 준비'),
+    ('2026-11-05', 'minute', '11월 5일 15시 00분 일정 알림입니다. 발표 준비'),
+    ('2026-10-28', 'date', '할 일 알림입니다. 발표 준비'),
+    ('2026-10-29', 'date', '내일 할 일 알림입니다. 발표 준비'),
+])
+def test_reminder_wording_uses_spoken_relative_day(due_date, precision, expected):
+    fields = dict(due_date=due_date, scheduled_at=f'{due_date}T15:00:00+09:00', remind_at='2026-10-28T14:00:00+09:00')
+    if precision == 'date':
+        fields.update(time_precision='date', due_time=None, scheduled_at=None, needs_clarification=True)
+    [candidate] = FutureTaskDetector(FakeClock(NOW)).detect([task(**fields)])
+    assert candidate.intervention_content == expected
+
+
+def test_stored_task_wording_follows_the_new_day(tmp_path):
+    from proactive_v1.storage import InterventionQueue
+    fact = task(due_date='2026-10-29', scheduled_at='2026-10-29T15:00:00+09:00', remind_at='2026-10-28T14:00:00+09:00')
+    store = SQLiteStore(tmp_path / 'tasks.sqlite3')
+    try:
+        queue = InterventionQueue(store)
+        [before] = FutureTaskDetector(FakeClock(NOW)).detect([fact])
+        assert queue.add(before)
+        [after] = FutureTaskDetector(FakeClock(NOW + timedelta(days=1))).detect([fact])
+        assert after.dedup_key == before.dedup_key and not queue.add(after)
+        assert queue.get(before.candidate_id).intervention_content == '15시 00분 일정 알림입니다. 발표 준비'
+    finally:
+        store.close()

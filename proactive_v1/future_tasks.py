@@ -16,6 +16,16 @@ def reminder_time(value: str) -> datetime:
     return utc(datetime.fromisoformat(value.replace('Z', '+00:00')))
 
 
+def spoken_day(day: date, today: date) -> str:
+    """음성으로 읽기 쉬운 날짜. 오늘은 생략하고 내일·모레, 그 뒤는 'M월 D일'로 말한다."""
+    offset = (day - today).days
+    if offset == 0:
+        return ''
+    if offset in (1, 2):
+        return ('내일 ', '모레 ')[offset - 1]
+    return f'{day.month}월 {day.day}일 '
+
+
 class FutureTaskDetector:
     def __init__(self, clock: Clock) -> None:
         self.clock = clock
@@ -40,7 +50,8 @@ class FutureTaskDetector:
         if not isinstance(title, str) or not 0 < len(title.strip()) <= 500:
             return None
         day = date.fromisoformat(fact['due_date'])
-        if day < now.astimezone(KST).date():
+        today = now.astimezone(KST).date()
+        if day < today:
             return None
         start = datetime.combine(day, time(), KST)
         end = start + timedelta(days=1)
@@ -50,7 +61,7 @@ class FutureTaskDetector:
                     or fact.get('needs_clarification') is not True):
                 return None
             eligible = start
-            wording = f'{day.isoformat()} 할 일 알림입니다. {title.strip()}'
+            wording = f'{spoken_day(day, today)}할 일 알림입니다. {title.strip()}'
         elif precision in ('hour', 'minute'):
             if fact.get('needs_clarification') is not False:
                 return None
@@ -61,7 +72,7 @@ class FutureTaskDetector:
             eligible = utc(datetime.fromisoformat(fact['scheduled_at'].replace('Z', '+00:00')))
             if eligible != datetime.combine(day, local_time, KST):
                 return None
-            wording = f'{day.isoformat()} {local_time.hour}시 {local_time.minute:02d}분 일정 알림입니다. {title.strip()}'
+            wording = f'{spoken_day(day, today)}{local_time.hour}시 {local_time.minute:02d}분 일정 알림입니다. {title.strip()}'
         else:
             return None
         source = f'future-task:{fact["task_id"]}'
