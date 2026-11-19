@@ -33,6 +33,27 @@ def _distance(a: Any, b: Any) -> float:
     return math.hypot(ax - bx, ay - by)
 
 
+def palm_facing_score(
+    landmarks: Sequence[Any], handedness: str, aspect_ratio: float,
+) -> float | None:
+    if len(landmarks) < 21 or handedness not in ("Left", "Right"):
+        return None
+
+    wrist_x, wrist_y = _xy(landmarks[0])
+    index_x, index_y = _xy(landmarks[5])
+    middle_x, middle_y = _xy(landmarks[9])
+    pinky_x, pinky_y = _xy(landmarks[17])
+    cross = (
+        (index_x - wrist_x) * (pinky_y - wrist_y)
+        - (index_y - wrist_y) * (pinky_x - wrist_x)
+    ) * aspect_ratio
+    palm_size_squared = ((middle_x - wrist_x) * aspect_ratio) ** 2 + (middle_y - wrist_y) ** 2
+    if palm_size_squared <= 1e-9:
+        return None
+    # In the incoming JPEG coordinates, a front-facing right palm has negative signed area.
+    return cross / palm_size_squared * (-1 if handedness == "Right" else 1)
+
+
 def _angle(a: Any, b: Any, c: Any) -> float:
     ax, ay = _xy(a)
     bx, by = _xy(b)
@@ -58,8 +79,8 @@ def detect_stop_sign(landmarks: Sequence[Any]) -> StopSignResult:
     """Detect an open-palm stop sign from one hand.
 
     A stop sign requires all four non-thumb fingers to be extended and the
-    thumb to be straight and separated from the index finger/palm.  The score
-    is a heuristic quality score, not a calibrated probability.
+    thumb to be straight. The thumb may rest beside the index finger.
+    The score is a heuristic quality score, not a calibrated probability.
     """
     if len(landmarks) < 21:
         return StopSignResult(False, 0.0, "21개 손 랜드마크가 필요합니다.", {})
@@ -77,21 +98,14 @@ def detect_stop_sign(landmarks: Sequence[Any]) -> StopSignResult:
     thumb_separation = _distance(landmarks[4], landmarks[5]) / palm_size
     thumb_length = _distance(landmarks[4], landmarks[2]) / palm_size
     thumb_straight = thumb_angle >= 145.0
-    thumb_separated = thumb_separation > 0.35
 
-    score = (
-        extended_count / 4.0 * 0.65
-        + float(thumb_straight) * 0.15
-        + float(thumb_separated) * 0.20
-    )
-    detected = extended_count == 4 and thumb_straight and thumb_separated
+    score = extended_count / 4.0 * 0.8 + float(thumb_straight) * 0.2
+    detected = extended_count == 4 and thumb_straight
     failures = []
     if extended_count != 4:
         failures.append(f"다른 손가락 {extended_count}/4")
     if not thumb_straight:
         failures.append(f"엄지 각도 {thumb_angle:.0f}° (<145°)")
-    if not thumb_separated:
-        failures.append(f"엄지 벌림 {thumb_separation:.2f} (<0.35)")
     reason = "손바닥 조건 통과" if detected else "미통과: " + ", ".join(failures)
     return StopSignResult(
         detected,
