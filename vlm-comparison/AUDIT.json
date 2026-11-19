@@ -1,0 +1,19 @@
+{
+  "audit_date": "2026-11-19",
+  "measurement": "CPU tokenizer only; no model inference; system prompt only, no image/chat-template tokens",
+  "ysi_focus_prompt_tokens": 559,
+  "desktop_prompt_tokens": 821,
+  "desktop_claimed_field_count": 8,
+  "desktop_example_and_parser_field_count": 7,
+  "actual_generation_lengths": "not recorded for the user session",
+  "runtime": {
+    "gpu": "RTX 5070 Ti 16GB",
+    "python": "3.12.10",
+    "torch": "2.9.1+cu128",
+    "transformers": "4.57.6",
+    "bitsandbytes": "0.49.2",
+    "accelerate": "1.12.0",
+    "torch_default_threads": 6,
+    "torch_default_interop_threads": 6
+  }
+}

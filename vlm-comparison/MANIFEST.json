@@ -1,0 +1,207 @@
+{
+  "captured_on": "2026-11-19",
+  "source": "desktop working tree, including uncommitted integration changes",
+  "desktop_head": "e87ccf2735cb65285237f1fcfae2479adaa4b2cf",
+  "ysi_ref": "d504e67878e67ac74ea6f2e80072ca96a4aa7e42",
+  "files": [
+    {
+      "path": "snapshot/proactive/__init__.py",
+      "source": "proactive/__init__.py",
+      "source_kind": "desktop_exact_bytes",
+      "sha256": "96545e40f17572a32ed73cded96619876691a24dad3842e86b0135f9d3ba7a9e"
+    },
+    {
+      "path": "snapshot/proactive/vlm_server.py",
+      "source": "proactive/vlm_server.py",
+      "source_kind": "desktop_exact_bytes",
+      "sha256": "620f23d69581aa181dc2a8aff531d9c9fa69d2ee1ea0c77e6bb53e441b7cbc5f"
+    },
+    {
+      "path": "snapshot/proactive/ysi_intent.py",
+      "source": "proactive/ysi_intent.py",
+      "source_kind": "desktop_exact_bytes",
+      "sha256": "417732a28258f04b81630034eebbd162242c3a9a7139ed5ab899eec2043a2f4c"
+    },
+    {
+      "path": "snapshot/proactive/intent_protocol.py",
+      "source": "proactive/intent_protocol.py",
+      "source_kind": "desktop_exact_bytes",
+      "sha256": "f842e2ef2b56b2175f127971665909c94259ce5a40c944558659a9d4ab9f881c"
+    },
+    {
+      "path": "snapshot/proactive/requirements-pc.txt",
+      "source": "proactive/requirements-pc.txt",
+      "source_kind": "desktop_exact_bytes",
+      "sha256": "f9c8e0e159af729aea3a0332aa6849b976df29e4bc7a3a06a0cd03e44e4a01ee"
+    },
+    {
+      "path": "reference/integrated/proactive/runtime.py",
+      "source": "proactive/runtime.py",
+      "source_kind": "desktop_read_only_reference",
+      "sha256": "b2fdc6365195ce092f2f5386e41b3422f47af1a591ce2abeeb2bab2625e36477"
+    },
+    {
+      "path": "reference/integrated/server/inference_api.py",
+      "source": "server/inference_api.py",
+      "source_kind": "desktop_read_only_reference",
+      "sha256": "5a878352a4f6279bd2461cd5112c9b533d42d511b708311903ba9cd3d14738f2"
+    },
+    {
+      "path": "reference/ysi/proactive_v2/visual_intent.py",
+      "source": "proactive_v2/visual_intent.py",
+      "source_kind": "ysi_d504e67",
+      "sha256": "0b8871a0879c5671ddfdbbcdc71f099cdfe6265cda8999cb1a1a6462fe781320"
+    },
+    {
+      "path": "reference/ysi/proactive_v2/visual_intent_settings.json",
+      "source": "proactive_v2/visual_intent_settings.json",
+      "source_kind": "ysi_d504e67",
+      "sha256": "bf8ef82615a6d2ccb41235f2bc65d2e5e8f8c2603162620c965381f2d58dce6f"
+    },
+    {
+      "path": "reference/ysi/experiments/activity_recognition/vlm_ab/root_cause_backend.py",
+      "source": "experiments/activity_recognition/vlm_ab/root_cause_backend.py",
+      "source_kind": "ysi_d504e67",
+      "sha256": "a5d24f99a0e3b142992b8cf2f947e49af38bc9ab8a0c3e30ed18f702e2f881dd"
+    },
+    {
+      "path": "reference/ysi/docs/replay-validation.md",
+      "source": "docs/replay-validation.md",
+      "source_kind": "ysi_d504e67",
+      "sha256": "655c4c6690add75a8d38a003139bc05f3103154081f57b07335a41cf6730c752"
+    },
+    {
+      "path": "reference/ysi/proactive_v2/README.md",
+      "source": "proactive_v2/README.md",
+      "source_kind": "ysi_d504e67",
+      "sha256": "3c1dddf6ebafeadf09d78293ac4b08821763b4aa10f70d7a74e68493b12af47f"
+    },
+    {
+      "path": "reference/notebook/pc_test_app/__init__.py",
+      "source": "pc_test_app/__init__.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "9da6442f0142742c4e88ad6acc6ef1d17aa66654e0ed27fcddf936c93f72226c"
+    },
+    {
+      "path": "reference/notebook/pc_test_app/photo_round.py",
+      "source": "pc_test_app/photo_round.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "7884682f316ff0e5d7a0668083a81a1696e174efc694ef8b8184017613c9acd1"
+    },
+    {
+      "path": "reference/notebook/pc_test_app/scene_analysis.py",
+      "source": "pc_test_app/scene_analysis.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "d9289eefd6be934035938c2ce1298a8609fcada697df42755fbb7342b2fa353a"
+    },
+    {
+      "path": "reference/notebook/pc_test_app/camera.py",
+      "source": "pc_test_app/camera.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "f64b685dea35a7920e85dd5da5c9e6cacc74cc59ff99d37f7ea657875137aed2"
+    },
+    {
+      "path": "reference/notebook/pc_test_app/src/SceneAnalysis.jsx",
+      "source": "pc_test_app/src/SceneAnalysis.jsx",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "bd990db0e2c64f337a08cb98e1c2832b02b394582c0e71ff89bcdc76847923a3"
+    },
+    {
+      "path": "reference/notebook/src/gesture_input.py",
+      "source": "src/gesture_input.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "edebe52b093519cdcf3b2dd527db9f68d14c23904bfcad4b214fb4e0a8a6dd46"
+    },
+    {
+      "path": "reference/notebook/src/config.py",
+      "source": "src/config.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "117eec4f5f3f6c63aa32bb241268dab30fb745d55159f028bfd0ab4b28e3a134"
+    },
+    {
+      "path": "reference/notebook/proactive/__init__.py",
+      "source": "proactive/__init__.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "96545e40f17572a32ed73cded96619876691a24dad3842e86b0135f9d3ba7a9e"
+    },
+    {
+      "path": "reference/notebook/proactive/client.py",
+      "source": "proactive/client.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "d2ed275e84cacfc7bde90cccc2b48eae5dab1eb7d3d4034baf2a70319351d217"
+    },
+    {
+      "path": "reference/notebook/proactive/ysi_intent.py",
+      "source": "proactive/ysi_intent.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "417732a28258f04b81630034eebbd162242c3a9a7139ed5ab899eec2043a2f4c"
+    },
+    {
+      "path": "reference/notebook/proactive/intent_protocol.py",
+      "source": "proactive/intent_protocol.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "f842e2ef2b56b2175f127971665909c94259ce5a40c944558659a9d4ab9f881c"
+    },
+    {
+      "path": "reference/notebook/proactive/runtime.py",
+      "source": "proactive/runtime.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "b2fdc6365195ce092f2f5386e41b3422f47af1a591ce2abeeb2bab2625e36477"
+    },
+    {
+      "path": "reference/notebook/proactive/policy.py",
+      "source": "proactive/policy.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "58a48f3b0c3644c55261ff87e8a2ee4652a83a12bd239559be359fd5343345bc"
+    },
+    {
+      "path": "reference/notebook/gesture/__init__.py",
+      "source": "gesture/__init__.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "bf3163ba05037849aae8d232e7bb961d44f1e8130d1e84a878410441073724e4"
+    },
+    {
+      "path": "reference/notebook/gesture/worker.py",
+      "source": "gesture/worker.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "f943d278edba2c2b0da622ee5ecaae5b6bb6bfb6e023edc07380575567ae4395"
+    },
+    {
+      "path": "reference/notebook/gesture/stability.py",
+      "source": "gesture/stability.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "c92c3a408efcf616ad54cf35c50c62502faced6ed6e3f50026d61a352d37edea"
+    },
+    {
+      "path": "reference/notebook/gesture/landmark_processor.py",
+      "source": "gesture/landmark_processor.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "7cef99ff7d9005e7d4ed8ee6596eead94b1a7e1fd642c4803223ea3058a1af84"
+    },
+    {
+      "path": "reference/notebook/gesture/camera_pipe.py",
+      "source": "gesture/camera_pipe.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "20ed451d23d1154c19fca4780ac509eedcec0a9c0692ac60653d4eb8ff297ef8"
+    },
+    {
+      "path": "reference/notebook/gesture/picamera_capture.py",
+      "source": "gesture/picamera_capture.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "3620aa969692d64570da800c718dafe682651009a889baeaebbe1b213a436159"
+    },
+    {
+      "path": "reference/notebook/gesture/gestures/__init__.py",
+      "source": "gesture/gestures/__init__.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "ad3df745fc878a4309ed5a9815abb25001774ef4d8ac99b8b36648af72c1f9df"
+    },
+    {
+      "path": "reference/notebook/gesture/gestures/stop_sign.py",
+      "source": "gesture/gestures/stop_sign.py",
+      "source_kind": "notebook_exact_bytes_20261119",
+      "sha256": "c4b7bda1a6d2cf02833236c4e01bf2b5bdae673893b71729e14e2e2727a008bd"
+    }
+  ],
+  "notebook_transport_sha256": "28f6924b08da4514697c0f352129b2290e7d687170a3ddbe649092be7051a40f"
+}
