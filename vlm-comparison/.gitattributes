@@ -1,3 +1,5 @@
 * text=auto eol=lf
 snapshot/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
 reference/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+environment/model-config/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
+tests/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol

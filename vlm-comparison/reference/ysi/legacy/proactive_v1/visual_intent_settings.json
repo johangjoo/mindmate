@@ -1,0 +1,17 @@
+{
+  "enabled": false,
+  "route": "visual_intent_experimental",
+  "observation_max_age_seconds": 10.0,
+  "conversation_hold_seconds": 15.0,
+  "dnd_start": "",
+  "dnd_end": "",
+  "timezone_offset_hours": 9.0,
+  "observation_window_seconds": 10.0,
+  "frame_sampling": "uniform",
+  "analysis_interval_seconds": 0.1,
+  "scene_change_threshold": 0.04,
+  "max_scene_rechecks": 3,
+  "max_pixels": 262144,
+  "max_new_tokens": 160,
+  "voice_recheck_timeout_seconds": 8.0
+}

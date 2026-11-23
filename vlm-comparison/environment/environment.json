@@ -1,0 +1,73 @@
+{
+  "captured_at": "2026-11-23T22:36:02.508461+09:00",
+  "python": "3.12.10",
+  "platform": "Windows-11-10.0.26300-SP0",
+  "packages": {
+    "torch": "2.9.1+cu128",
+    "torchvision": "0.24.1+cu128",
+    "transformers": "4.57.6",
+    "bitsandbytes": "0.49.2",
+    "accelerate": "1.12.0",
+    "huggingface-hub": "0.36.2",
+    "tokenizers": "0.22.2",
+    "safetensors": "0.8.0",
+    "numpy": "2.5.4",
+    "Pillow": "12.3.0",
+    "fastapi": "0.135.3",
+    "uvicorn": "0.43.0",
+    "httpx": null,
+    "opencv-python": null,
+    "matplotlib": null
+  },
+  "torch_cuda": "12.8",
+  "gpu": "NVIDIA GeForce RTX 5070 Ti",
+  "capability": [
+    12,
+    0
+  ],
+  "vram_mib": 16303,
+  "cuda_execution_confirmed": true,
+  "process_platform": "Windows native; not WSL",
+  "compiled_arches": [
+    "sm_70",
+    "sm_75",
+    "sm_80",
+    "sm_86",
+    "sm_90",
+    "sm_100",
+    "sm_120"
+  ],
+  "cpu": {
+    "name": "AMD Ryzen 5 9600X",
+    "physical_cores": 6,
+    "logical_processors": 12
+  },
+  "fresh_probe_threads": {
+    "intraop": 6,
+    "interop": 6,
+    "scope": "Fresh interpreter defaults; live server values not introspected"
+  },
+  "cuda_probe_initialized": false,
+  "idle_gpu_snapshot": {
+    "name": "NVIDIA GeForce RTX 5070 Ti",
+    "driver_version": "610.88",
+    "pstate": "P0",
+    "memory.total": "16303",
+    "memory.used": "10207",
+    "memory.free": "5789",
+    "utilization.gpu": "4",
+    "power.draw": "46.77",
+    "power.limit": "300.00",
+    "clocks.current.sm": "1020",
+    "clocks.current.memory": "14001",
+    "temperature.gpu": "37",
+    "compute_cap": "12.0"
+  },
+  "live_observations": {
+    "cuda_dll_loaded": true,
+    "bitsandbytes_cuda_dll": "libbitsandbytes_cuda128.dll",
+    "tts_wsl_service_ready": true,
+    "per_process_vram_available": false,
+    "note": "Windows WDDM GPU process memory was N/A; idle totals do not establish inference contention."
+  }
+}

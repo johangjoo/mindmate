@@ -1,0 +1,45 @@
+{
+  "source_date": "2026-11-23",
+  "capture": {
+    "trigger": "Explicit manual test only; camera preview and mode selection do not initiate inference.",
+    "v1": {
+      "fresh_frames": 1
+    },
+    "v2": {
+      "fresh_frames": 3,
+      "offsets_s": [
+        0,
+        5,
+        10
+      ]
+    },
+    "j": {
+      "fresh_frames": 3,
+      "offsets_s": [
+        0,
+        5,
+        10
+      ]
+    },
+    "v2_legacy": {
+      "fresh_frames": 3,
+      "offsets_s": [
+        0,
+        5,
+        10
+      ]
+    },
+    "offset_tolerance_s": 0.25,
+    "worker_requested_width": 640,
+    "worker_requested_height": 480,
+    "worker_jpeg_quality": 75
+  },
+  "timing_definitions": {
+    "collection_s": "Accepted test start to request submission.",
+    "roundtrip_s": "Request submission to validated response; excludes photo collection.",
+    "total_s": "Accepted test start to validated response.",
+    "generation_s": "Server model.generate wall time with CUDA synchronization.",
+    "server_s": "Server processing after request body receipt; includes generation."
+  },
+  "scope": "Two behavior-analysis reference modules, not a complete runnable notebook app."
+}

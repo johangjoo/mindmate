@@ -1,0 +1,34 @@
+{
+  "v1": {
+    "path": "prompts/v1.txt",
+    "characters": 1110,
+    "sha256": "093cbcf91bcb481370efd03e22c56a7e21de6b70a59f70d39f1e1051341b373a",
+    "hash_scope": "prompt_text_utf8",
+    "source": "snapshot/proactive/vlm_benchmark.py:V1_PROMPT",
+    "provenance": "Current PC English adaptation of the YSI single-image rest policy",
+    "ysi_base_ref": "d504e67878e67ac74ea6f2e80072ca96a4aa7e42"
+  },
+  "v2": {
+    "path": "prompts/v2.txt",
+    "characters": 2821,
+    "sha256": "40d565001bd1c9a8307f222d5ce065dae19d14647e6d02e45292a807cc289df2",
+    "hash_scope": "prompt_text_utf8",
+    "source_ref": "d504e67878e67ac74ea6f2e80072ca96a4aa7e42"
+  },
+  "j": {
+    "path": "prompts/j.txt",
+    "characters": 4104,
+    "sha256": "91d524e2f9a026d56dbf900c040258497a6281a7f91204000f81818d215eccb0",
+    "hash_scope": "prompt_text_utf8",
+    "source": "snapshot/proactive/vlm_server.py:QwenBackend.infer prompt expression",
+    "provenance": "Current PC Korean/person_count adaptation of YSI focus prompt",
+    "ysi_base_ref": "d504e67878e67ac74ea6f2e80072ca96a4aa7e42"
+  },
+  "v2_legacy": {
+    "path": "prompts/v2_legacy.txt",
+    "characters": 2525,
+    "sha256": "00a57a106432d98ff2b3a5bcec86bda01c24baa03911de893c130b24bd97048a",
+    "hash_scope": "prompt_text_utf8",
+    "source_ref": "6ef65674de00b138c2968648a9faf32037b694fa"
+  }
+}

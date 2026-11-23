@@ -1,0 +1,138 @@
+{
+  "captured_on": "2026-11-23",
+  "evidence": "Current source configuration; not introspection of live model objects.",
+  "model": "Qwen/Qwen3-VL-4B-Instruct",
+  "declared_model_revision": "ebb281ec70b05090aa6165b016eac8ec08e71b17",
+  "model_loading": {
+    "local_files_only": true,
+    "device_map": {
+      "": 0
+    },
+    "dtype": "float16",
+    "eval": true,
+    "attn_implementation": "sdpa",
+    "load_in_4bit": true,
+    "bnb_4bit_quant_type": "nf4",
+    "bnb_4bit_use_double_quant": true,
+    "bnb_4bit_compute_dtype": "float16"
+  },
+  "use_cache": {
+    "local_model_config": true,
+    "explicit_generate_override": false,
+    "live_value_verified": false
+  },
+  "variants": {
+    "v1": {
+      "prompt_id": "ysi-v1-rest-english",
+      "language": "en",
+      "max_pixels": 196608,
+      "max_new_tokens": 256,
+      "verdict_basis": "single_image_positive_rest",
+      "frame_count": 1,
+      "min_pixels": 4096,
+      "capture_offsets_s": [
+        0
+      ],
+      "do_sample": false,
+      "repetition_penalty": 1.0,
+      "repetition_penalty_explicit": false,
+      "generate_calls_per_request": 1
+    },
+    "v2": {
+      "prompt_id": "ysi-v2-focus-original",
+      "language": "en",
+      "max_pixels": 262144,
+      "max_new_tokens": 160,
+      "verdict_basis": "single_triplet_focus",
+      "frame_count": 3,
+      "min_pixels": 4096,
+      "capture_offsets_s": [
+        0,
+        5,
+        10
+      ],
+      "do_sample": false,
+      "repetition_penalty": 1.1,
+      "repetition_penalty_explicit": true,
+      "generate_calls_per_request": 1
+    },
+    "j": {
+      "prompt_id": "j-current-original",
+      "language": "ko",
+      "max_pixels": 262144,
+      "max_new_tokens": 192,
+      "verdict_basis": "single_triplet_person_and_focus",
+      "frame_count": 3,
+      "min_pixels": 4096,
+      "capture_offsets_s": [
+        0,
+        5,
+        10
+      ],
+      "do_sample": false,
+      "repetition_penalty": 1.1,
+      "repetition_penalty_explicit": true,
+      "generate_calls_per_request": 1
+    },
+    "v2_legacy": {
+      "prompt_id": "ysi-v2-rest-legacy",
+      "language": "en",
+      "min_pixels": 4096,
+      "max_pixels": 262144,
+      "max_new_tokens": 160,
+      "verdict_basis": "single_triplet_positive_rest",
+      "prompt_hash_scope": "system_prompt_utf8",
+      "frame_count": 3,
+      "capture_offsets_s": [
+        0,
+        5,
+        10
+      ],
+      "do_sample": false,
+      "repetition_penalty": 1.1,
+      "repetition_penalty_explicit": true,
+      "generate_calls_per_request": 1
+    }
+  },
+  "reminder_enabled": false,
+  "capture": {
+    "trigger": "Explicit manual test only; camera preview and mode selection do not initiate inference.",
+    "v1": {
+      "fresh_frames": 1
+    },
+    "v2": {
+      "fresh_frames": 3,
+      "offsets_s": [
+        0,
+        5,
+        10
+      ]
+    },
+    "j": {
+      "fresh_frames": 3,
+      "offsets_s": [
+        0,
+        5,
+        10
+      ]
+    },
+    "v2_legacy": {
+      "fresh_frames": 3,
+      "offsets_s": [
+        0,
+        5,
+        10
+      ]
+    },
+    "offset_tolerance_s": 0.25,
+    "worker_requested_width": 640,
+    "worker_requested_height": 480,
+    "worker_jpeg_quality": 75
+  },
+  "limits": {
+    "live_device_map_verified": false,
+    "actual_sdpa_kernel_verified": false,
+    "cpu_offload_configured": false,
+    "ysi_5_23s_same_input_verified": false
+  }
+}

@@ -84,7 +84,7 @@ Keep each of past, now and reason within 8 Korean space-separated words. Keep ob
         return dict(parsed.prediction(),person_count=count)
 
 
-def create_app(token, backend):
+def create_app(token, backend, *, benchmark_runner=None):
     if len(token) < 24:
         raise ValueError('VLM token must contain at least 24 characters')
     app = FastAPI(title='MindMate VLM', docs_url=None, redoc_url=None)
@@ -153,6 +153,8 @@ def create_app(token, backend):
             finally:
                 for im in images:
                     im.close()
+    from proactive.vlm_benchmark_routes import mount_benchmark
+    mount_benchmark(app, backend, auth, lock, runner=benchmark_runner)
     return app
 
 
