@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#f5f7f4">
+  <title>실시간 개입 판단 · MindMate</title>
+  <link rel="stylesheet" href="./style.css">
+  <script type="module" src="./ui.js"></script>
+</head>
+<body>
+  <header class="mast">
+    <div class="wrap mast-inner">
+      <div class="wordmark"><span class="wave" aria-hidden="true">∿</span>MindMate</div>
+      <span class="scope">관측 전용 <span aria-hidden="true">/</span> 음성 재생 없음</span>
+    </div>
+  </header>
+  <main class="wrap">
+    <div class="intro">
+      <div><h1>실시간 개입 판단</h1><p>지금 말을 걸어도 괜찮을지, 장면을 보고 판단합니다.</p></div>
+      <fieldset class="mode segmented">
+        <legend class="sr">입력 방식</legend>
+        <label><input type="radio" name="mode" value="camera" checked><span>실시간 카메라</span></label>
+        <label><input type="radio" name="mode" value="mock"><span>모의 입력</span></label>
+      </fieldset>
+    </div>
+
+    <div class="workspace">
+      <section id="camera-pane" class="monitor" aria-labelledby="camera-title">
+        <div class="monitor-head">
+          <h2 id="camera-title">노트북 카메라</h2>
+          <span id="camera-light" class="camera-light">꺼짐</span>
+        </div>
+        <div class="viewfinder">
+          <video id="camera-video" muted autoplay playsinline aria-label="노트북 카메라 실시간 영상"></video>
+          <div class="guides" aria-hidden="true"><i></i><i></i><i></i><i></i></div>
+          <div class="standby" id="standby">
+            <i class="camera-icon" aria-hidden="true"></i>
+            <strong id="standby-title">카메라 대기 중</strong>
+            <span id="standby-tip">시작하면 10초 동안의 장면을 모아 판단합니다.</span>
+          </div>
+        </div>
+        <div class="monitor-foot">
+          <span id="camera-stage" role="status">카메라가 꺼져 있습니다.</span>
+          <button id="camera-toggle" type="button" class="camera-action"><i aria-hidden="true"></i><span>카메라 시작</span></button>
+        </div>
+      </section>
+
+      <section id="mock-pane" class="paper mock" aria-labelledby="mock-title" hidden>
+        <h2 id="mock-title">모의 입력</h2>
+        <p class="muted">점수와 조건을 바꿔 강도별 결과를 비교하세요.</p>
+        <div class="mock-score">
+          <label for="score-number">개입 적합도 점수</label>
+          <input id="score-number" type="number" min="0" max="1" step="any" value="0.72" inputmode="decimal">
+        </div>
+        <input id="score-range" type="range" min="0" max="1" step="0.01" value="0.72" aria-label="개입 적합도 점수 조절">
+        <div class="scale-ends" aria-hidden="true"><span>0.00</span><span>1.00</span></div>
+        <label class="attention-label" for="mock-attention">주의 상태
+          <select id="mock-attention">
+            <option value="CASUAL">일상 활동 (CASUAL)</option>
+            <option value="FOCUSED">집중 중 (FOCUSED)</option>
+            <option value="UNKNOWN">식별 불가 (UNKNOWN)</option>
+          </select>
+        </label>
+        <div class="checks">
+          <label><input type="checkbox" id="speaking"> 사용자 발화 중</label>
+          <label><input type="checkbox" id="dnd"> 방해 금지</label>
+          <label><input type="checkbox" id="has-task" checked> 대기 Task 있음</label>
+        </div>
+        <button type="button" class="quiet-button" id="save-mock" disabled>모의 판정 기록</button>
+      </section>
+
+      <section class="decision paper" aria-labelledby="decision-title" id="decision">
+        <div class="section-line"><h2 id="decision-title">장면 판단</h2><span id="decision-origin">실제 카메라</span></div>
+        <div class="outcome" role="status">
+          <strong id="verdict">관측 대기</strong>
+          <p id="why">첫 관측이 끝나면 개입 가능 여부와 이유를 표시합니다.</p>
+        </div>
+        <div class="score-line">
+          <div><span id="metric-caption">개입 적합도 점수</span><div class="metric"><b id="score">—</b><small>/ 1.00</small></div></div>
+          <div class="threshold"><span>선택 임계값</span><b id="threshold">—</b></div>
+        </div>
+        <div class="meter" aria-hidden="true"><i id="fill"></i><b id="marker" hidden></b></div>
+        <p class="gate" id="gate">점수 기준 대기</p>
+        <fieldset class="intensity segmented">
+          <legend id="level-caption">개입 강도</legend>
+          <label><input type="radio" name="level" value="low"><span>저 <small id="low-summary">—</small></span></label>
+          <label><input type="radio" name="level" value="medium" checked><span>중 <small id="medium-summary">—</small></span></label>
+          <label><input type="radio" name="level" value="high"><span>고 <small id="high-summary">—</small></span></label>
+        </fieldset>
+      </section>
+    </div>
+
+    <section class="evidence" id="evidence" hidden aria-labelledby="evidence-title">
+      <div class="evidence-head"><h2 id="evidence-title">판정에 사용한 장면</h2><span id="decision-time"></span></div>
+      <div class="evidence-grid">
+        <div id="frames" class="frames"></div>
+        <dl class="observations"><div><dt>주의 상태</dt><dd id="attention"></dd></div><div><dt>이전 장면</dt><dd id="past"></dd></div><div><dt>현재 장면</dt><dd id="now"></dd></div><div><dt>모델 근거</dt><dd id="reason"></dd></div></dl>
+      </div>
+    </section>
+    <details class="history" id="history">
+      <summary><span>최근 판정 기록 <small id="record-count">0</small></span><i aria-hidden="true"></i></summary>
+      <p class="muted" id="history-message">저장된 판정이 없습니다.</p>
+      <ol id="records"></ol>
+    </details>
+  </main>
+</body>
+</html>

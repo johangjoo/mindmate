@@ -48,6 +48,7 @@ else:
     from proactive_v1.companion import CompanionPolicy, Preferences
     from proactive_v1.companion_dialogue import CompanionDialogue
 from .visual_intent_bridge import IntentBridgeSettings,VisualIntentBridge
+from .visual_intent import parse_intent
 from .visual_intent_process import B10FrameBuffer
 from .remote_intent import create_intent_worker
 from .presence import IDLE, PresenceGate, PresenceSettings, create_source
@@ -269,6 +270,8 @@ class VisualIntentLiveService(ProactiveService):
         self.settings,self.session=settings,session
         intent_settings=intent_settings or IntentBridgeSettings(enabled=settings.enabled)
         if permission_mode:intent_settings=replace(intent_settings,decision_policy='rest_only')
+        if intent_settings.decision_policy == 'score_v3':
+            intent_settings = replace(intent_settings, inference_requires_task=True)
         self.intent_settings=intent_settings
         self.clock=clock or SystemClock();self.devices=device_settings or replace(LaptopSettings(),semantic_models=False)
         self.stop=threading.Event();self.dialogue_lock=threading.RLock();self._scene_lock=threading.RLock()
@@ -278,6 +281,7 @@ class VisualIntentLiveService(ProactiveService):
         self._user_at=None;self._speaking=False;self._last_published=None
         self.last_frame_at=None;self.frame_error='camera_starting';self.model_state='starting'
         self.last_error=None;self.last_inference=None;self.last_decision=None;self.next_analysis_at=None
+        self._score_error: str | None = None
         self._anchor=None;self._latest_signature=None;self._changed=False;self._epoch=0
         self._awaiting_scene_confirmation=False
         self._scene_rechecks=0;self._recheck_pending=False;self._last_started_monotonic=None
@@ -287,7 +291,8 @@ class VisualIntentLiveService(ProactiveService):
         self.presence=PresenceGate(presence_settings or PresenceSettings())
         self._presence_source=presence_source;self._presence_state=self.presence.state()
         self.retention=retention or RetentionSettings()
-        self._invalid_results=0;self._inference_succeeded=False;self._work_available=True
+        self._invalid_results=0;self._inference_succeeded=False
+        self._work_available = intent_settings.decision_policy != 'score_v3'
         self.inference_requests=0
         # 생성된 음성 중 실제 재생을 시작하지 못한 빈도. 메모리에만 두며 재시작 시 초기화된다.
         self.speech_stats=dict(audio_generated=0,playback_started=0,not_played=0,yielded=0,not_played_reasons={})
@@ -434,7 +439,12 @@ class VisualIntentLiveService(ProactiveService):
 
     def accept_result(self,ticket: dict,result: dict) -> bool:
         self.last_inference=result;self._last_analysis=ticket['analysis_id']
+        parsed = parse_intent(result.get('raw', ''), decision_policy=self.intent_settings.decision_policy)
         valid=not result.get('error') and not result.get('hit_token_limit')
+        if self.intent_settings.decision_policy == 'score_v3':
+            self._score_error = parsed.error if parsed.error in (
+                'invalid_output: missing_score', 'invalid_output: invalid_score') else None
+            valid = valid and parsed.error is None
         with self._scene_lock:
             same=ticket['epoch']==self._epoch and not self._changed and not self.stop.is_set()
             at=datetime.fromtimestamp(ticket['captured_at'],timezone.utc)
@@ -449,8 +459,6 @@ class VisualIntentLiveService(ProactiveService):
         else:
             self.bridge.invalidate('invalid_model_result');applied=False
         self.bridge.model_ready=valid and self.model_state=='ready'
-        from .visual_intent import parse_intent
-        parsed=parse_intent(result.get('raw',''))
         # DB 기록 중 카메라가 바뀌었을 수 있다. 수락 직전 값으로 성공을 보고하지 않는다.
         with self._scene_lock:
             same=same and ticket['epoch']==self._epoch and not self._changed and not self.stop.is_set()
@@ -496,7 +504,7 @@ class VisualIntentLiveService(ProactiveService):
             if self.agent.last_memory_error or not self.agent.memory.fresh():
                 return 'task_snapshot_unavailable_or_stale'
         if self.stop.is_set() or self.model_state!='ready':return 'model_not_ready_or_stopped'
-        if not self.bridge.model_ready:return 'model_result_invalid_or_unavailable'
+        if not self.bridge.model_ready:return self._score_error or 'model_result_invalid_or_unavailable'
         # 서버 VAD가 지금 음성을 듣는 중이면 보류한다. TV/다른 사람 음성과 구분하지 못한다.
         if self.user_speaking():return 'user_speaking'
         observation=self.bridge.situation()
@@ -840,6 +848,9 @@ class VisualIntentLiveService(ProactiveService):
                 self.stop.wait(.2);continue
             frames=self.buffer.latest(self.clock.now())
             if frames is None or frames[-1]['timestamp']==last_at:self.stop.wait(.1);continue
+            if self.intent_settings.decision_policy == 'score_v3' and not self._inference_needed():
+                self._work_available = False
+                continue
             last_at=frames[-1]['timestamp'];ticket=self.begin_analysis(frames)
             due=now+self.settings.inference_interval_seconds
             self.next_analysis_at=utc(self.clock.now())+timedelta(seconds=self.settings.inference_interval_seconds)

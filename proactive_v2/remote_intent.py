@@ -1,8 +1,11 @@
 """Bounded HTTP transport for a device without CUDA. No local fallback."""
 import base64
+from collections.abc import Callable
+from http.client import HTTPException
 import json
 import os
 import threading
+from urllib.error import HTTPError
 from urllib.parse import urlsplit
 from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHandler
 from uuid import uuid4
@@ -58,9 +61,17 @@ class RemoteVisualIntentProcess:
             if not isinstance(result, dict) or self._closed.is_set():
                 raise ValueError('invalid_response')
             return result
-        except Exception:
-            # URL, headers and server error bodies may contain secrets.
+        except HTTPError as error:
+            error.close()
+            code = f'remote_http_{error.code}' if self.decision_policy == 'score_v3' else 'remote_unavailable'
+            raise VLMWorkerError(code) from None
+        except (OSError, HTTPException) as error:
+            if self.decision_policy == 'score_v3' and isinstance(getattr(error, 'reason', error), TimeoutError):
+                raise VLMWorkerError('remote_timeout') from None
             raise VLMWorkerError('remote_unavailable') from None
+        except (ValueError, RecursionError):
+            code = 'remote_invalid_result' if self.decision_policy == 'score_v3' else 'remote_unavailable'
+            raise VLMWorkerError(code) from None
 
     def start(self) -> None:
         status = self._request('/v1/status')
@@ -68,7 +79,7 @@ class RemoteVisualIntentProcess:
             raise VLMWorkerError('remote_policy_mismatch')
         self.metadata = dict(transport='http', decision_policy=self.decision_policy, protocol=1)
 
-    def infer(self, frames: list[dict]) -> dict:
+    def infer(self, frames: list[dict], *, on_encoded_frames: Callable[[list[dict]], None] | None = None) -> dict:
         if not self._inference.acquire(blocking=False):
             raise VLMWorkerError('worker_busy')
         try:
@@ -76,7 +87,7 @@ class RemoteVisualIntentProcess:
                 raise VLMWorkerError('worker_not_ready')
             validate_frames(frames)
             import cv2
-            payload = []
+            encoded_frames = []
             for frame in frames:
                 image = frame['image']
                 height, width = image.shape[:2]
@@ -86,7 +97,11 @@ class RemoteVisualIntentProcess:
                 ok, encoded = cv2.imencode('.jpg', image, [cv2.IMWRITE_JPEG_QUALITY, 90])
                 if not ok:
                     raise ValueError('image_encode_failed')
-                payload.append(dict(timestamp=frame['timestamp'], jpeg=base64.b64encode(encoded).decode('ascii')))
+                encoded_frames.append((frame['timestamp'], encoded.tobytes()))
+            if on_encoded_frames is not None:
+                on_encoded_frames([dict(timestamp=float(t), jpeg=jpeg) for t, jpeg in encoded_frames])
+            payload = [dict(timestamp=t, jpeg=base64.b64encode(jpeg).decode('ascii'))
+                       for t, jpeg in encoded_frames]
             request_id = uuid4().hex
             response = self._request('/v1/visual-intent', dict(id=request_id, frames=payload,
                                                             decision_policy=self.decision_policy))
@@ -99,12 +114,16 @@ class RemoteVisualIntentProcess:
                 raise VLMWorkerError('remote_invalid_result')
             # 모델 출력 형식 오류는 이번 분석만 무효다. 오류 표시를 남겨 허락으로 쓰이지 않게 한다.
             from .visual_intent import parse_intent
-            parsed = parse_intent(result['raw'])
+            parsed = parse_intent(result['raw'], decision_policy=self.decision_policy)
             error = result.get('error')
             if not error and result.get('hit_token_limit', False) is not False:
                 error = 'token_limit'
-            if not error and (parsed.error or (self.decision_policy == 'focus_aware' and parsed.attention is None)):
+            if not error and parsed.error:
+                error = parsed.error if self.decision_policy == 'score_v3' else 'invalid_model_output'
+            if not error and self.decision_policy == 'focus_aware' and parsed.attention is None:
                 error = 'invalid_model_output'
+            if self.decision_policy == 'score_v3':
+                result = dict(result, prediction=None if error else parsed.prediction())
             if error:
                 return dict(result, error=str(error)[:80] or 'invalid_model_output')
             return result

@@ -18,6 +18,8 @@ else:
     from proactive_v1.config import Settings
     from proactive_v1.models import Prediction,PredictionValue,SensorSnapshot
 from .visual_intent import parse_intent
+from .intent_protocol import POLICIES
+from .score_policy import evaluate
 
 
 @dataclass(frozen=True,slots=True)
@@ -59,7 +61,7 @@ class IntentBridgeSettings:
         if type(self.enabled) is not bool or self.route not in ('legacy','visual_intent_experimental'):
             raise ValueError('invalid route/enabled')
         if type(self.save_test_frames) is not bool:raise ValueError('save_test_frames must be bool')
-        if self.decision_policy not in ('rest_only','focus_aware'):raise ValueError('invalid decision policy')
+        if self.decision_policy not in POLICIES:raise ValueError('invalid decision policy')
         if (type(self.focus_scene_change_threshold) not in (int,float)
                 or not math.isfinite(self.focus_scene_change_threshold)
                 or not 0<self.focus_scene_change_threshold<=1):raise ValueError('invalid focus scene threshold')
@@ -86,7 +88,7 @@ class IntentBridgeSettings:
 
     @property
     def effective_scene_change_threshold(self) -> float:
-        return self.focus_scene_change_threshold if self.decision_policy=='focus_aware' else self.scene_change_threshold
+        return self.scene_change_threshold if self.decision_policy=='rest_only' else self.focus_scene_change_threshold
 
 
 class VisualIntentPredictor:
@@ -105,6 +107,9 @@ class VisualIntentPredictor:
         p,blocked=self.bridge.decision_snapshot()
         if blocked:return Prediction(PredictionValue.UNKNOWN,blocked)
         if p is None:return Prediction(PredictionValue.UNKNOWN,'관측이 동시에 무효화되었습니다.')
+        if self.bridge.settings.decision_policy == 'score_v3':
+            # decision_snapshot은 같은 관측의 점수·집중 상태까지 원자적으로 검사한다.
+            return Prediction(PredictionValue.YES, '개입 적합도 통과 · ' + p['reason'])
         return Prediction(PredictionValue.YES if p['decision']=='ASK_PERMISSION' else PredictionValue.NO,
                           'VLM 원문 결정: '+p['decision']+'; '+p['reason'])
 
@@ -139,7 +144,8 @@ class VisualIntentBridge:
         with self._lock:self._current=None
 
     def accept(self,raw: str,captured_at: datetime,metadata: dict) -> bool:
-        result=parse_intent(raw);at=utc(captured_at);now=utc(self.clock.now())
+        result=parse_intent(raw, decision_policy=self.settings.decision_policy)
+        at=utc(captured_at);now=utc(self.clock.now())
         with self._lock:
             newer=self._last_at is None or at>self._last_at
             valid_age=0<=(now-at).total_seconds()<=self.settings.observation_max_age_seconds
@@ -158,18 +164,35 @@ class VisualIntentBridge:
     def latest(self) -> dict | None:
         with self._lock:return dict(self._current['prediction']) if self._current else None
 
+    def _proactive_level(self) -> str:
+        if self.settings.decision_policy == 'score_v3' and self.agent.companion:
+            # DB 잠금은 항상 bridge 잠금 밖에서 얻는다 (재생 스레드는 DB를 먼저 잡는다).
+            return self.agent.companion.preferences.get()['proactive_level']
+        return 'medium'
+
     def decision_snapshot(self) -> tuple[dict | None,str | None]:
-        with self._lock:return self.latest(),self.block_reason()
+        level = self._proactive_level()
+        with self._lock:return self.latest(),self._block_reason(level)
 
     def situation(self) -> dict:
+        level = self._proactive_level()
         with self._lock:
             current=self._current
-            return dict(route=self.settings.route,decision_policy=self.settings.decision_policy,model_decision=self.latest(),
+            situation = dict(route=self.settings.route,decision_policy=self.settings.decision_policy,model_decision=self.latest(),
                 observation_at=current['at'].isoformat() if current else None,
                 raw=current['raw'] if current else None,validation_issues=current['issues'] if current else [],
                 intent_is_hypothesis=True,rest_vote_policy_applied=False)
+            if current and self.settings.decision_policy == 'score_v3':
+                p = current['prediction']
+                verdict = evaluate(p['score'], p['attention'], level)
+                situation['score_policy'] = dict(proactive_level=level, threshold=verdict.threshold,
+                                                  passed=verdict.passed, reason=verdict.reason)
+            return situation
 
     def block_reason(self) -> str | None:
+        return self._block_reason(self._proactive_level())
+
+    def _block_reason(self, level: str) -> str | None:
         with self._lock:
             now=utc(self.clock.now());s=self.settings
             if not s.enabled or s.route!='visual_intent_experimental' or self.closed or not self.model_ready:
@@ -182,6 +205,10 @@ class VisualIntentBridge:
             if self.dnd_active():return 'DND'
             if self._current is None:return '유효한 의도 관측 없음'
             if not 0<=(now-self._current['at']).total_seconds()<=s.observation_max_age_seconds:return '의도 관측 만료'
+            if s.decision_policy == 'score_v3':
+                p = self._current['prediction']
+                quality = '관측 설명 길이 오류' if 'length_contract' in self._current['issues'] else None
+                return evaluate(p.get('score'), p.get('attention'), level, block_reason=quality).reason
             if any(issue in self._current['issues'] for issue in ('review_attention_ask','review_engaged_ask','review_unknown_ask','review_ending_ask','length_contract')):
                 return 'VLM 일관성 검토 필요; 원문 Decision 보존'
             if (s.decision_policy=='rest_only' and

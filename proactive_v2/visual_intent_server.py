@@ -131,8 +131,10 @@ class _Handler(BaseHTTPRequestHandler):
             try:
                 result = self.server.infer(frames)
                 # Expose only the result contract, never local paths or backend metadata.
-                result = {key: result[key] for key in ('raw', 'error', 'hit_token_limit', 'latency_s',
-                          'output_tokens', 'issues') if key in result}
+                keys = ('raw', 'error', 'hit_token_limit', 'latency_s', 'output_tokens', 'issues')
+                if self.server.policy == 'score_v3':
+                    keys += ('prediction',)
+                result = {key: result[key] for key in keys if key in result}
                 self._reply(200, dict(id=request['id'], decision_policy=self.server.policy,
                     timestamps=[f['timestamp'] for f in frames], result=result))
             except Exception:

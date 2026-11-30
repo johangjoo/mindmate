@@ -13,6 +13,8 @@ MindMate는 Realtime 대화, Task·Memory, 상황에 따른 선제 알림을 연
 | 기존 VLM 선제 알림 | `python main.py --proactive` | 별도 GPU 관측·누적 휴식 근거·허락 질문 |
 | V2 Visual Intent | `python main.py --visual-intent` | 과거·현재 세 이미지의 단일 Qwen 판단과 실제 음성 경로 |
 | V2 상시 기기(Raspberry Pi + GPU PC) | 기기 `python -m proactive_v2.device_runtime`, GPU PC `python -m proactive_v2.visual_intent_server` | PIR 재실 게이트, 원격 GPU 추론. 실기기 검증 전 |
+| V3 강도 비교 GUI | `python -m proactive_v3.gui` | 장비 없는 모의 테스트, 카메라 점수·근거, 동일 관측의 저·중·고 비교 |
+| V3 상시 기기 | `python -m proactive_v3.device_runtime --proactive-level medium` | 실제 Task, 선택 강도와 재생 직전 검사, 기존 전달 이력 공유 |
 | 허락 기반 Agent 합성 데모/GUI | `python -m proactive_v1 --demo` | 합성 센서·응답·출력. 실제 사용자 검증 아님 |
 
 콘솔은 `--agent study`와 `--agent chef`를 지원합니다. 기억 검색·Task 작성, Google Calendar 일정 관리, Open-Meteo 날씨 도구가 연결되어 있습니다. Calendar·Memory는 각각의 인증과 외부 서비스가 필요합니다.
@@ -56,6 +58,20 @@ flowchart LR
 현재 한계는 장면 변화의 반복 보류, 추론 지연, 활동·휴식의 오판, 실제 음성 YES 누락입니다. 활동 중 오개입률이나 시선에 독립적인 휴식 인식률은 충분한 정답 라벨로 검증되지 않았습니다. [상세 구조와 검증 한계](docs/visual-intent.md)를 참고하세요.
 
 V2 코드·설정·테스트는 `proactive_v2/`에 모여 있습니다. 기기/GPU PC 역할, 실행 경로, 발화를 막는 조건과 V1 공용 코드 의존성은 [Proactive V2 README](proactive_v2/README.md)를 참고하세요.
+
+## Proactive V3 직접 시험하기
+
+웹에서 시험하려면 PowerShell에서 `Set-Location 'D:\Mind\mindmate'; .\venv\Scripts\python.exe -m proactive_v3.web`를 실행하세요. 브라우저의 **카메라 시작** 버튼으로 관측을 시작하고, 마지막 장면의 점수와 근거를 보면서 저·중·고를 비교할 수 있습니다. [웹 테스트 실행 안내](proactive_v3/README.md)
+
+Windows PowerShell에서 다음 한 줄을 실행합니다. 모의 테스트에는 Tkinter가 포함된 Python 3.10 이상만 필요합니다.
+
+```powershell
+Set-Location 'D:\Mind\mindmate'; python -m proactive_v3.gui
+```
+
+**장비 없이 비교하기.** 첫 화면은 점수 `0.72`, `CASUAL`, Task 있음입니다. 표의 저·중·고 결과는 **대기 / 발화 후보 / 발화 후보**입니다. ‘사용자 발화 중’을 켜면 중·고의 점수 기준은 계속 통과하고 최종 결과는 ‘보류’로 바뀝니다. 숫자 입력란에서 `0.69`, `0.70`, `0.71`을 비교할 수 있습니다.
+
+**내 카메라로 확인하기.** GPU PC에서 기존 Qwen 환경으로 서버를 `--policy score_v3`로 시작하고, GUI를 여는 PowerShell에 `MINDMATE_VLM_SERVER_URL`과 같은 `MINDMATE_VLM_SERVER_TOKEN`을 설정합니다. ‘실제 카메라 관측’에서 카메라를 시작하고 1회 관측을 누릅니다. 약 10초 분량을 모으면 T−10초, T−5초, T의 세 프레임으로 한 번 추론합니다. 마지막 판정 시각과 각 프레임의 촬영 시각으로 현재 미리보기와 비교할 수 있습니다. [GPU·카메라 설정 및 실제 발화 시험](proactive_v3/README.md)
 
 ## 기술 스택과 폴더
 

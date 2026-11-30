@@ -10,6 +10,8 @@ import subprocess
 import threading
 from uuid import uuid4
 
+from .intent_protocol import POLICIES
+
 # V1 공용 모듈 재사용. mindmate 패키지 실행(main.py 패키지 모드)과 프로젝트 루트 실행을 모두 지원한다.
 if __package__.startswith('mindmate.'):
     from ..proactive_v1.clock import utc
@@ -64,7 +66,7 @@ class B10FrameBuffer:
 
 class VisualIntentProcess(VLMProcess):
     def __init__(self,settings: VLMSettings | None = None,*,decision_policy: str = 'rest_only') -> None:
-        if decision_policy not in ('rest_only','focus_aware'):raise ValueError('invalid decision policy')
+        if decision_policy not in POLICIES:raise ValueError('invalid decision policy')
         self.decision_policy=decision_policy
         config=settings or replace(VLMSettings(),max_pixels=262144,max_new_tokens=640)
         if config.quantization!='nf4' or not 65536<=config.max_pixels<=262144 or not 128<=config.max_new_tokens<=640:

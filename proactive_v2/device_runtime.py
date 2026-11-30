@@ -21,7 +21,7 @@ class DeviceSession:
         return self.is_connected
 
 
-def main() -> None:
+def main(*, score_v3: bool = False) -> None:
     root = Path(__file__).resolve().parent
     # 장치·Agent 설정은 V1과 공용이므로 proactive_v1에 그대로 둔다. V2 전용 설정만 이 폴더에 있다.
     v1_root = root.parent / 'proactive_v1'
@@ -30,6 +30,10 @@ def main() -> None:
     parser.add_argument('--intent-settings', type=Path, default=root / 'visual_intent_settings.json')
     parser.add_argument('--operations', type=Path, default=root / 'operations_settings.json',
                         help='PIR presence and data retention settings')
+    if score_v3:
+        from .score_policy import THRESHOLDS
+        parser.add_argument('--proactive-level', choices=THRESHOLDS,
+                            help='기기 강도 설정. 생략하면 저장된 강도(초기 medium)를 사용합니다.')
     args = parser.parse_args()
     # Load the existing application's .env and authentication settings.
     if __package__.startswith('mindmate.'):
@@ -56,6 +60,8 @@ def main() -> None:
     if presence.enabled and presence.source == 'none':
         parser.error('presence.enabled requires a presence source (file or gpiozero) on the device')
     intent = replace(IntentBridgeSettings.from_json(args.intent_settings), enabled=True)
+    if score_v3:
+        intent = replace(intent, decision_policy='score_v3', inference_requires_task=True)
     settings = replace(VLMSettings(), enabled=True, max_pixels=intent.max_pixels,
                        max_new_tokens=intent.max_new_tokens, inference_interval_seconds=intent.analysis_interval_seconds)
     session = DeviceSession()
@@ -66,6 +72,8 @@ def main() -> None:
     session.service = service
     previous = {}
     try:
+        if score_v3 and args.proactive_level is not None:
+            service.agent.companion.preferences.update(proactive_level=args.proactive_level)
         for kind in (signal.SIGINT, signal.SIGTERM):
             previous[kind] = signal.signal(kind, lambda *_: service.stop.set())
         service.start()
