@@ -27,7 +27,7 @@ class RealtimeClientOptions:
     vad_prefix_padding_ms: int = 300
     vad_silence_duration_ms: int = 350
     transcribe_model: str = "gpt-4o-mini-transcribe"
-    # gpt-realtime-2 추론 강도: minimal | low | medium | high | xhigh (빈 문자열이면 미전송)
+    # gpt-realtime-2.1 추론 강도: minimal | low | medium | high | xhigh (빈 문자열이면 미전송)
     reasoning_effort: str = "low"
     tools: tuple[dict[str, Any], ...] = field(default_factory=tuple)
     output_modality: Literal["audio", "text"] = "audio"

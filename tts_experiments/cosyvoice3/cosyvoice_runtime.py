@@ -108,6 +108,23 @@ def import_runtime(paths: RuntimePaths) -> tuple[Any, Any, Any]:
 
     onnxruntime.InferenceSession = cpu_prompt_session
     disable_hf_deepspeed_autoload()
+    # The installed WeText normalizer only reads en/zh TN files, but its default
+    # snapshot_download fetches all languages on each startup (including blocked assets).
+    # Use the explicitly provisioned, complete TN cache without changing model weights.
+    cache = os.environ.get('MINDMATE_WETEXT_CACHE', '').strip()
+    if cache:
+        folder = Path(cache).expanduser().resolve()
+        required = [folder / lang / 'tn' / name for lang in ('en', 'zh')
+                    for name in ('tagger.fst', 'verbalizer.fst')]
+        required.append(folder / 'zh/tn/verbalizer_remove_erhua.fst')
+        if any(not p.is_file() or p.stat().st_size == 0 for p in required):
+            raise RuntimeError('Provision the complete WeText en/zh TN cache before starting TTS')
+        import wetext.wetext as wetext_impl
+        def cached_snapshot(model_id, *args, **kwargs):
+            if model_id != 'pengzhendong/wetext':
+                raise ValueError('Unexpected WeText asset repository')
+            return str(folder)
+        wetext_impl.snapshot_download = cached_snapshot
     from cosyvoice.cli.cosyvoice import AutoModel
 
     return torch, torchaudio, AutoModel

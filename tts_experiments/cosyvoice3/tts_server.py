@@ -142,36 +142,46 @@ class TTSHandler(BaseHTTPRequestHandler):
 
         profile = self.server.state.resolve_profile(character_id)
 
-        self.send_response(200)
-        self.send_header("Content-Type", "application/octet-stream")
-        self.send_header("Transfer-Encoding", "chunked")
-        self.send_header("X-Audio-Format", "pcm_s16le")
-        self.send_header("X-Sample-Rate", str(self.server.state.model.sample_rate))
-        self.send_header("X-Channels", "1")
-        self.send_header("X-Character-Id", profile.character_id)
-        self.send_header("X-Speaker-Id", profile.speaker_id)
-        self.send_header("Connection", "close")
-        self.end_headers()
-
-        stream_open = True
+        stream = None
+        started = False
+        self.close_connection = True
         try:
-            for pcm16 in self.server.state.pcm_chunks(text, character_id):
-                self.wfile.write(f"{len(pcm16):X}\r\n".encode("ascii"))
-                self.wfile.write(pcm16)
-                self.wfile.write(b"\r\n")
-                self.wfile.flush()
-        except (BrokenPipeError, ConnectionResetError):
-            stream_open = False
+            stream = self.server.state.pcm_chunks(text, character_id)
+            first = next(stream)  # No 200 response until synthesis produces PCM.
+            started = True
+            self.send_response(200)
+            self.send_header("Content-Type", "application/octet-stream")
+            self.send_header("Transfer-Encoding", "chunked")
+            self.send_header("X-Audio-Format", "pcm_s16le")
+            self.send_header("X-Sample-Rate", str(self.server.state.model.sample_rate))
+            self.send_header("X-Channels", "1")
+            self.send_header("X-Character-Id", profile.character_id)
+            self.send_header("X-Speaker-Id", profile.speaker_id)
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self._write_chunk(first)
+            for pcm16 in stream:
+                self._write_chunk(pcm16)
+            # Only exhausted, successful synthesis gets a normal chunked EOF.
+            self.wfile.write(b"0\r\n\r\n")
+            self.wfile.flush()
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError):
+            pass
         except Exception:
             traceback.print_exc()
+            if not started:
+                self._send_json(503, {"error": "synthesis unavailable"})
+            # After headers, close without a final chunk so clients reject the
+            # incomplete PCM instead of treating a cut-off reply as successful.
         finally:
-            if stream_open:
-                try:
-                    self.wfile.write(b"0\r\n\r\n")
-                    self.wfile.flush()
-                except (BrokenPipeError, ConnectionResetError):
-                    pass
-            self.close_connection = True
+            if stream is not None:
+                stream.close()  # Release TTSState.lock even if the reader left.
+
+    def _write_chunk(self, pcm16: bytes) -> None:
+        self.wfile.write(f"{len(pcm16):X}\r\n".encode("ascii"))
+        self.wfile.write(pcm16)
+        self.wfile.write(b"\r\n")
+        self.wfile.flush()
 
     def log_message(self, format: str, *args: object) -> None:
         try:
