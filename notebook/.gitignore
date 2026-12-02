@@ -1,0 +1,78 @@
+.env
+.env.*
+!.env.example
+!.env.pi.example
+.venv/
+.venv-pi/
+settings/assistant_profile*.json
+!settings/assistant_profile*.example.json
+__pycache__/
+*.pyc
+node_modules/
+/dist/*
+!/dist/README.md
+/models/*
+!/models/README.md
+/outputs/*
+!/outputs/README.md
+_tmp_openWakeWord/
+settings/wakeword_training_generated/
+tts/
+
+# 외부 소스 트리(별도 clone로 받음) · 런타임 출력
+tools/whisper.cpp/
+outputs_live/
+
+# 테스트 데이터셋(LongMemEval/LoCoMo 등, 대용량) — 소스 아님
+data/
+
+# 로컬 도구·IDE 상태
+.claude/
+.codex/
+.codex_tmp/
+.idea/
+.vscode/
+
+# OS 잡파일
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# 로그
+*.log
+logs/
+/eval/results/
+~$*.docx
+
+# Local artifacts and private research assets
+/tmp/
+/output/
+/tts_test_program/
+/docs/**/*.docx
+/docs/**/*.pdf
+/docs/**/*.pptx
+# Historical local research text and presentation images
+/docs/기억/이전연구/
+/docs/기억/논문자료/
+/docs/기억/발표자료/
+/docs/전체발표/이전발표/
+*.pt
+*.pth
+*.ckpt
+*.safetensors
+*.onnx
+*.bin
+*.wav
+*.flac
+*.mp3
+*.m4a
+*.zip
+*.tar
+*.tar.gz
+*.lnk
+
+# Notebook build/test outputs and local credentials
+pc_test_app/dist/
+playwright-report/
+test-results/
+backups/

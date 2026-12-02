@@ -1,0 +1,66 @@
+{
+  "code/profile_backend.py": {
+    "bytes": 18021,
+    "sha256": "b31ad7646acd1f166dd0047f8e4fb2694198ce4ae56f8e4fb036e2b25fb43ee9"
+  },
+  "code/test_profile_backend.py": {
+    "bytes": 12400,
+    "sha256": "ad1726f0a49a083b47c69ec18514a0365b010395d7b93bf0dac4690139af06c9"
+  },
+  "baseline-requirements.txt": {
+    "bytes": 766,
+    "sha256": "329b9f6a7352f0b29b8d63ac17ac630f3675668f9755bd55373e61c32a5f4adf"
+  },
+  "snapshot-manifest.json": {
+    "bytes": 960,
+    "sha256": "172538a6ea5509cabd36db8e3a267356c33425d0174eb1cf75aaddd3ea39832d"
+  },
+  "fixture-manifest.json": {
+    "bytes": 423,
+    "sha256": "c2d5df07c41f334d32807bc3215304ade1b8feb088075ef9907f07d17ea6a71d"
+  },
+  "snapshot/proactive/__init__.py": {
+    "bytes": 82,
+    "sha256": "96545e40f17572a32ed73cded96619876691a24dad3842e86b0135f9d3ba7a9e"
+  },
+  "snapshot/proactive/benchmark_protocol.py": {
+    "bytes": 4224,
+    "sha256": "e544e212c6429f76ecee0a5f03b6ffe40de41d28e7610a1c7d35903b8a4a0d02"
+  },
+  "snapshot/proactive/intent_protocol.py": {
+    "bytes": 1166,
+    "sha256": "f842e2ef2b56b2175f127971665909c94259ce5a40c944558659a9d4ab9f881c"
+  },
+  "snapshot/proactive/vlm_benchmark.py": {
+    "bytes": 11330,
+    "sha256": "2ac0615d851ea95229c49369cdbd25928a0ddf839ea1e85ad96430ccc46a1ccd"
+  },
+  "snapshot/proactive/vlm_benchmark_routes.py": {
+    "bytes": 2916,
+    "sha256": "2e9f456fb5839e89acdf70c130afc58de391b57030fe86915003cac9352376fb"
+  },
+  "snapshot/proactive/vlm_server.py": {
+    "bytes": 9027,
+    "sha256": "184c517008217a71fcaefc3de90c3d00518075c8c61b1c51073db7a2fd6f66ca"
+  },
+  "snapshot/proactive/ysi_intent.py": {
+    "bytes": 10504,
+    "sha256": "417732a28258f04b81630034eebbd162242c3a9a7139ed5ab899eec2043a2f4c"
+  },
+  "fixtures/0.jpg": {
+    "bytes": 5425,
+    "sha256": "4fb11968d239a712353f87d117791b0bf1280841572a59304543ebc5958d7a00"
+  },
+  "fixtures/1.jpg": {
+    "bytes": 5425,
+    "sha256": "4fb11968d239a712353f87d117791b0bf1280841572a59304543ebc5958d7a00"
+  },
+  "fixtures/2.jpg": {
+    "bytes": 5425,
+    "sha256": "4fb11968d239a712353f87d117791b0bf1280841572a59304543ebc5958d7a00"
+  },
+  "snapshot/proactive/ysi_score.py": {
+    "bytes": 7060,
+    "sha256": "7f615be344b6b128c5c4c837ef2648a77cb4a06c79971f80f11288a7b82a38cf"
+  }
+}

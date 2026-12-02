@@ -1,0 +1,29 @@
+{
+  "name": "MindMate",
+  "voice": "marin",
+  "language": "ko",
+  "sample_rate": 24000,
+  "chunk_ms": 100,
+  "aec_enabled": false,
+  "barge_in_enabled": false,
+  "vad_threshold": 0.5,
+  "vad_prefix_padding_ms": 300,
+  "vad_silence_duration_ms": 350,
+  "input_device": "default",
+  "output_device": "default",
+  "wake_engine": "sherpa",
+  "wake_phrases": [
+    "마인드메이트"
+  ],
+  "wake_aliases": [
+    "마인드메이트"
+  ],
+  "wake_builtin_keywords": [],
+  "wake_keyword_paths": [],
+  "wake_model_path": "models/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
+  "wake_sensitivity": 1.0,
+  "wake_debounce_seconds": 2.0,
+  "awake_idle_seconds": 30,
+  "transcription_prompt": "",
+  "instructions": "한국어로 간결하게 대화합니다."
+}

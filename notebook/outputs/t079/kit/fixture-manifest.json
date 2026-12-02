@@ -1,0 +1,18 @@
+{
+  "kind": "synthetic_gray_repeated_no_camera",
+  "size": [
+    640,
+    480
+  ],
+  "quality": 75,
+  "timestamps": [
+    0,
+    5,
+    10
+  ],
+  "files": {
+    "0.jpg": "4fb11968d239a712353f87d117791b0bf1280841572a59304543ebc5958d7a00",
+    "1.jpg": "4fb11968d239a712353f87d117791b0bf1280841572a59304543ebc5958d7a00",
+    "2.jpg": "4fb11968d239a712353f87d117791b0bf1280841572a59304543ebc5958d7a00"
+  }
+}

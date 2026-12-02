@@ -1,0 +1,9 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+
+# Runtime manifest verifies original bytes on every platform.
+/outputs/t079/kit/** -text whitespace=blank-at-eol,blank-at-eof,space-before-tab,cr-at-eol
