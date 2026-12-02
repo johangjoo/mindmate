@@ -2,13 +2,19 @@ from __future__ import annotations
 
 import asyncio
 import os
+import sys
 from datetime import datetime
 from pathlib import Path
+
+# Script entry points also need root packages (gesture/proactive).
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from audio.sounddevice_io import SoundDeviceAudioIO
 from config import AppConfig, load_config, read_bool_env
 from console_session import run_console_session
-from memory_server_client import MemoryServerClient
+from gesture_input import GestureInput
+from pir_input import watch_pir
+from memory_server_client import MemoryServerClient, MemoryContextUnavailable
 from realtime_client import RealtimeClient, RealtimeClientOptions
 from session_prompt import build_instructions
 from spoken_response import add_spoken_tts_instructions
@@ -19,45 +25,55 @@ from ui_bridge import KioskBridge, wait_for_wake
 
 
 async def _main() -> None:
-    ui = KioskBridge(os.getenv("MINDMATE_CHARACTER_ID", "study").strip() or "study")
+    ui = KioskBridge(os.getenv("MINDMATE_CHARACTER_ID", "study").strip() or "study",
+                     pi_mode=os.getenv("MINDMATE_PROFILE", "pc").strip().lower() == "pi")
     enabled = read_bool_env("MINDMATE_UI_ENABLED", os.getenv("MINDMATE_PROFILE", "pc").lower() == "pi")
     if enabled:
         await ui.start()
         print(f"[display] http://127.0.0.1:{ui.port}")
+    pir_task = None
     try:
-        await _run(load_config(), ui)
+        config = load_config()
+        if (enabled or read_bool_env('MINDMATE_PROACTIVE_ENABLED',False)) and read_bool_env("MINDMATE_PIR_ENABLED", config.profile_name == "pi"):
+            pin = int(os.getenv("MINDMATE_PIR_PIN", "27"))
+            if not 0 <= pin <= 27:
+                raise ValueError("MINDMATE_PIR_PIN must be 0..27 (BCM)")
+            pir_task = asyncio.create_task(watch_pir(ui, pin))
+        await _run(config, ui)
     except Exception:
         ui.update(mode="error", notice="음성 프로그램 설정이나 장치 연결을 확인해 주세요.")
         if enabled:
             await asyncio.sleep(3)
         raise
     finally:
+        if pir_task is not None:
+            pir_task.cancel()
+            await asyncio.gather(pir_task, return_exceptions=True)
         await ui.close()
 
 
 async def _run(config: AppConfig, ui: KioskBridge) -> None:
+    pi_mode = config.profile_name == "pi"
     tts_client: CosyVoiceTTSClient | None = None
     if config.output_mode == "cosyvoice_tts":
-        tts_client = CosyVoiceTTSClient(
-            base_url=config.tts_server_url,
-            expected_sample_rate=config.profile.sample_rate,
-            timeout_seconds=config.tts_timeout_seconds,
-        )
-        health = await tts_client.verify()
-        print(
-            f"[output] cosyvoice_tts -> {config.tts_server_url} "
-            f"(model={health.get('model', 'unknown')})"
-        )
+        tts_client = CosyVoiceTTSClient.from_config(config)
+        if pi_mode:
+            # A remote service outage must leave the kiosk and wakeword alive.
+            # Retry on the next explicit conversation instead of restarting the
+            # entire application or selecting a different voice model.
+            await verify_pi_tts(tts_client, ui)
+        else:
+            await tts_client.verify()
+        if pi_mode:
+            print("[output] using saved account voice at each conversation start")
+        else:
+            print(f"[output] external TTS (model={tts_client.tts_model})")
     else:
         print("[output] realtime_audio")
     profile_barge_in_enabled = (
         config.profile.aec_enabled and config.profile.barge_in_enabled
     )
-    tts_barge_in_enabled = (
-        config.output_mode == "cosyvoice_tts" and config.tts_barge_in_enabled
-    )
-    barge_in_enabled = profile_barge_in_enabled or tts_barge_in_enabled
-    if tts_barge_in_enabled and not config.profile.aec_enabled:
+    if tts_client and config.tts_barge_in_enabled and not config.profile.aec_enabled:
         print("[barge-in] TTS interruption enabled without AEC; use a headset to avoid echo.")
     current_character_id = ui.character_id
     pending_text: str | None = None
@@ -90,6 +106,30 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
         print(f"[memory] sync disabled — 설정 누락: {', '.join(missing)}")
         ui.update(notice="기억 서버 설정이 없어 기억을 불러오거나 저장할 수 없습니다.")
     wake_detector = await asyncio.to_thread(create_wakeword_detector, config)
+    proactive = None
+    shared_camera = None
+    if read_bool_env('MINDMATE_PROACTIVE_ENABLED',False):
+        if pi_mode:
+            from proactive.pi_runtime import PiProactiveRuntime as Runtime
+        else:
+            from proactive.runtime import ProactiveRuntime as Runtime
+        shared_camera = GestureInput.from_env(profile_name=config.profile_name,
+                                              controllable=pi_mode, hand_enabled=not pi_mode)
+        if shared_camera is not None:
+            shared_camera.share_frames = True
+        try:
+            proactive = Runtime.from_env(config,shared_camera,ui)
+            if proactive.speak and tts_client is None:
+                raise ValueError('proactive speech currently requires cosyvoice_tts')
+            proactive.start()
+        except Exception:
+            wake_detector.close()
+            raise
+
+    scene = None
+    if pi_mode and proactive is None:
+        from pi_scene import PiSceneAnalysis
+        scene = PiSceneAnalysis(config, ui)
 
     print(
         f"[idle] waiting for {config.profile.wake_engine}: "
@@ -98,11 +138,16 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
 
     try:
         while True:
+            notification = None
             if continue_session:
                 print(f"[character] continuing with {current_character_id}")
             else:
                 ui.update(mode="idle")
-                detected_phrase = await wait_for_wake(wake_detector, ui)
+                detected_phrase = await wait_for_wake(wake_detector, ui,
+                    gesture_factory=lambda: GestureInput.from_env(profile_name=config.profile_name), proactive=proactive,
+                    scene=scene)
+                if detected_phrase == '__proactive__':
+                    notification, proactive.pending = proactive.pending, None
                 print(f"[wakeword] {detected_phrase}")
             continue_session = False
             if requested := ui.take_character_request():
@@ -110,6 +155,26 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 pending_text = None
             current_character_id = ui.character_id
             ui.update(mode="connecting")
+            # Do not wait for the background snapshot/heartbeat request before
+            # arming STOP for a new conversation.
+            if shared_camera is not None and shared_camera.controllable:
+                shared_camera.set_hand_enabled(True)
+            # The setting applies to the whole conversation, even if a browser
+            # reconnects or the preference is changed after it has started.
+            save_memory = not pi_mode or ui.state.get('memory_enabled', True) is True
+            conversation_tts = tts_client
+            voice = config.profile.voice
+            if pi_mode and tts_client is not None:
+                output = await verify_pi_tts(tts_client, ui)
+                if output is None:
+                    ui.update(mode="idle")
+                    continue
+                if isinstance(output, str):
+                    voice, conversation_tts = output, None
+                else:
+                    conversation_tts = output
+            barge_in_enabled = profile_barge_in_enabled or (
+                conversation_tts is not None and config.tts_barge_in_enabled)
 
             memory_server_client = MemoryServerClient(
                 base_url=config.memory_server_url,
@@ -124,26 +189,23 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 character_id=current_character_id,
             )
 
-            # 세션 시작 전에 active character memory pack을 가져와 instructions를 동적으로 생성한다.
-            context = None
-            if memory_server_client.enabled:
-                try:
-                    context = await memory_server_client.get_memory_pack()
-                    ui.update(notice="" if context else "기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
-                except Exception as exc:
-                    print(f"[memory] memory pack fetch failed, using fallback instructions: {exc}")
-                    ui.update(notice="기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
+            try:
+                context = await load_session_memory(memory_server_client, ui, required=pi_mode)
+            except MemoryContextUnavailable as exc:
+                print(f"[memory] session start blocked: {exc}")
+                ui.update(mode="idle", memory_status="error", notice=str(exc))
+                continue
 
             instructions, user_location = build_instructions(
                 context,
                 fallback_instructions=config.profile.instructions,
             )
-            if config.output_mode == "cosyvoice_tts":
+            if conversation_tts is not None:
                 instructions = add_spoken_tts_instructions(instructions)
             prompt_log_path = write_realtime_prompt_log(
                 profile_name=config.profile_name,
                 model=config.model,
-                voice=config.profile.voice,
+                voice=voice,
                 user_id=config.memory_user_id,
                 character_id=current_character_id,
                 server_url=config.memory_server_url,
@@ -159,7 +221,7 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 RealtimeClientOptions(
                     api_key=config.api_key,
                     model=config.model,
-                    voice=config.profile.voice,
+                    voice=voice,
                     instructions=instructions,
                     language=config.profile.language,
                     transcription_prompt=config.profile.transcription_prompt,
@@ -171,7 +233,7 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                     reasoning_effort=config.reasoning_effort,
                     tools=tuple(TOOL_DEFINITIONS),
                     output_modality=(
-                        "text" if config.output_mode == "cosyvoice_tts" else "audio"
+                        "text" if conversation_tts is not None else "audio"
                     ),
                 )
             )
@@ -190,20 +252,30 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 character_id=current_character_id,
                 memory_server_client=memory_server_client,
                 initial_text=pending_text,
-                tts_client=tts_client,
+                tts_client=conversation_tts,
                 tts_max_chars=config.tts_max_chars,
                 ui=ui,
+                gesture_input=shared_camera or GestureInput.from_env(profile_name=config.profile_name),
+                shared_gesture=shared_camera is not None,
+                proactive=proactive,
+                notification=notification,
             )
             pending_text = None
 
-            if memory_server_client.enabled and transcript:
+            if memory_server_client.enabled and transcript and save_memory:
                 ui.update(mode="saving")
+                ui.update(memory_status="saving", memory_pending_count=None)
                 try:
-                    await memory_server_client.save_session(transcript, extract=True)
-                    print("[memory] session saved and extraction requested")
+                    saved = await memory_server_client.save_session(transcript, extract=True)
+                    status, pending = memory_save_status(saved)
+                    ui.update(memory_status=status, memory_pending_count=pending)
+                    print(f"[memory] {status}; pending={pending}")
                 except Exception as exc:
                     print(f"[memory] session save/extract failed: {exc}")
-                    ui.update(notice="대화 저장 또는 기억 추출을 완료하지 못했습니다. 로그를 확인해 주세요.")
+                    ui.update(memory_status="error", memory_pending_count=None,
+                              notice="대화 저장·기억 정리 상태를 확인하지 못했습니다. 원문 재전송 대기를 확인해 주세요.")
+            elif pi_mode and not save_memory:
+                ui.update(memory_status="disabled", memory_pending_count=None)
 
             if reason == "switch" and requested_character_id:
                 current_character_id = requested_character_id
@@ -225,7 +297,70 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 f"{', '.join(config.profile.wake_phrases)}"
             )
     finally:
+        if scene is not None:
+            await scene.close()
+        if proactive is not None:
+            await proactive.close()
         wake_detector.close()
+
+
+async def verify_pi_tts(client: CosyVoiceTTSClient, ui: KioskBridge) -> CosyVoiceTTSClient | str | None:
+    ui.update(tts_status="연결 확인 중", tts_model=None)
+    try:
+        selected = await client.with_account_voice()
+        if isinstance(selected, str):
+            ui.update(tts_status="계정 설정 확인", tts_model="Realtime · " + selected)
+            return selected
+        await selected.verify()
+    except Exception as exc:
+        print(f"[tts] connection unavailable: {type(exc).__name__}")
+        ui.update(tts_status="연결 실패", notice="음성 서버 연결 실패. 다음 대화 시작 때 다시 확인합니다.")
+        return None
+    # This confirms the public gateway. The actual synthesis response must also
+    # pass X-TTS-Model validation before any PCM is played.
+    ui.update(tts_status="서버 연결됨", tts_model=selected.tts_model)
+    return selected
+
+
+async def load_session_memory(client: MemoryServerClient, ui: KioskBridge, *, required: bool):
+    if not client.enabled:
+        if required:
+            raise MemoryContextUnavailable("기억 서버 설정이 없습니다. 계정 연결을 확인해 주세요.")
+        return None
+    ui.update(memory_status="loading", memory_pending_count=None)
+    try:
+        context = await client.get_memory_pack()
+        if required and (not isinstance(context, dict) or not isinstance(context.get('text'), str) or not context['text'].strip()):
+            raise MemoryContextUnavailable("공통 기억 응답을 확인하지 못했습니다. 다시 시작해 주세요.")
+    except MemoryContextUnavailable:
+        raise
+    except Exception as exc:
+        if not required:
+            print(f"[memory] memory pack fetch failed, using fallback instructions: {exc}")
+            ui.update(memory_status="error", notice="기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
+            return None
+        raise MemoryContextUnavailable("기억을 불러오지 못했습니다. 서버 연결을 확인하고 다시 시작해 주세요.") from exc
+    ui.update(memory_status="ready" if context else "error",
+              notice="" if context else "기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
+    return context
+
+
+def memory_save_status(saved):
+    """Only a server acknowledgement may produce a successful kiosk state."""
+    if not isinstance(saved, dict) or not saved.get('session_id'):
+        raise ValueError('Missing raw session acknowledgement')
+    queue = saved.get('memory_queue')
+    if not isinstance(queue, dict) or type(queue.get('enqueued')) is not bool:
+        raise ValueError('Missing queue acknowledgement')
+    if not queue['enqueued']:
+        return 'raw_saved', None
+    result = saved.get('extract_result')
+    if not isinstance(result, dict) or result.get('status') not in ('waiting', 'saved', 'busy'):
+        raise ValueError('Missing consolidation status')
+    pending = result.get('pending_count')
+    if pending is not None and (type(pending) is not int or pending < 0):
+        raise ValueError('Invalid pending count')
+    return result['status'], pending
 
 
 def turns_to_text(turns: list[dict[str, str]]) -> str:

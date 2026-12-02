@@ -35,7 +35,9 @@ def check_network(config) -> bool:
         if not valid_remote_url(config.tts_server_url, allow_loopback=True):
             print("[tts] Set the remote GPU server URL in .env")
             return False
-        targets.append(("tts", config.tts_server_url + "/health", {}))
+        public = config.memory_server_url.rstrip('/')+'/users/'+quote(config.memory_user_id,safe='')+'/inference/tts'
+        headers = {"X-API-Key":config.memory_api_key} if config.tts_server_url == public else {}
+        targets.append(("tts", config.tts_server_url + "/health", headers))
     ok = True
     for name, url, headers in targets:
         try:

@@ -196,8 +196,9 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
         "type": "function",
         "name": "list_tasks",
         "description": (
-            "사용자의 할 일을 조회한다. future_tasks는 날짜/시각을 보존한 미완료 일정이고, "
-            "tasks는 기존 장기기억의 할 일이다. 같은 일정이 겹치면 future_tasks의 시각을 우선한다. "
+            "사용자의 현재 할 일을 조회한다. 날짜가 있는 약속·마감은 future_tasks만 현재 상태의 근거로 쓴다. "
+            "기억팩·과거 대화의 일정은 변경·취소됐을 수 있으므로 현재 날짜·시각·유무를 답하기 전에 이 도구로 확인한다. "
+            "general_tasks는 날짜가 없는 일반 기억의 작업이며 현재 예약이나 알람으로 말하지 않는다. "
             "특정 날짜의 할 일을 보고 싶으면 task_date='YYYY-MM-DD' 형식으로 지정한다. "
             "'오늘 할 일 뭐였지', '내일 일정 알려줘' 같은 질문에 사용한다. "
             "이 도구는 사용자에게 조회 예고를 말하지 않고 조용히 호출한다. 일반적인 할 일 질문에는 "
@@ -231,36 +232,6 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
             "type": "object",
             "properties": {},
             "required": [],
-        },
-    },
-    {
-        "type": "function",
-        "name": "switch_character",
-        "description": (
-            "사용자 발화가 현재 캐릭터보다 다른 캐릭터에 더 적합할 때 먼저 호출한다. "
-            "새 캐릭터 주제와의 관련도를 0~10점으로 평가하고, 7점 이상일 때만 전환한다. "
-            "현재 캐릭터와 같은 character_id로는 절대 호출하지 않는다. "
-            "요리, 식사, 재료, 레시피, 조리 관련 발화는 cooking을 선택한다. "
-            "공부, 과제, 시험, 개념 설명, 문제 풀이 관련 발화는 study를 선택한다."
-        ),
-        "parameters": {
-            "type": "object",
-            "properties": {
-                "character_id": {
-                    "type": "string",
-                    "enum": ["cooking", "study"],
-                    "description": "새로 시작할 캐릭터 ID.",
-                },
-                "reason": {
-                    "type": "string",
-                    "description": "왜 캐릭터를 바꿔야 하는지 짧게 적는다.",
-                },
-                "score": {
-                    "type": "number",
-                    "description": "새 캐릭터 주제와의 관련도. 0은 무관, 5는 애매함, 10은 매우 분명함. 7 이상일 때 전환한다.",
-                },
-            },
-            "required": ["character_id", "score"],
         },
     },
     {
@@ -497,7 +468,7 @@ def recall_memory(query: str, k: int = 5) -> dict[str, Any]:
             f"/users/{_MEMORY_USER_ID}/recall-detail",
             {
                 "query": query,
-                "active_character_id": _MEMORY_CHARACTER_ID,
+                "active_character_id": "shared",
                 "k": max(1, min(int(k or 5), 10)),
                 "pool": 30,
             },
@@ -534,23 +505,34 @@ def list_tasks(task_date: str | None = None, response_mode: str = "priority") ->
     if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID:
         return {"ok": False, "message": "memory server is not configured"}
     try:
-        params: dict[str, Any] = {"limit": 100, "character_id": _MEMORY_CHARACTER_ID}
+        params: dict[str, Any] = {"limit": 100}
         if task_date:
             params["task_date"] = task_date
         future_tasks = _memory_get(f"/users/{_MEMORY_USER_ID}/future-tasks", params)
-        facts = _memory_get(f"/users/{_MEMORY_USER_ID}/facts", {"include_expired": "false"})
-        tasks = [
-            {"event_time": item.get("event_time"),
-             "content": item.get("summary_for_prompt") or item.get("content")}
-            for item in facts
-            if item.get("memory_type") == "task"
-            and item.get("selection_status") in {"candidate", "selected"}
-            and (not task_date or item.get("event_time") == task_date)
-        ]
+        if not isinstance(future_tasks, list) or any(not isinstance(item, dict) for item in future_tasks):
+            return {"ok": False, "message": "current schedule response is invalid"}
+        # General memories may lag behind an immediate schedule cancellation.
+        # Never use dated memory_facts as a fallback for an empty current list.
+        general_tasks, general_available = [], True
+        if not task_date:
+            try:
+                facts = _memory_get(f"/users/{_MEMORY_USER_ID}/facts", {"include_expired": "false"})
+                if not isinstance(facts, list):
+                    raise ValueError("invalid general memory response")
+                general_tasks = [
+                    {"content": item.get("summary_for_prompt") or item.get("content")}
+                    for item in facts if isinstance(item, dict)
+                    and item.get("memory_type") == "task"
+                    and item.get("selection_status") in {"candidate", "selected"}
+                    and not item.get("event_time")
+                ]
+            except (HTTPError, URLError, ValueError, TypeError):
+                general_available = False  # Keep a successful authoritative schedule lookup.
         compact_future = [
             {key: item.get(key) for key in
-             ("title", "due_date", "due_time", "time_precision", "needs_clarification")}
+             ("task_id", "revision", "title", "due_date", "due_time", "time_precision", "needs_clarification")}
             for item in future_tasks
+            if item.get("status", "pending") == "pending"
         ]
         compact_future.sort(key=lambda item: (
             item.get("due_date") is None,
@@ -562,10 +544,18 @@ def list_tasks(task_date: str | None = None, response_mode: str = "priority") ->
             return {
                 "ok": True,
                 "response_mode": "all",
-                "tasks": tasks[:10],
+                "tasks": [],  # Retained response key, no stale dated-fact schedule fallback.
+                "general_tasks": general_tasks[:10],
+                "general_tasks_available": general_available,
                 "future_tasks": compact_future,
-                "task_count": len(tasks),
+                "task_count": len(general_tasks),
                 "future_task_count": len(compact_future),
+                "schedule_list_may_be_truncated": len(future_tasks) >= params["limit"],
+                "response_instruction": (
+                    "현재 약속·마감은 future_tasks만 근거로 답한다. 목록에 없는 과거 일정을 기억팩에서 되살리지 않는다. "
+                    "general_tasks는 날짜 없는 일반 작업 기억으로 따로 표시하고 예약·알람으로 단정하지 않는다. "
+                    "목록이 잘렸으면 전체 일정이 없다고 단정하지 않는다."
+                ),
             }
 
         dated = [item for item in compact_future if item.get("due_date")]
@@ -578,11 +568,17 @@ def list_tasks(task_date: str | None = None, response_mode: str = "priority") ->
             "ok": True,
             "response_mode": "priority",
             "priority_tasks": priority_tasks,
-            "remembered_tasks": tasks[:2] if not priority_tasks else [],
-            "total_count": len(tasks) + len(compact_future),
+            "remembered_tasks": [],
+            "general_tasks": general_tasks[:2] if not priority_tasks else [],
+            "general_tasks_available": general_available,
+            "future_task_count": len(compact_future),
+            "total_count": len(general_tasks) + len(compact_future),
+            "schedule_list_may_be_truncated": len(future_tasks) >= params["limit"],
             "response_instruction": (
-                "같은 일정은 합치고 가장 우선인 한 가지만 짧게 답한다. "
-                "사용자가 더 요청하기 전에는 나머지를 나열하지 않는다."
+                "현재 약속·마감은 priority_tasks만 근거로 가장 우선인 한 가지만 짧게 답한다. "
+                "등록된 일정이 없으면 과거 기억팩·원문의 일정으로 대신 답하지 않는다. "
+                "general_tasks는 날짜 없는 일반 작업 기억이며 예약·알람이 아니다. "
+                "사용자가 더 요청하기 전에는 나머지를 나열하지 않는다. 목록이 잘렸으면 전체 부재로 단정하지 않는다."
             ),
         }
     except HTTPError as exc:

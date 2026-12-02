@@ -1,0 +1,18 @@
+[Unit]
+Description=MindMate personal voice backend (private loopback)
+After=network-online.target
+
+[Service]
+Type=simple
+User=YOUR_WSL_USER
+WorkingDirectory=/mnt/c/Mindmate/tts_experiments/cosyvoice3
+Environment=PYTHONUNBUFFERED=1
+Environment=COSYVOICE_MODEL_DIR=/home/YOUR_WSL_USER/.local/share/mindmate/cosyvoice3/finetuned_models/my_voice_10epoch/llm_epoch_9_whole
+Environment=MINDMATE_WETEXT_CACHE=/home/YOUR_WSL_USER/.cache/modelscope/hub/pengzhendong/wetext
+ExecStart=/home/YOUR_WSL_USER/.local/share/mindmate/cosyvoice3/.venv/bin/python tts_server.py --host 127.0.0.1 --port 18766 --mode zero_shot --profiles-file speaker_profiles/voices.json
+Restart=on-failure
+RestartSec=10
+TimeoutStopSec=20
+
+[Install]
+WantedBy=multi-user.target

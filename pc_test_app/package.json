@@ -1,0 +1,12 @@
+{
+  "name": "mindmate-pc-test-desk",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "scripts": {
+    "build": "vite build",
+    "test:browser": "playwright test"
+  },
+  "dependencies": {"react": "19.3.0", "react-dom": "19.3.0"},
+  "devDependencies": {"vite": "6.4.6", "@playwright/test": "1.65.0"}
+}

@@ -1,0 +1,16 @@
+[Unit]
+Description=MindMate Qwen zero-shot TTS (loopback)
+PartOf=mindmate-tts.service
+After=mindmate-tts.service
+
+[Service]
+Type=simple
+User=YOUR_WSL_USER
+WorkingDirectory=/mnt/c/Mindmate/tts_experiments/cosyvoice3
+ExecStart=/home/YOUR_WSL_USER/.local/share/mindmate/qwen3-tts/.venv/bin/python -u qwen_server.py
+Environment=HF_HUB_OFFLINE=1
+Restart=on-failure
+RestartSec=5
+
+[Install]
+WantedBy=mindmate-tts.service

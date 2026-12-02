@@ -9,11 +9,13 @@ from typing import Any, Literal
 
 from audio.sounddevice_io import SoundDeviceAudioIO
 from memory_server_client import MemoryServerClient
+from usage_recorder import UsageRecorder
 from realtime_client import RealtimeClient
 from spoken_response import prepare_spoken_tts_text, split_spoken_tts_text
 from tts_client import CosyVoiceTTSClient
 from console_input import poll_console_command
 from ui_bridge import KioskBridge
+from gesture_input import GestureInput
 import tools as local_tools
 
 
@@ -32,6 +34,11 @@ async def run_console_session(
     tts_client: CosyVoiceTTSClient | None = None,
     tts_max_chars: int = 180,
     ui: KioskBridge | None = None,
+    gesture_input: GestureInput | None = None,
+    shared_gesture: bool = False,
+    proactive=None,
+    notification=None,
+    session_control: asyncio.Queue | None = None,
 ) -> tuple[SessionExitReason, list[dict[str, str]], str | None, str | None]:
     print("Connecting to OpenAI Realtime API...")
     try:
@@ -73,6 +80,33 @@ async def run_console_session(
     tts_tasks: set[asyncio.Task[None]] = set()
     pending_response_texts: list[str] = []
     phase = "listening"
+    active_response_id: str | None = None
+    output_response_id: str | None = None
+    interrupted_responses: set[str] = set()
+    response_items: dict[str, set[str]] = {}
+    response_turns: dict[str, list[dict[str, str]]] = {}
+    deferred_response = False
+    playback_epoch = 0
+    speech_started_at = time.monotonic()
+    notification_task = None
+    notification_playback_started = False
+    notification_preempted = False
+    from proactive.opener import ReminderOpener
+    reminder_opener = ReminderOpener(client) if notification is not None else None
+    microphone_not_before = 0.0  # AudioChunk uses wall time, unlike playback timers.
+
+    async def request_response() -> None:
+        nonlocal deferred_response
+        if active_response_id in interrupted_responses:
+            deferred_response = True
+        else:
+            await client.create_response()
+
+    def record_assistant(text: str, response_id: str | None) -> None:
+        turn = {"role": "assistant", "text": text}
+        session_turns.append(turn)
+        if response_id:
+            response_turns.setdefault(response_id, []).append(turn)
 
     def set_phase(value: str) -> None:
         nonlocal phase
@@ -88,9 +122,64 @@ async def run_console_session(
             ui.update(mode=mode)
 
     def tts_is_active() -> bool:
-        return any(not task.done() for task in tts_tasks)
+        return any(not task.done() and not task.cancelling() for task in tts_tasks)
 
-    async def play_tts(text: str) -> None:
+    def should_block_microphone() -> bool:
+        if barge_in_enabled:
+            return False
+        # Preparing an unsolicited question must leave the first user utterance
+        # audible. Ordinary synthesis and actual speaker output retain echo gates.
+        ordinary_tts = any(task is not notification_task and not task.done() and not task.cancelling()
+                           for task in tts_tasks)
+        return (ordinary_tts or audio_io.get_buffered_output_duration() > 0
+                or time.monotonic() < assistant_block_until)
+
+    async def yield_notification_to_user(*, explicit_text: bool = False) -> None:
+        nonlocal notification_preempted
+        if notification_task is None or notification_task.done() or notification_task.cancelling():
+            return
+        if notification_playback_started:
+            # A finished spoken question can commit its delivery receipt while
+            # the user answers. Do not relabel that delivery as interrupted.
+            if audio_io.get_buffered_output_duration() <= 0:
+                return
+            if not barge_in_enabled and not explicit_text:
+                return
+        # Set before any await: even a late draft/claim result cannot queue audio.
+        notification_preempted = True
+        pending_draft = (reminder_opener is not None and reminder_opener.future is not None
+                         and not reminder_opener.future.done())
+        if reminder_opener is not None:
+            reminder_opener.closed = True
+            if pending_draft:
+                # Own the cancellation once. _request's finally must not send
+                # a second cancel, or cancel an already completed draft.
+                reminder_opener.future.cancel()
+        notification_task.cancel()
+        if notification_playback_started:
+            audio_io.clear_output_audio()
+            audio_io.reset_output_tracking()
+        if ui is not None:
+            ui.update(proactive='사용자 대화 우선')
+        if pending_draft:
+            await reminder_opener.cancel_response()
+
+    async def submit_user_text(text: str) -> None:
+        nonlocal last_user_text, response_requested_for_transcript, last_activity_at
+        text = text.strip()
+        if not text or should_ignore_transcript(text):
+            return
+        await yield_notification_to_user(explicit_text=True)
+        set_phase('thinking')
+        last_user_text = response_requested_for_transcript = text
+        last_activity_at = time.monotonic()
+        session_turns.append({'role':'user','text':text})
+        print(f'\nuser> {text}')
+        await client.send_event({'type':'conversation.item.create','item':{
+            'type':'message','role':'user','content':[{'type':'input_text','text':text}]}})
+        await request_response()
+
+    async def play_tts(text: str, epoch: int) -> None:
         nonlocal assistant_block_until
         nonlocal last_activity_at
 
@@ -102,6 +191,8 @@ async def run_console_session(
                 print("[tts] synthesizing...", flush=True)
                 for chunk in split_spoken_tts_text(text, max_chars=tts_max_chars):
                     async for pcm16 in tts_client.stream_pcm(chunk, character_id=character_id):
+                        if epoch != playback_epoch:
+                            return
                         audio_duration = audio_io.queue_output_audio(pcm16)
                         if ui is not None and ui.state["notice"] == _TTS_ERROR_NOTICE:
                             ui.update(notice="")
@@ -118,7 +209,7 @@ async def run_console_session(
             if ui is not None:
                 ui.update(notice=_TTS_ERROR_NOTICE)
         finally:
-            if not barge_in_enabled:
+            if not barge_in_enabled and epoch == playback_epoch:
                 assistant_block_until = max(
                     assistant_block_until,
                     time.monotonic()
@@ -127,15 +218,82 @@ async def run_console_session(
                 )
 
     def schedule_tts(text: str) -> None:
-        task = asyncio.create_task(play_tts(text))
+        nonlocal speech_started_at
+        if not tts_is_active():
+            speech_started_at = time.monotonic()
+        task = asyncio.create_task(play_tts(text, playback_epoch))
         tts_tasks.add(task)
         task.add_done_callback(tts_tasks.discard)
 
     def cancel_tts_playback() -> None:
+        nonlocal playback_epoch
+        playback_epoch += 1
         for task in tuple(tts_tasks):
             task.cancel()
         audio_io.clear_output_audio()
         audio_io.reset_output_tracking()
+
+    async def stop_by_gesture() -> None:
+        nonlocal assistant_block_until, microphone_not_before, last_activity_at
+        nonlocal current_assistant_item_id, current_assistant_content_index
+        nonlocal should_end_session, tts_interrupted_by_user
+        nonlocal assistant_audio_line_open, assistant_text_line_open
+        nonlocal response_requested_for_transcript, last_user_text
+        # Invalidate before the first await: late deltas/done must not restart playback.
+        stopped_ids = {rid for rid in (output_response_id, active_response_id) if rid}
+        interrupted_responses.update(stopped_ids)
+        item_id = current_assistant_item_id
+        content_index = current_assistant_content_index
+        played_ms = audio_io.get_played_output_duration_ms()
+        cancel_tts_playback()
+        pending_response_texts.clear()
+        current_assistant_item_id = None
+        current_assistant_content_index = 0
+        assistant_audio_line_open = assistant_text_line_open = False
+        response_requested_for_transcript = last_user_text = ""
+        should_end_session = False
+        end_session_event.clear()
+        tts_interrupted_by_user = True
+        # Discard the device's last output chunk and a short acoustic echo tail.
+        assistant_block_until = time.monotonic() + 0.2
+        microphone_not_before = time.time() + 0.2
+        last_activity_at = time.monotonic()
+        for rid in stopped_ids:
+            turns = response_turns.pop(rid, [])
+            session_turns[:] = [turn for turn in session_turns
+                                if not any(turn is stopped for stopped in turns)]
+        set_phase("listening")
+        print("\n[gesture STOP] 재생을 멈추고 다음 발화를 기다립니다.")
+        if active_response_id:
+            await client.send_event({"type": "response.cancel", "response_id": active_response_id})
+        if tts_client is None and item_id:
+            await client.truncate_conversation_item(item_id, content_index, played_ms)
+        elif tts_client is not None:
+            # Text-only responses have no audio alignment. Remove the interrupted
+            # message conservatively instead of pretending its full text was heard.
+            for rid in stopped_ids:
+                for message_id in response_items.get(rid, set()):
+                    await client.send_event({"type": "conversation.item.delete", "item_id": message_id})
+
+    async def watch_gestures() -> None:
+        if gesture_input is None:
+            return
+        gesture_input.start()
+        reported_error = None
+        while True:
+            if gesture_input.error and gesture_input.error != reported_error:
+                reported_error = gesture_input.error
+                print(f"\n[gesture unavailable] {reported_error}")
+                if ui is not None:
+                    ui.update(notice="손동작 감지를 사용할 수 없습니다. 카메라 설정을 확인해 주세요.")
+            if ui is not None:
+                ui.update(gesture=gesture_input.display_state())
+            if gesture_input.take_stop(not_before=speech_started_at):
+                speaking = (tts_is_active() or audio_io.get_buffered_output_duration() > 0
+                            or (active_response_id is not None and current_assistant_item_id is not None))
+                if speaking:
+                    await stop_by_gesture()
+            await asyncio.sleep(0.05)
 
     async def handle_event(event: dict[str, Any]) -> None:
         nonlocal last_user_text
@@ -151,18 +309,40 @@ async def run_console_session(
         nonlocal switch_replay_text
         nonlocal tts_interrupted_by_user
         nonlocal pending_response_texts
+        nonlocal active_response_id, output_response_id, deferred_response, speech_started_at
 
         event_type = str(event.get("type", ""))
+        if reminder_opener is not None and await reminder_opener.handle(event):
+            return
+        # With interruption disabled, protect only actual speaker output from
+        # echo. During preparation the user's first utterance takes precedence.
+        if (not barge_in_enabled and notification_task is not None
+                and not notification_task.done() and not notification_task.cancelling()
+                and notification_playback_started and audio_io.get_buffered_output_duration() > 0
+                and event_type in {'input_audio_buffer.speech_started',
+                                   'input_audio_buffer.speech_stopped',
+                                   'conversation.item.input_audio_transcription.completed'}):
+            return
+        response_id = event.get("response_id") or event.get("response", {}).get("id")
+        if response_id in interrupted_responses:
+            if event_type == "response.done" and active_response_id == response_id:
+                active_response_id = None
+                if deferred_response:
+                    deferred_response = False
+                    await client.create_response()
+            return
 
         if event_type in {"session.created", "session.updated"}:
             return
 
         if event_type == "response.created":
+            active_response_id = response_id
             pending_response_texts = []
             set_phase("thinking")
             return
 
         if event_type == "input_audio_buffer.speech_started":
+            await yield_notification_to_user()
             if (
                 barge_in_enabled
                 and tts_client is not None
@@ -203,6 +383,9 @@ async def run_console_session(
                 set_phase("listening")
                 return
 
+            if transcript:
+                await yield_notification_to_user()
+
             if transcript and transcript != last_user_text:
                 last_user_text = transcript
                 last_activity_at = time.monotonic()
@@ -220,7 +403,7 @@ async def run_console_session(
                     print("[session end requested] 종료 명령을 인식했습니다.")
             if transcript and transcript != response_requested_for_transcript:
                 set_phase("thinking")
-                await client.create_response()
+                await request_response()
                 response_requested_for_transcript = transcript
             return
 
@@ -235,9 +418,11 @@ async def run_console_session(
                 item_id = str(event.get("item_id", "")).strip() or None
                 content_index = int(event.get("content_index", 0))
                 if item_id and item_id != current_assistant_item_id:
+                    speech_started_at = time.monotonic()
                     current_assistant_item_id = item_id
                     current_assistant_content_index = content_index
                     audio_io.reset_output_tracking()
+                output_response_id = response_id
                 audio_duration = audio_io.queue_output_audio(base64.b64decode(delta))
                 refresh_display()
                 now = time.monotonic()
@@ -263,7 +448,7 @@ async def run_console_session(
             elif assistant_audio_line_open:
                 print("", flush=True)
             if transcript:
-                session_turns.append({"role": "assistant", "text": transcript})
+                record_assistant(transcript, response_id)
             assistant_audio_line_open = False
             last_activity_at = time.monotonic()
             return
@@ -291,6 +476,8 @@ async def run_console_session(
             return
 
         if event_type == "response.done":
+            if active_response_id == response_id:
+                active_response_id = None
             if assistant_audio_line_open or assistant_text_line_open:
                 print("", flush=True)
             assistant_audio_line_open = False
@@ -307,6 +494,9 @@ async def run_console_session(
 
             # tool call 처리: response 안에 function_call 항목이 있으면 실행하고 결과를 돌려준다.
             outputs: list[dict[str, Any]] = event.get("response", {}).get("output", [])
+            if response_id:
+                response_items[response_id] = {item["id"] for item in outputs
+                                               if item.get("type") == "message" and item.get("id")}
             function_calls = [item for item in outputs if item.get("type") == "function_call"]
             if function_calls:
                 if pending_response_texts:
@@ -341,14 +531,12 @@ async def run_console_session(
                     })
                 last_activity_at = time.monotonic()
                 if should_create_followup_response:
-                    await client.create_response()
-            elif should_end_session:
-                pending_response_texts = []
-                end_session_event.set()
+                    await request_response()
             else:
                 for text in pending_response_texts:
-                    session_turns.append({"role": "assistant", "text": text})
+                    record_assistant(text, response_id)
                     if tts_client is not None:
+                        output_response_id = response_id
                         spoken_text = prepare_spoken_tts_text(text)
                         if spoken_text != text:
                             print(
@@ -358,6 +546,10 @@ async def run_console_session(
                         schedule_tts(spoken_text)
                 pending_response_texts = []
                 set_phase("listening")
+                if should_end_session:
+                    # The tool follow-up contains the farewell. Queue it before
+                    # asking the main loop to close after playback has drained.
+                    end_session_event.set()
             return
 
         if event_type == "error":
@@ -371,38 +563,77 @@ async def run_console_session(
         stream_microphone_audio(
             client,
             audio_io,
-            should_block_microphone=(
-                (lambda: False)
-                if barge_in_enabled
-                else (
-                    lambda: tts_is_active()
-                    or time.monotonic() < assistant_block_until
-                )
-            ),
+            should_block_microphone=should_block_microphone,
+            not_before=lambda: microphone_not_before,
         )
     )
+    gesture_task = asyncio.create_task(watch_gestures()) if gesture_input is not None else None
 
     exit_reason: SessionExitReason = "sleep"
+    usage = UsageRecorder(memory_server_client, character_id) if memory_server_client is not None and memory_server_client.enabled else None
+    if usage is not None:
+        usage.start()
     try:
+        if notification is not None and proactive is not None and not (initial_text and initial_text.strip()):
+            from proactive.playback import play_reminder
+
+            def notification_started():
+                nonlocal speech_started_at, last_activity_at, notification_playback_started
+                notification_playback_started = True
+                speech_started_at = last_activity_at = time.monotonic()
+                set_phase('speaking')
+                if ui is not None:
+                    ui.update(proactive='먼저 말 걸기 · 음성 재생 중')
+
+            async def notification_completed(text):
+                nonlocal last_activity_at
+                last_activity_at = time.monotonic()
+                # This is assistant speech, never a fabricated user request.
+                await client.send_event({'type':'conversation.item.create','item':{
+                    'type':'message','role':'assistant','content':[{'type':'text','text':text}]}})
+                session_turns.append({'role':'assistant','text':text})
+                if ui is not None:
+                    ui.update(proactive_text=text)
+
+            async def notification_runner():
+                nonlocal assistant_block_until, microphone_not_before
+                try:
+                    if ui is not None:
+                        ui.update(proactive='일정 확인 질문 준비 중')
+                    await asyncio.sleep(.5)
+                    await play_reminder(proactive,notification,tts_client,audio_io,character_id,
+                                        notification_started,notification_completed,
+                                        make_text=reminder_opener.generate,
+                                        make_audio=reminder_opener.generate_audio if tts_client is None else None,
+                                        should_cancel=lambda: notification_preempted)
+                except asyncio.CancelledError:
+                    raise
+                except Exception as exc:
+                    print('[proactive playback]',type(exc).__name__)
+                    if ui is not None:
+                        ui.update(notice='먼저 말 걸기 음성을 재생하지 못했어요. 연결을 확인해 주세요.')
+                finally:
+                    if not barge_in_enabled and notification_playback_started and not notification_preempted:
+                        # Drop buffered capture and a short speaker echo tail before listening.
+                        assistant_block_until = time.monotonic() + .2
+                        microphone_not_before = time.time() + .2
+                    if not notification_preempted and phase in {'listening', 'speaking'}:
+                        set_phase('listening')
+
+            speech_started_at = time.monotonic()
+            notification_task = asyncio.create_task(notification_runner())
+            tts_tasks.add(notification_task)
+            notification_task.add_done_callback(tts_tasks.discard)
         if initial_text and initial_text.strip():
-            set_phase("thinking")
-            text = initial_text.strip()
-            last_user_text = text
-            response_requested_for_transcript = text
-            session_turns.append({"role": "user", "text": text})
-            print(f"\nuser> {text}")
-            await client.send_event({
-                "type": "conversation.item.create",
-                "item": {
-                    "type": "message",
-                    "role": "user",
-                    "content": [{"type": "input_text", "text": text}],
-                },
-            })
-            await client.create_response()
+            await submit_user_text(initial_text)
 
         while True:
             refresh_display()
+            if session_control is not None and not session_control.empty():
+                if session_control.get_nowait() == 'sleep':
+                    cancel_tts_playback()
+                    exit_reason = 'sleep'
+                    break
             if ui is not None and (requested := ui.take_character_request()):
                 if requested != character_id:
                     requested_character_id = requested
@@ -414,7 +645,7 @@ async def run_console_session(
                 ui.activate_character(character_id)
 
             # A disconnected receiver must not leave a microphone-only session alive.
-            for task in (receiver_task, uplink_task):
+            for task in (receiver_task, uplink_task, *([gesture_task] if gesture_task else [])):
                 if task.done():
                     error = task.exception() if not task.cancelled() else None
                     print(f"\n[voice connection ended] {error or 'connection closed'}")
@@ -434,15 +665,13 @@ async def run_console_session(
                         await asyncio.sleep(0.1)
                     exit_reason = "switch"
                     break
-                print("\n[session end] 사용자 요청으로 세션 종료.")
-                # 작별 인사 오디오가 끝날 때까지 대기 (최대 10초)
-                deadline = time.monotonic() + 10.0
-                while (
-                    tts_is_active() or audio_io.get_buffered_output_duration() > 0
-                ) and time.monotonic() < deadline:
-                    await asyncio.sleep(0.1)
-                exit_reason = "sleep"
-                break
+                # Synthesis has its own transport timeout. Fall through to the
+                # normal console/control polling while playback is pending;
+                # a slow first TTS chunk must not be cut off after 10 seconds.
+                if not (tts_is_active() or audio_io.get_buffered_output_duration() > 0):
+                    print("\n[session end] 사용자 요청으로 세션 종료.")
+                    exit_reason = "sleep"
+                    break
 
             if time.monotonic() - last_activity_at >= idle_timeout_seconds:
                 if phase == "thinking" or tts_is_active() or audio_io.get_buffered_output_duration() > 0:
@@ -461,7 +690,28 @@ async def run_console_session(
                 break
             if line == "/sleep":
                 break
+            if not line.startswith('/'):
+                await submit_user_text(line)
+    except asyncio.CancelledError:
+        if usage is not None:
+            usage.finish('cancelled')
+        raise
+    except BaseException:
+        exit_reason = 'error'
+        raise
     finally:
+        if usage is not None:
+            usage.finish(exit_reason)
+        if gesture_task is not None:
+            gesture_task.cancel()
+            await asyncio.gather(gesture_task, return_exceptions=True)
+            if not shared_gesture:
+                try:
+                    await asyncio.to_thread(gesture_input.close)
+                except Exception as exc:
+                    print(f"\n[gesture cleanup] {exc}")
+            if ui is not None:
+                ui.update(gesture='off', gesture_test=False)
         receiver_task.cancel()
         uplink_task.cancel()
         for task in tuple(tts_tasks):
@@ -472,7 +722,11 @@ async def run_console_session(
             await audio_io.stop()
         finally:
             await asyncio.gather(receiver_task, uplink_task, return_exceptions=True)
-            await client.close()
+            try:
+                await client.close()
+            finally:
+                if usage is not None:
+                    await usage.close()
 
     return (
         exit_reason,
@@ -486,10 +740,11 @@ async def stream_microphone_audio(
     client: RealtimeClient,
     audio_io: SoundDeviceAudioIO,
     should_block_microphone: Callable[[], bool],
+    not_before: Callable[[], float] = lambda: 0.0,
 ) -> None:
     while True:
         chunk = await audio_io.read_input_chunk()
-        if should_block_microphone():
+        if should_block_microphone() or chunk.captured_at < not_before():
             continue
         await client.send_input_audio(chunk.pcm16)
 

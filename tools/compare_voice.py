@@ -94,7 +94,10 @@ def check_devices(config) -> bool:
 
 def tts_ready(url: str) -> bool:
     try:
-        return get_json(url + "/health", timeout=2).get("status") == "ready"
+        from tts_client import CosyVoiceTTSClient
+        client = CosyVoiceTTSClient.from_config(load_config())
+        headers = client.auth_headers() if url == client.base_url else {}
+        return get_json(url + "/health", headers=headers, timeout=5).get("status") == "ready"
     except (OSError, ValueError):
         return False
 

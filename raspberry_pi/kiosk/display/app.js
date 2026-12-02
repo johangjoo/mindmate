@@ -1,267 +1,116 @@
-/* Kiosk view: voice runtime snapshots are the source of truth. */
+/* The Pi runtime owns settings. Reconnecting never sends defaults. */
 (function () {
   "use strict";
-
-  var demo = new URLSearchParams(window.location.search).get("demo") === "1";
-  var connected = false;
-  var chars = (window.CHARACTERS && window.CHARACTERS.characters) || [];
-  var el = {
-    sprite: document.getElementById("sprite"),
-    charName: document.getElementById("charName"),
-    statusText: document.getElementById("statusText"),
-    switcher: document.getElementById("switcher"),
-    demoTalk: document.getElementById("demoTalk"),
-    connection: document.getElementById("connectionText"),
-    notice: document.getElementById("noticeText"),
-  };
-
-  var currentIndex = 0;
-  var mode = "idle"; // "idle" | "speaking"
-  var blinkTimer = null;
-  var talkTimer = null;
-  var talkFrame = 0;
-
-  function currentChar() {
-    return chars[currentIndex];
+  var demo = new URLSearchParams(location.search).get("demo") === "1";
+  var characters = (window.CHARACTERS && window.CHARACTERS.characters) || [];
+  var character = characters[0];
+  var ws = null, connected = false, retry = 500, snapshot = {}, animation = null, frame = 0;
+  var ids = ["sprite", "statusText", "connectionText", "noticeText", "voiceOutput", "ttsStatus", "memoryToggle", "memoryStatus", "memoryHint", "frequencyRule", "automaticStatus", "proactiveStatus", "frameTransferHint", "gestureTest", "sceneTest", "sceneStatus", "sceneResult", "sceneReason", "sceneDetails", "sceneObservation", "gestureStatus", "gestureLabel", "pirStatus", "pirLabel", "pirNotice", "cameraView", "cameraPreview"];
+  var el = {};
+  ids.forEach(function (id) { el[id] = document.getElementById(id); });
+  var frequencyButtons = Array.from(document.querySelectorAll("[data-frequency]"));
+  var modeLabels = {idle:"호출어 대기", connecting:"연결 중", listening:"듣는 중", thinking:"응답 준비 중", speaking:"말하는 중", saving:"대화 저장 중", error:"연결 확인 필요"};
+  var gestureLabels = {off:"카메라 대기", starting:"카메라 켜는 중", ready:"카메라 켜짐", hand:"손 감지", open:"손바닥 · 0.6초 유지", stop:"응답 중단", stale:"카메라 신호 지연", error:"카메라 연결 확인"};
+  var pirLabels = {off:"인체감지 꺼짐", starting:"인체감지 확인 중", clear:"움직임 없음", motion:"움직임 감지", error:"인체감지 연결 확인"};
+  var memoryLabels = {idle:"정리 대기", loading:"기억 불러오는 중", ready:"기억 준비됨", saving:"원문 저장 중", waiting:"기억 정리 대기", saved:"기억 정리 완료", raw_saved:"원문 저장됨", busy:"기억 정리 진행 중", error:"저장 상태 확인 필요", disabled:"저장 꺼짐"};
+  var sceneLabels = {idle:"분석 대기", collecting:"사진 수집 중", analyzing:"분석 중", draining:"이전 요청 종료 중", complete:"분석 완료", error:"분석 연결 확인 필요", cancelled:"분석 취소됨"};
+  function send(message) {
+    if (connected && ws && ws.readyState === WebSocket.OPEN) ws.send(JSON.stringify(message));
   }
-
-  function setSprite(src) {
-    if (el.sprite.getAttribute("src") !== src) {
-      el.sprite.setAttribute("src", src);
-    }
-  }
-
-  function showIdleBase() {
-    setSprite(currentChar().sprites.idle);
-  }
-
-  // 모든 스프라이트를 미리 로드해 전환 시 깜빡임/지연을 없앤다.
-  function preload() {
-    chars.forEach(function (ch) {
-      var urls = [ch.sprites.idle, ch.sprites.blink].concat(ch.sprites.talk || []);
-      urls.forEach(function (u) {
-        var img = new Image();
-        img.src = u;
-      });
-    });
-  }
-
-  // ── 깜빡임 루프 (idle 상태에서만) ──
-  function scheduleBlink() {
-    clearTimeout(blinkTimer);
-    var delay = 2000 + Math.random() * 3000;
-    blinkTimer = setTimeout(function () {
-      if (mode !== "idle") {
-        scheduleBlink();
-        return;
-      }
-      setSprite(currentChar().sprites.blink);
-      setTimeout(function () {
-        if (mode === "idle") showIdleBase();
-        scheduleBlink();
-      }, 140);
-    }, delay);
-  }
-
-  // ── 말하기 루프 ──
-  function startSpeaking() {
-    if (mode === "speaking") return;
-    mode = "speaking";
-    clearTimeout(blinkTimer);
-    el.statusText.textContent = "말하는 중";
-    el.statusText.classList.add("is-speaking");
-    el.sprite.classList.add("is-speaking");
-    var frames = currentChar().sprites.talk;
-    talkFrame = 0;
-    clearInterval(talkTimer);
-    talkTimer = setInterval(function () {
-      setSprite(frames[talkFrame % frames.length]);
-      talkFrame++;
+  function sprite(talking) {
+    if (!character) return;
+    if (animation) clearInterval(animation);
+    animation = null;
+    el.sprite.src = character.sprites.idle;
+    if (talking) animation = setInterval(function () {
+      var frames = character.sprites.talk || [character.sprites.idle];
+      el.sprite.src = frames[frame++ % frames.length];
     }, 180);
   }
-
-  function stopSpeaking() {
-    if (mode !== "speaking") return;
-    mode = "idle";
-    clearInterval(talkTimer);
-    talkTimer = null;
-    el.statusText.textContent = "대기 중";
-    el.statusText.classList.remove("is-speaking");
-    el.sprite.classList.remove("is-speaking");
-    showIdleBase();
-    scheduleBlink();
+  function sensor(name, value, labels) {
+    el[name + "Status"].dataset.state = labels[value] ? value : "off";
+    el[name + "Label"].textContent = labels[value] || labels.off;
   }
-
-  // ── 캐릭터 전환 ──
-  function selectCharacter(index) {
-    if (index < 0 || index >= chars.length) return;
-    currentIndex = index;
-    var ch = currentChar();
-
-    document.documentElement.style.setProperty("--accent", ch.color);
-    el.charName.textContent = ch.name;
-
-    // 전환 시 애니메이션 초기화 후 상태에 맞게 다시 시작
-    var wasSpeaking = mode === "speaking";
-    clearInterval(talkTimer);
-    talkTimer = null;
-    clearTimeout(blinkTimer);
-    mode = "idle";
-    el.statusText.classList.remove("is-speaking");
-    el.sprite.classList.remove("is-speaking");
-    showIdleBase();
-
-    updateSwitcherActive();
-
-
-    if (wasSpeaking) {
-      startSpeaking();
-    } else {
-      el.statusText.textContent = "대기 중";
-      scheduleBlink();
-    }
-  }
-
-  function buildSwitcher() {
-    el.switcher.innerHTML = "";
-    chars.forEach(function (ch, i) {
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "char-btn";
-      btn.dataset.index = String(i);
-
-      var chip = document.createElement("span");
-      chip.className = "chip";
-      chip.style.background = ch.color;
-
-      var label = document.createElement("span");
-      label.textContent = ch.name;
-
-      btn.appendChild(chip);
-      btn.appendChild(label);
-      btn.addEventListener("click", function () {
-        requestCharacter(ch.id);
-      });
-      el.switcher.appendChild(btn);
+  function render(state) {
+    var wasSpeaking = snapshot.mode === "speaking";
+    snapshot = state;
+    var idle = connected && state.mode === "idle";
+    el.connectionText.textContent = demo ? "화면 미리보기" : connected ? "연결됨" : "다시 연결 중";
+    el.statusText.textContent = connected ? (modeLabels[state.mode] || "대기 중") : "음성 연결 대기";
+    el.statusText.classList.toggle("is-speaking", state.mode === "speaking");
+    if (wasSpeaking !== (state.mode === "speaking")) sprite(state.mode === "speaking");
+    el.noticeText.textContent = state.notice || "";
+    el.voiceOutput.textContent = state.tts_model === "qwen-1.7b" ? "Qwen 1.7B" : state.tts_model || "";
+    el.ttsStatus.textContent = {ready:"연결됨",checking:"연결 확인 중",error:"음성 서버 연결 실패",retrying:"다시 연결 중"}[state.tts_status] || state.tts_status || "연결 확인 중";
+    var saving = state.memory_enabled !== false;
+    el.memoryToggle.textContent = saving ? "켜짐" : "꺼짐";
+    el.memoryToggle.setAttribute("aria-pressed", String(saving));
+    el.memoryToggle.disabled = !idle;
+    var count = Number.isInteger(state.memory_pending_count) ? " · " + state.memory_pending_count + "/5회" : "";
+    el.memoryStatus.textContent = saving ? (memoryLabels[state.memory_status] || "확인 중") + count : "새 대화 저장 꺼짐";
+    el.memoryHint.textContent = saving ? "원문은 매회 저장 · 기억과 일정은 5회마다 정리" : "기존 기억은 조회 · 새 대화는 저장하지 않음";
+    var frequency = state.proactive_frequency || "high";
+    frequencyButtons.forEach(function (button) {
+      button.disabled = !idle || state.frequency_settings_version === null;
+      button.setAttribute("aria-pressed", String(button.dataset.frequency === frequency));
     });
+    el.frequencyRule.textContent = "연속 " + ({high:1,medium:2,low:3}[frequency] || 1) + "회 허용 시 통과";
+    var automatic = state.scene_auto === true;
+    el.automaticStatus.textContent = connected ? (automatic ? "자동 발화 켜짐" : "자동 발화 꺼짐") : "자동 발화 확인 중";
+    el.proactiveStatus.textContent = automatic && connected ? (state.proactive || "조건 확인 중") : "";
+    el.proactiveStatus.hidden = !el.proactiveStatus.textContent;
+    el.frameTransferHint.textContent = automatic ? "움직임·허용시간·알릴 일정 조건 충족 시 사진 3장 자동 전송. 수동 분석도 서버로 전송." : "장면 분석 시 사진 3장을 서버로 전송";
+    sensor("gesture", state.gesture, gestureLabels);
+    sensor("pir", state.pir, pirLabels);
+    el.pirNotice.textContent = connected && state.pir === "error" && typeof state.pir_notice === "string" ? state.pir_notice : "";
+    el.pirNotice.hidden = !el.pirNotice.textContent;
+    var busy = ["collecting","analyzing","draining"].indexOf(state.scene_status) !== -1;
+    el.gestureTest.disabled = !idle || busy;
+    el.gestureTest.textContent = automatic ? (state.gesture_test ? "미리보기 끄기" : "미리보기 켜기") : (state.gesture_test ? "카메라 끄기" : "카메라 켜기");
+    el.sceneTest.disabled = !idle || busy;
+    el.sceneStatus.textContent = state.scene_notice || sceneLabels[state.scene_status] || "분석 대기";
+    var judgement = state.scene_judgement;
+    el.sceneResult.textContent = judgement ? ((judgement.condition_met ? "빈도 조건 충족" : "보류") + " · " + (judgement.streak || 0) + "/" + (judgement.required || 1) + "회") : "";
+    var reason = judgement && typeof judgement.reason === "string" ? judgement.reason : "";
+    el.sceneReason.textContent = reason;
+    el.sceneReason.hidden = !reason;
+    var observation = typeof state.scene_observation === "string" ? state.scene_observation : "";
+    el.sceneObservation.textContent = observation;
+    el.sceneDetails.hidden = !observation;
+    if (!observation) el.sceneDetails.open = false;
+    var preview = connected && (!automatic || state.gesture_test) && typeof state.camera_preview === "string" && state.camera_preview.startsWith("data:image/jpeg;base64,") ? state.camera_preview : null;
+    el.cameraView.hidden = !preview;
+    if (preview && el.cameraPreview.getAttribute("src") !== preview) el.cameraPreview.src = preview;
+    else if (!preview) el.cameraPreview.removeAttribute("src");
   }
-
-  function updateSwitcherActive() {
-    var btns = el.switcher.querySelectorAll(".char-btn");
-    btns.forEach(function (b) {
-      b.classList.toggle("active", Number(b.dataset.index) === currentIndex);
-    });
-  }
-
-  var labels = {
-    idle: "호출어 대기", connecting: "연결 중", listening: "듣는 중",
-    thinking: "응답 준비 중", speaking: "말하는 중", saving: "기억 저장 중",
-    error: "연결 확인 필요"
-  };
-  var ws = null;
-  var retryDelay = 500;
-
-  function selectById(id) {
-    for (var i = 0; i < chars.length; i++) {
-      if (chars[i].id === id) {
-        if (i !== currentIndex) selectCharacter(i);
-        return true;
-      }
-    }
-    return false;
-  }
-
-  function requestCharacter(id) {
-    if (demo) return selectById(id);
-    if (!connected || !ws || ws.readyState !== WebSocket.OPEN) return false;
-    ws.send(JSON.stringify({ type: "set_character", character_id: id }));
-    return true;
-  }
-
-  function setConnected(on) {
-    connected = on;
-    el.connection.textContent = demo ? "화면 미리보기" : (on ? "연결됨" : "다시 연결 중");
-    el.switcher.querySelectorAll("button").forEach(function (button) {
-      button.disabled = !on && !demo;
-    });
-    if (!on && !demo) {
-      stopSpeaking();
-      el.statusText.textContent = "음성 프로그램 대기";
-      el.notice.textContent = "음성 프로그램에 연결되면 자동으로 시작합니다.";
-    }
-  }
-
-  function applyState(state) {
-    if (!selectById(state.character_id)) return;
-    if (state.mode === "speaking") startSpeaking();
-    else stopSpeaking();
-    el.statusText.textContent = labels[state.mode] || "대기 중";
-    el.notice.textContent = state.pending_character_id ? "캐릭터를 전환하고 있습니다…" : (state.notice || "");
-    el.switcher.querySelectorAll("button").forEach(function (button, i) {
-      button.classList.toggle("pending", chars[i].id === state.pending_character_id);
-      button.setAttribute("aria-pressed", String(chars[i].id === state.character_id));
-    });
-  }
-
+  el.memoryToggle.addEventListener("click", function () { send({type:"set_memory_enabled", enabled:snapshot.memory_enabled === false}); });
+  frequencyButtons.forEach(function (button) { button.addEventListener("click", function () { send({type:"set_proactive_frequency", frequency:button.dataset.frequency, settings_version:snapshot.frequency_settings_version}); }); });
+  el.gestureTest.addEventListener("click", function () { send({type:"set_gesture_test", enabled:!snapshot.gesture_test}); });
+  el.sceneTest.addEventListener("click", function () { send({type:"request_scene_analysis"}); });
   function connect() {
-    if (window.location.protocol === "file:") {
-      el.notice.textContent = "음성 연결은 http://127.0.0.1:8766 에서 열어 주세요.";
-      return;
-    }
-    var socket = new WebSocket("ws://" + window.location.host + "/ws");
+    if (location.protocol === "file:") { el.noticeText.textContent = "http://127.0.0.1:8766에서 열어 주세요."; return; }
+    var socket = new WebSocket("ws://" + location.host + "/ws");
     ws = socket;
     socket.onmessage = function (event) {
-      if (ws !== socket) return;
+      if (socket !== ws) return;
       var state;
       try { state = JSON.parse(event.data); } catch (_) { return; }
-      if (state.type === "state") {
-        retryDelay = 500;
-        setConnected(true);
-        applyState(state);
-      } else if (state.type === "error") {
-        el.notice.textContent = state.message;
-      }
+      if (state.type === "state") { connected = true; retry = 500; render(state); }
+      else if (state.type === "error") el.noticeText.textContent = state.message;
     };
     socket.onerror = function () { socket.close(); };
     socket.onclose = function () {
-      if (ws !== socket) return;
-      setConnected(false);
-      setTimeout(connect, retryDelay);
-      retryDelay = Math.min(5000, retryDelay * 2);
+      if (socket !== ws) return;
+      connected = false;
+      render(Object.assign({}, snapshot, {mode:"connecting", camera_preview:null,gesture:"off",pir:"off"}));
+      setTimeout(connect, retry); retry = Math.min(5000, retry * 2);
     };
   }
-
-  // Commands go through the voice runtime; server snapshots never echo commands.
-  window.MindmateUI = {
-    selectCharacterById: requestCharacter,
-    getState: function () {
-      return { mode: mode, characterId: currentChar().id, connected: connected, demo: demo };
-    }
-  };
-
-  // ── 데모 버튼(임시): 음성 연동 전 말하기 애니메이션 확인용 ──
-  function wireDemo() {
-    el.demoTalk.addEventListener("click", function () {
-      if (mode === "speaking") stopSpeaking();
-      else startSpeaking();
-    });
-  }
-
-  function init() {
-    if (!chars.length) {
-      el.charName.textContent = "캐릭터 설정 없음";
-      el.statusText.textContent = "characters.js 확인";
-      return;
-    }
-    preload();
-    buildSwitcher();
-    el.demoTalk.hidden = !demo;
-    if (demo) wireDemo();
-    selectCharacter(0);
-    setConnected(false);
-    if (demo) el.statusText.textContent = "대기 중";
-    else connect();
-  }
-
-  init();
+  window.MindmateUI = {getState:function () { return Object.assign({}, snapshot, {connected:connected, demo:demo}); }};
+  sprite(false);
+  render({mode:"connecting"});
+  if (demo) {
+    connected = true;
+    render({mode:"idle", tts_status:"ready", tts_model:"qwen-1.7b", memory_enabled:true, memory_status:"waiting", memory_pending_count:2, proactive_frequency:"high", gesture:"off", pir:"clear", scene_status:"idle", scene_auto:true, proactive:"움직임 대기"});
+  } else connect();
 })();

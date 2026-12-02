@@ -19,7 +19,17 @@ def main():
     if not shutil.which("wlr-randr"):
         print("[display] Rotation requires wlr-randr and a Wayland desktop")
         return
+    # The Pi 5 accepts the display on either connector. Keep the requested
+    # rotation when the only connected DSI output moved to the other socket.
     for _ in range(6):
+        listing = subprocess.run(["wlr-randr"], capture_output=True, text=True, timeout=5)
+        connected = [line.split()[0] for line in listing.stdout.splitlines()
+                     if line and not line[0].isspace() and line.startswith('DSI-')]
+        if output not in connected and len(connected) == 1:
+            output = connected[0]
+        if output not in connected:
+            time.sleep(1)
+            continue
         result = subprocess.run(["wlr-randr", "--output", output, "--transform", transform],
                                 capture_output=True, timeout=5)
         if result.returncode == 0:

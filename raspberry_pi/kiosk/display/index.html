@@ -2,7 +2,7 @@
 <html lang="ko">
 <head>
   <meta charset="utf-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
   <title>Mindmate</title>
   <link rel="stylesheet" href="style.css" />
 </head>
@@ -10,25 +10,57 @@
   <main class="screen">
     <header class="topbar">
       <div class="brand">Mindmate <span id="connectionText" class="connection-text">연결 중</span></div>
-      <div class="status">
-        <span id="charName" class="char-name">–</span>
-        <span id="statusText" class="status-text" role="status">연결 중</span>
-      </div>
+      <span id="statusText" class="status-text" role="status">연결 중</span>
     </header>
-
-    <section class="stage">
-      <img id="sprite" class="sprite" alt="character" />
-    </section>
-
-    <nav id="switcher" class="switcher" aria-label="캐릭터 선택"></nav>
-
-    <footer class="feedback">
-      <p id="noticeText" role="status"></p>
-      <button id="demoTalk" class="demo-talk" type="button" hidden>말하기 미리보기</button>
-    </footer>
+    <div class="workspace">
+      <section class="stage" aria-label="대화 상태">
+        <img id="sprite" class="sprite" alt="마인드메이트" />
+        <div class="camera-view" id="cameraView" hidden>
+          <img id="cameraPreview" alt="카메라 미리보기" />
+        </div>
+        <div class="sensors">
+          <div id="gestureStatus" class="sensor" data-state="off" role="status"><span class="dot"></span><span id="gestureLabel">카메라 대기</span></div>
+          <div id="pirStatus" class="sensor" data-state="off" role="status"><span class="dot"></span><span id="pirLabel">인체감지 꺼짐</span></div>
+          <p id="pirNotice" class="sensor-notice" role="status" hidden></p>
+        </div>
+      </section>
+      <aside class="controls" aria-label="설정">
+        <section class="panel">
+          <h2>음성 <span id="voiceOutput" class="value"></span></h2>
+          <p id="ttsStatus" role="status">연결 확인 중</p>
+        </section>
+        <section class="panel">
+          <div class="panel-heading"><h2>대화 저장</h2><button id="memoryToggle" type="button" aria-pressed="true" disabled>켜짐</button></div>
+          <p id="memoryStatus" role="status">확인 중</p>
+          <p id="memoryHint" class="hint">저장 켜짐: 원문은 매회 · 기억과 일정은 5회마다 정리</p>
+        </section>
+        <section class="panel">
+          <h2>선제개입 <span class="value">JHJ</span></h2>
+          <div id="frequency" class="frequency" role="group" aria-label="선제개입 빈도">
+            <button type="button" data-frequency="high" disabled>자주</button>
+            <button type="button" data-frequency="medium" disabled>가끔</button>
+            <button type="button" data-frequency="low" disabled>필요할 때만</button>
+          </div>
+          <p id="frequencyRule" class="hint">연속 1회 허용 시 통과</p>
+          <p id="automaticStatus" class="hint">자동 발화 확인 중</p>
+          <p id="proactiveStatus" role="status" hidden></p>
+          <div class="camera-actions">
+            <button id="gestureTest" type="button" disabled>카메라 켜기</button>
+            <button id="sceneTest" type="button" disabled>장면 분석</button>
+          </div>
+          <p id="frameTransferHint" class="hint">장면 분석 시 사진 3장을 서버로 전송</p>
+          <p id="sceneStatus" role="status">분석 대기</p>
+          <p id="sceneResult"></p>
+          <p id="sceneReason" class="hint" hidden></p>
+          <details id="sceneDetails" hidden>
+            <summary>관찰 결과</summary>
+            <p id="sceneObservation"></p>
+          </details>
+        </section>
+      </aside>
+    </div>
+    <footer class="feedback"><p id="noticeText" role="status"></p></footer>
   </main>
-
-  <!-- fetch 없이 전역으로 로드 → file:// 에서도 동작 -->
   <script src="characters.js"></script>
   <script src="app.js"></script>
 </body>

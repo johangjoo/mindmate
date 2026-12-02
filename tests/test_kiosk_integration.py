@@ -9,7 +9,7 @@ import time
 import unittest
 from pathlib import Path
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, Mock, patch
 from urllib.error import HTTPError
 from urllib.request import urlopen
 
@@ -72,6 +72,48 @@ class FakeAudio:
 
 
 class BridgeTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pir_signal_is_broadcast_and_reconnect_keeps_latest_value(self):
+        self.ui.update(mode='idle', gesture='ready')
+        async with connect(self.ws_url, origin=self.base) as socket:
+            self.assertEqual(json.loads(await socket.recv())['pir'], 'off')
+            for level in ('clear', 'motion', 'error', 'clear'):
+                self.ui.update(pir=level)
+                state = json.loads(await socket.recv())
+                self.assertEqual(state['pir'], level)
+                self.assertEqual(state['mode'], 'idle')
+                self.assertEqual(state['gesture'], 'ready')
+        async with connect(self.ws_url, origin=self.base) as socket:
+            self.assertEqual(json.loads(await socket.recv())['pir'], 'clear')
+
+    async def test_camera_test_only_idle_and_wake_releases_camera(self):
+        self.ui.update(mode='idle')
+        wake = asyncio.get_running_loop().create_future()
+        async def wait():
+            return await wake
+        diagnostic = SimpleNamespace(start=Mock(), close=Mock(), display_state=lambda: 'ready')
+        waiter = asyncio.create_task(wait_for_wake(SimpleNamespace(wait_for_wake_phrase=wait),
+            self.ui, gesture_factory=lambda: diagnostic))
+        try:
+            async with connect(self.ws_url, origin=self.base) as socket:
+                await socket.recv()
+                await socket.send(json.dumps(dict(type='set_gesture_test', enabled=True)))
+                await until(lambda: self.ui.state['gesture'] == 'ready')
+                diagnostic.start.assert_called_once()
+                wake.set_result('wake')
+                self.assertEqual(await waiter, 'wake')
+                diagnostic.close.assert_called_once()
+                self.assertFalse(self.ui.state['gesture_test'])
+                self.assertEqual(self.ui.state['gesture'], 'off')
+            self.ui.update(mode='speaking')
+            async with connect(self.ws_url, origin=self.base) as socket:
+                await socket.recv()
+                await socket.send(json.dumps(dict(type='set_gesture_test', enabled=True)))
+                self.assertEqual(json.loads(await socket.recv())['type'], 'error')
+                self.assertFalse(self.ui.state['gesture_test'])
+        finally:
+            waiter.cancel()
+            await asyncio.gather(waiter, return_exceptions=True)
+
     async def asyncSetUp(self):
         self.ui = KioskBridge("cooking")
         await self.ui.start(port=0)
@@ -295,6 +337,7 @@ class SessionTests(unittest.IsolatedAsyncioTestCase):
 class RuntimeTests(unittest.IsolatedAsyncioTestCase):
     async def test_touch_switch_saves_old_character_then_loads_new_pack(self):
         import main as runtime
+        from dataclasses import replace
         from config import load_config
         with patch.dict("os.environ", {
             "OPENAI_API_KEY": "offline-test", "MINDMATE_PROFILE": "pi",
@@ -302,6 +345,9 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
             "MINDMATE_USER_ID": "offline-test", "MINDMATE_API_KEY": "test-key",
         }):
             config = load_config()
+        # Keep exercising the legacy PC character path. Pi now uses shared
+        # memory and fixed external Qwen output instead of character switching.
+        config = replace(config, profile_name="pc", output_mode="realtime_audio")
         calls = []
         class Memory:
             enabled = True
@@ -314,6 +360,8 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
                 return None
             async def save_session(self, transcript, extract):
                 calls.append(("save", self.character, transcript))
+                return {"session_id": "offline-session", "memory_queue": {"enqueued": True},
+                        "extract_result": {"status": "waiting", "pending_count": 1}}
         sessions = []
         async def session(*args, **kwargs):
             sessions.append((kwargs["character_id"], kwargs["initial_text"]))
