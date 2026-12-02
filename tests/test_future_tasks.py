@@ -48,12 +48,85 @@ class FutureTaskTests(unittest.TestCase):
             self.assertEqual(row["due_time"].strftime("%H:%M"), value)
             self.assertIsNotNone(row["scheduled_at"])
 
-    def test_unknown_date_can_keep_known_time(self):
-        row = normalize_task(candidate(due_date=None), TURNS, now=NOW)
-        self.assertIsNone(row["scheduled_at"])
-        self.assertEqual(row["due_time"].minute, 30)
-        row = normalize_task(candidate(due_date=None, due_time=None, time_precision="unspecified"), TURNS, now=NOW)
-        self.assertTrue(row["needs_clarification"])
+    def test_unknown_date_is_not_stored_even_with_known_time(self):
+        for changes in ({"due_date": None}, {"due_date": None, "due_time": None, "time_precision": "unspecified"}):
+            with self.subTest(changes=changes), self.assertRaises(ValueError):
+                normalize_task(candidate(**changes), TURNS, now=NOW)
+
+    def test_no_calendar_evidence_cannot_be_replaced_by_an_invented_date(self):
+        for quote in ("운동할래", "언젠가 여행하고 싶어", "오후 3시에 운동할래", "10분 뒤에 알려 줘"):
+            turns = [{"role": "user", "text": quote}]
+            conn = Mock()
+            result = store_future_tasks(conn, "u", "s", None,
+                                        [candidate(source_quote=quote)], turns, now=NOW)
+            self.assertEqual(result, {"tasks": [], "skipped": 1})
+            conn.execute.assert_not_called()
+
+    def test_week_deadlines_use_original_conversation_week_and_sunday_2359(self):
+        cases = [
+            ("이번 주까지 제출할래", date(2026, 11, 10), date(2026, 11, 15)),
+            ("다음주까지 제출할래", date(2026, 11, 10), date(2026, 11, 22)),
+            ("이번 주에 준비할래", date(2026, 11, 15), date(2026, 11, 15)),
+            ("다음 주까지 준비할래", date(2026, 11, 15), date(2026, 11, 22)),
+            ("다음 주까지 준비할래", date(2026, 12, 31), date(2027, 1, 10)),
+        ]
+        for quote, origin, expected in cases:
+            with self.subTest(quote=quote, origin=origin):
+                task = candidate(source_quote=quote, due_date=None, due_time=None, time_precision="unspecified")
+                row = normalize_task(task, [{"role": "user", "text": quote}], now=NOW, session_date=origin)
+                self.assertEqual(row["due_date"], expected)
+                self.assertEqual(row["due_time"].isoformat(), "23:59:00")
+                self.assertEqual(row["time_precision"], "minute")
+                self.assertEqual(row["scheduled_at"].isoformat(), expected.isoformat() + "T23:59:00+09:00")
+                self.assertFalse(row["needs_clarification"])
+
+    def test_week_default_corrects_llm_guess_but_keeps_explicit_day_and_time(self):
+        for quote, given_date, given_time, expected_date, expected_time in [
+            ("다음 주까지 제출", "2026-11-16", "00:00", date(2026, 11, 22), "23:59:00"),
+            ("다음 주 화요일 오후 3시에 제출", "2026-11-17", "15:00", date(2026, 11, 17), "15:00:00"),
+            ("다음 주 오후 3시까지 제출", "2026-11-16", "15:00", date(2026, 11, 22), "15:00:00"),
+        ]:
+            with self.subTest(quote=quote):
+                row = normalize_task(candidate(source_quote=quote, due_date=given_date, due_time=given_time),
+                                     [{"role": "user", "text": quote}], now=NOW, session_date=date(2026, 11, 10))
+                self.assertEqual(row["due_date"], expected_date)
+                self.assertEqual(row["due_time"].isoformat(), expected_time)
+
+    def test_week_korean_clock_is_not_overwritten_by_default_deadline(self):
+        for spoken, clock in [('세시', '15:00'), ('세 시', '15:00'), ('열한 시', '23:00'),
+                              ('열 두 시', '12:00'), ('다섯 시 반', '17:30')]:
+            quote = f'이번주 오후 {spoken}에 제출할게'
+            with self.subTest(quote=quote):
+                row = normalize_task(candidate(source_quote=quote, due_time=clock),
+                                     [{'role':'user', 'text':quote}], now=NOW,
+                                     session_date=date(2026,11,10))
+                self.assertEqual(row['due_date'], date(2026,11,15))
+                self.assertEqual(row['due_time'].strftime('%H:%M'), clock)
+                with self.assertRaisesRegex(ValueError, 'Explicit time'):
+                    normalize_task(candidate(source_quote=quote, due_time=None, time_precision='date'),
+                                   [{'role':'user', 'text':quote}], now=NOW,
+                                   session_date=date(2026,11,10))
+
+    def test_old_week_deadline_is_not_shifted_to_retry_week_and_missing_origin_rejected(self):
+        quote = "다음 주까지 제출할래"
+        task = candidate(source_quote=quote, due_date=None, due_time=None, time_precision="unspecified")
+        turns = [{"role": "user", "text": quote}]
+        now = datetime(2026, 11, 10, 3, tzinfo=timezone.utc)
+        for origin in (None, date(2026, 10, 20)):
+            with self.subTest(origin=origin), self.assertRaises(ValueError):
+                normalize_task(task, turns, now=now, session_date=origin)
+
+    def test_week_deadline_is_rejected_at_2359_and_after(self):
+        quote = "이번 주까지 제출할래"
+        task = candidate(source_quote=quote, due_date=None, due_time=None, time_precision="unspecified")
+        turns = [{"role": "user", "text": quote}]
+        normalize_task(task, turns, session_date=date(2026, 11, 10),
+                       now=datetime(2026, 11, 15, 14, 58, tzinfo=timezone.utc))
+        for current in (datetime(2026, 11, 15, 14, 59, tzinfo=timezone.utc),
+                        datetime(2026, 11, 15, 15, 0, tzinfo=timezone.utc)):
+            with self.assertRaises(ValueError):
+                normalize_task(task, turns, session_date=date(2026, 11, 10),
+                               now=current)
 
     def test_today_future_allowed_past_rejected(self):
         normalize_task(candidate(due_date="2026-09-27", due_time="12:01"), TURNS, now=NOW)
@@ -130,13 +203,16 @@ class FutureTaskTests(unittest.TestCase):
             yield conn
 
         with patch.object(api, "get_conn", get_conn), \
+             patch.object(api.memory_pending, "lock_user", return_value=True), \
+             patch.object(api.task_processing, "managed_sessions", return_value=set()), \
+             patch.object(api.task_processing, "assert_sessions_ready", return_value=set()), \
              patch.object(api, "require_user_profile"), \
              patch.object(api, "extract_session_memories", return_value=([], [candidate()])), \
              patch.object(api, "store_facts", return_value=[]), \
              patch.object(api, "store_future_tasks", return_value={"tasks": [], "skipped": 0}) as store, \
              patch.object(api, "refresh_memory_sections_after_fact_update", return_value=[]):
             result = api.extract_session("u", "s")
-        store.assert_called_once_with(conn, "u", "s", "study", [candidate()], TURNS)
+        store.assert_called_once_with(conn, "u", "s", "study", [candidate()], TURNS, session_date=date(2026, 9, 27))
         self.assertEqual(result["future_tasks_skipped"], 0)
 
 
@@ -148,11 +224,17 @@ class FutureTaskDatabaseTests(unittest.TestCase):
         schema = "future_test_" + uuid4().hex
         self.conn.execute(sql.SQL("CREATE SCHEMA {}").format(sql.Identifier(schema)))
         self.conn.execute(sql.SQL("SET LOCAL search_path TO {}").format(sql.Identifier(schema)))
-        self.conn.execute("CREATE TABLE raw_sessions (session_id TEXT PRIMARY KEY)")
-        self.conn.execute("INSERT INTO raw_sessions VALUES ('s'), ('other')")
+        self.conn.execute("CREATE TABLE users(user_id TEXT PRIMARY KEY)")
+        self.conn.execute("INSERT INTO users VALUES('u'),('other')")
+        self.conn.execute("CREATE TABLE raw_sessions (session_id TEXT PRIMARY KEY,user_id TEXT,session_date DATE,character_id TEXT)")
+        self.conn.execute("INSERT INTO raw_sessions VALUES ('s','u','2026-09-27',NULL), ('other','other','2026-09-27',NULL)")
+        self.conn.execute('''CREATE TABLE memory_pending_sessions(session_id TEXT,user_id TEXT,session_date DATE,
+            character_id TEXT,enqueue_id BIGINT,enqueued_at TIMESTAMPTZ,completed_at TIMESTAMPTZ)''')
         migration = (ROOT / "server/migrations/001_future_tasks.sql").read_text(encoding="utf-8")
         self.conn.execute(migration)
         self.conn.execute(migration)  # Idempotent migration.
+        self.conn.execute('ALTER TABLE future_tasks ADD COLUMN revision INTEGER NOT NULL DEFAULT 0')
+        self.conn.execute((ROOT / 'server/migrations/009_immediate_tasks.sql').read_text(encoding='utf-8'))
 
     def tearDown(self):
         self.conn.rollback()
@@ -168,7 +250,7 @@ class FutureTaskDatabaseTests(unittest.TestCase):
         self.assertEqual(row["scheduled_at"].astimezone(timezone.utc).hour, 6)
         self.assertEqual(len(list_future_tasks(self.conn, "u", ready_only=True)), 1)
         self.assertEqual(list_future_tasks(self.conn, "other"), [])
-        self.assertEqual(list_future_tasks(self.conn, "u", character_id="cooking"), [])
+        self.assertEqual(len(list_future_tasks(self.conn, "u", character_id="cooking")), 1)
         self.assertEqual(list_future_tasks(self.conn, "u", task_date=date(2026, 9, 29)), [])
 
     def test_date_only_not_ready_and_invalid_not_stored(self):
@@ -183,6 +265,53 @@ class FutureTaskDatabaseTests(unittest.TestCase):
         self.conn.execute("UPDATE future_tasks SET status='completed'")
         self.save()
         self.assertEqual(list_future_tasks(self.conn, "u"), [])
+
+    def test_reextract_preserves_manual_postponement(self):
+        self.save()
+        self.conn.execute("UPDATE future_tasks SET revision=1,title='manual',due_date='2026-10-01'")
+        result = self.save(title='extracted again')
+        self.assertEqual(result['skipped'],1)
+        row = list_future_tasks(self.conn,'u')[0]
+        self.assertEqual(row['title'],'manual')
+        self.assertEqual(row['due_date'],date(2026,10,1))
+
+    def delete_task(self, task_id, user='u'):
+        from server.task_processing import record_task_deleted
+        self.conn.execute('SELECT user_id FROM users WHERE user_id=%s FOR UPDATE', (user,))
+        row = self.conn.execute('SELECT * FROM future_tasks WHERE task_id=%s AND user_id=%s FOR UPDATE',
+                                (task_id,user)).fetchone()
+        record_task_deleted(self.conn, user, row)
+        self.conn.execute('DELETE FROM future_tasks WHERE task_id=%s AND user_id=%s', (task_id,user))
+
+    def test_deleted_legacy_schedule_not_recreated_from_same_source(self):
+        row = self.save()['tasks'][0]
+        self.delete_task(row['task_id'])
+        self.assertEqual(self.save(title='발표 자료 준비'), {'tasks':[], 'skipped':1})
+        self.assertEqual(list_future_tasks(self.conn,'u'), [])
+
+    def test_deleted_manually_edited_schedule_keeps_original_source_identity(self):
+        row = self.save()['tasks'][0]
+        self.conn.execute("UPDATE future_tasks SET revision=1,title='수정한 제목',due_date='2026-10-01' WHERE task_id=%s",
+                          (row['task_id'],))
+        self.delete_task(row['task_id'])
+        self.assertEqual(self.save(), {'tasks':[], 'skipped':1})
+
+    def test_deleted_occurrence_suppressed_cross_session_not_cross_user_or_new_day(self):
+        row = self.save()['tasks'][0]
+        self.delete_task(row['task_id'])
+        self.conn.execute("INSERT INTO raw_sessions VALUES('s2','u','2026-09-27',NULL)")
+        same = store_future_tasks(self.conn,'u','s2',None,[candidate(title='발표  준비')],TURNS,now=NOW)
+        self.assertEqual(same, {'tasks':[], 'skipped':1})
+        another_user = store_future_tasks(self.conn,'other','other',None,[candidate()],TURNS,now=NOW)
+        self.assertEqual(len(another_user['tasks']), 1)
+        another_day = self.save(due_date='2026-09-29')
+        self.assertEqual(len(another_day['tasks']), 1)
+        another_time = self.save(due_time='16:30')
+        self.assertEqual(len(another_time['tasks']), 1)
+
+    def test_legacy_writer_works_before_task_history_migration(self):
+        self.conn.execute('DROP TABLE task_processing_events')
+        self.assertEqual(len(self.save()['tasks']),1)
 
     def test_one_utterance_can_have_two_occurrences(self):
         turns = [{"role": "user", "text": "내일과 모레 오후 3시 30분에 운동할 거야"}]

@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from server.future_tasks import ExtractedTask
 
-PROMPT_VERSION = "mini-v4-production-20261028"
+PROMPT_VERSION = "mini-v4-production-20261201-user-shared"
 PROMPTS = Path(__file__).parent / "prompts"
 logger = logging.getLogger(__name__)
 
@@ -63,7 +63,8 @@ class MemoryFact(BaseModel):
                          "weak_point", "review_needed", "learning_preference", "session_progress",
                          "recipe", "recent_meal", "recent_cooking_event"]
     scope: Literal["shared", "character_private", "blocked"]
-    owner_character_id: Literal["study", "cooking"] | None
+    # Accept historical owners for old adapters, but never create a new partition.
+    owner_character_id: str | None
     domain_tags: list[str]
     importance: int = Field(ge=1, le=5, strict=True)
     event_time: date | None
@@ -80,6 +81,9 @@ class MemoryFact(BaseModel):
             raise ValueError("Private fact requires owner")
         if self.scope == "shared" and self.owner_character_id is not None:
             raise ValueError("Shared fact cannot have private owner")
+        if self.scope == "character_private":
+            self.scope = "shared"
+        self.owner_character_id = None
         return self
 
 
@@ -95,7 +99,8 @@ def extract(client, model: str, turns: list[dict], session_date: date | None,
         dict(role="system", content=(PROMPTS / "mini_extraction_v4.txt").read_text(encoding="utf-8")),
         dict(role="user", content=json.dumps(dict(
             as_of_date=session_date.isoformat() if session_date else None,
-            active_character=character, dialogue=dialogue), ensure_ascii=False)),
+            memory_scope="user_shared", source_character=character,
+            dialogue=dialogue), ensure_ascii=False)),
     ], "extraction")
     return validate_extraction(data, sources)
 

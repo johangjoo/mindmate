@@ -3,6 +3,8 @@ from __future__ import annotations
 from datetime import date, datetime, timezone
 from typing import Any
 
+from server.memory_lifecycle import server_today
+
 
 def apply_memory_policy(
     conn: Any,
@@ -14,32 +16,29 @@ def apply_memory_policy(
     query: str | None = None,
     log_decisions: bool = False,
     allow_sensitive: bool = False,
+    allow_expired: bool = False,
 ) -> list[dict[str, Any]]:
-    """Apply deterministic MAP rules to candidate memories.
+    """Apply user-common eligibility rules; legacy roles/tags are not access gates.
 
-    The policy is deliberately simple for the MVP:
-    - shared memories are allowed
-    - active character private memories are allowed
-    - other character private memories are blocked
-    - blocked/outdated/sensitive memories are excluded from prompt packs
+    Candidate SQL remains user-scoped. The additional owner check rejects a row
+    from another user if a caller accidentally supplies it to this function.
     """
-    allowed_domains = set(character.get("allowed_domains") or []) if character else set()
-    blocked_domains = set(character.get("blocked_domains") or []) if character else set()
     decisions: list[dict[str, Any]] = []
 
     for memory in memories:
-        decision = decide_memory(
+        decision = deny("different user") if memory.get("user_id", user_id) != user_id else decide_memory(
             memory,
             active_character_id=active_character_id,
-            allowed_domains=allowed_domains,
-            blocked_domains=blocked_domains,
+            allowed_domains=set(),
+            blocked_domains=set(),
             allow_sensitive=allow_sensitive,
+            allow_expired=allow_expired,
         )
         if log_decisions:
             log_policy_decision(
                 conn,
                 user_id=user_id,
-                active_character_id=active_character_id,
+                active_character_id="shared",
                 query=query,
                 memory_id=memory["memory_id"],
                 decision=decision["decision"],
@@ -80,32 +79,28 @@ def decide_memory(
     allowed_domains: set[str],
     blocked_domains: set[str],
     allow_sensitive: bool = False,
+    allow_expired: bool = False,
 ) -> dict[str, Any]:
     scope = memory.get("scope") or "shared"
-    owner = memory.get("owner_character_id")
-    tags = set(memory.get("domain_tags") or [])
     status = memory.get("validity_status") or "current"
     sensitivity = memory.get("sensitivity") or "normal"
 
     if scope == "blocked":
         return deny("scope=blocked")
+    if scope not in {"shared", "character_private"}:
+        return deny("unknown scope")
     if status == "outdated":
         return deny("validity_status=outdated")
     if sensitivity == "sensitive" and not allow_sensitive:
         return deny("sensitivity=sensitive")
-    if scope == "character_private" and owner != active_character_id:
-        return deny(f"private memory belongs to {owner or 'unknown'}")
-    if tags & blocked_domains:
-        return deny("domain tag is blocked for active character")
+    valid_until = memory.get("valid_until")
+    if isinstance(valid_until, datetime):
+        valid_until = valid_until.date()
+    if not allow_expired and isinstance(valid_until, date) and valid_until <= server_today():
+        return deny("valid_until elapsed")
 
     score = base_score(memory)
-    reasons = ["allowed"]
-    if scope == "character_private":
-        score += 0.35
-        reasons.append("active-character private")
-    if tags & allowed_domains:
-        score += 0.15
-        reasons.append("domain match")
+    reasons = ["user common memory"]
     if status == "uncertain":
         score -= 0.25
         reasons.append("uncertain")

@@ -1,20 +1,23 @@
 from __future__ import annotations
 
 import json
+import os
 import secrets
 from datetime import date, datetime
 from pathlib import Path
 from typing import Any, Literal
 from uuid import uuid4
 
-from fastapi import Depends, FastAPI, HTTPException, Query, Security
+from fastapi import Depends, FastAPI, HTTPException, Query, Response, Security
 from fastapi.security import APIKeyHeader
 from openai import OpenAIError
 from psycopg.types.json import Jsonb
+from psycopg.errors import SerializationFailure, UndefinedTable
 from pydantic import ValidationError
 
 from server.character_memory import (
     CharacterNotFound,
+    MemoryPackTooLarge,
     UserNotFound,
     get_or_build_character_memory_pack,
     rebuild_all_memory_sections,
@@ -35,6 +38,11 @@ from server.memory import (
 from server.memory_policy import apply_memory_policy
 from server import memory as memory_config
 from server import memory_writer
+from server import memory_pending
+from server import task_processing
+from server.task_context import build_task_context
+from server.task_extractor import PROMPT_VERSION as TASK_PROMPT_VERSION
+from server.memory_batch import BATCH_PROMPT_VERSION
 from server.memory_lifecycle import server_today
 from server.future_tasks import FutureTaskResponse, list_future_tasks, store_future_tasks
 from server.schemas import (
@@ -51,6 +59,7 @@ from server.schemas import (
     ReflectRequest,
     SessionCreate,
     SessionResponse,
+    MemoryFlushRequest,
     UserCreatedResponse,
     UserProfileCreate,
     UserProfileResponse,
@@ -92,15 +101,25 @@ FACT_COLUMNS = (
     "selected_count, selection_miss_count, last_selected_at, "
     "last_reviewed_at, parked_reason, source_session_id, created_at"
 )
+from server.task_notice_worker import TaskNoticeWorker
+task_notice_worker = TaskNoticeWorker(get_conn)
 
 
 @app.on_event("startup")
 def startup() -> None:
-    ensure_schema()
+    if os.getenv("MINDMATE_AUTO_MIGRATE", "true").lower() == "true":
+        ensure_schema()
+    elif pool.closed:
+        # Existing production databases can restart without applying pending migrations.
+        pool.open()
+    if os.getenv('MINDMATE_TASK_NOTICES_ENABLED','false').lower()=='true':
+        task_notice_worker.get_conn = get_conn
+        task_notice_worker.start()
 
 
 @app.on_event("shutdown")
 def shutdown() -> None:
+    task_notice_worker.stop()
     if not pool.closed:
         pool.close()
 
@@ -132,6 +151,39 @@ def require_api_key(
         raise HTTPException(status_code=401, detail="Invalid API key.")
 
 
+from server.proactive_api import create_router as create_proactive_router
+app.include_router(create_proactive_router(get_conn, require_api_key))
+from server.web_push import create_router as create_push_router
+app.include_router(create_push_router(get_conn, require_api_key))
+from server.exhibition_api import create_router as create_exhibition_router
+app.include_router(create_exhibition_router(get_conn, require_api_key))
+from server.inference_api import create_router as create_inference_router
+from server.vlm_worker import WorkerBroker, create_worker_router
+from server.voice_api import create_router as create_voice_router
+from server.voice_profiles import VoiceService
+vlm_worker = WorkerBroker()
+voice_service = VoiceService()
+app.include_router(create_worker_router(vlm_worker))
+app.include_router(create_voice_router(require_api_key, service=voice_service))
+app.include_router(create_inference_router(require_api_key, worker=vlm_worker, voice_service=voice_service))
+from server.usage_api import create_router as create_usage_router
+app.include_router(create_usage_router(get_conn, require_api_key))
+from server.pilot_realtime import create_router as create_pilot_realtime_router
+app.include_router(create_pilot_realtime_router(get_conn, require_api_key))
+from server.live_proxy import create_router as create_live_router, authorize_voice_creation
+from server.live_voices import LiveVoiceService, create_router as create_live_voice_router
+live_voice_service = LiveVoiceService()
+app.include_router(create_live_voice_router(require_api_key, service=live_voice_service,
+    authorize_create=lambda user_id: authorize_voice_creation(get_conn, user_id)))
+app.include_router(create_live_router(get_conn, require_api_key, voice_service=live_voice_service))
+from server.profile_api import create_router as create_profile_router
+app.include_router(create_profile_router(get_conn, require_api_key))
+from server.edit_api import create_router as create_edit_router
+app.include_router(create_edit_router(get_conn, require_api_key,
+    lambda row: serialize_fact(row),
+    lambda conn, **kwargs: refresh_memory_sections_after_fact_update(conn, **kwargs)))
+
+
 @app.get(
     "/health",
     tags=["health"],
@@ -142,13 +194,26 @@ def health() -> dict[str, str]:
     return {"status": "ok"}
 
 
+@app.get('/health/task-notices', tags=['health'])
+def health_task_notices() -> dict:
+    return dict(policy='missed-task-v1', **task_notice_worker.status())
+
+
 @app.get("/health/memory", tags=["health"], summary="현재 기억 저장 모델 설정")
 def health_memory() -> dict:
     mini = memory_writer.is_mini(memory_config.MODEL_EXTRACTION)
     return {
         "model": memory_config.MODEL_EXTRACTION,
         "prompt_version": memory_writer.PROMPT_VERSION if mini else "legacy",
-        "save_policy": "per_session",
+        "save_policy": "batch_5",
+        "batch_size": memory_pending.BATCH_SIZE,
+        "batch_prompt_version": BATCH_PROMPT_VERSION,
+        "batch_scope": "user",
+        "memory_scope": "user_shared",
+        "manual_extract_policy": "immediate",
+        "task_save_policy": "each_saved_session",
+        "task_prompt_version": TASK_PROMPT_VERSION,
+        "pending_context_token_limit": memory_pending.MAX_START_CONTEXT_TOKENS,
         "maintenance_model": memory_config.MODEL_MAINTENANCE,
         **(memory_writer.settings() if mini else {}),
     }
@@ -231,16 +296,22 @@ def import_test_user_file() -> dict[str, Any]:
 @app.get(
     "/users",
     tags=["users"],
-    summary="사용자 목록 조회",
-    description="저장된 모든 사용자 프로필을 최근 생성 순으로 조회합니다.",
+    summary="인증된 사용자 프로필 조회",
+    description="개인 키에 해당하는 프로필만 반환합니다.",
     response_description="사용자 프로필 목록",
     response_model=list[UserProfileResponse],
 )
-def list_user_profiles() -> list[dict[str, Any]]:
+def list_user_profiles(response: Response, x_api_key: str | None = Security(api_key_header)) -> list[dict[str, Any]]:
+    if not x_api_key:
+        raise HTTPException(401, "API key required.")
     with get_conn() as conn:
         rows = conn.execute(
-            f"SELECT {USER_COLUMNS} FROM users ORDER BY created_at DESC"
+            f"SELECT {USER_COLUMNS} FROM users WHERE api_key = %s", (x_api_key,)
         ).fetchall()
+    if not rows:
+        raise HTTPException(401, "Invalid API key.")
+    response.headers["Cache-Control"] = "private, no-store"
+    response.headers["Vary"] = "X-API-Key"
     return [serialize_user(row) for row in rows]
 
 
@@ -278,16 +349,91 @@ def create_session(
     turns = [turn.model_dump() for turn in payload.turns]
     raw_text = "\n".join(f"{turn['role']}: {turn['text']}" for turn in turns)
     session_date = payload.session_date or server_today()
+    session_id = str(payload.client_session_id) if payload.client_session_id else uuid4().hex
     with get_conn() as conn:
+        if payload.enqueue_memory:
+            if payload.character_id is not None and not conn.execute(
+                "SELECT character_id FROM characters WHERE character_id=%s", (payload.character_id,)
+            ).fetchone():
+                raise HTTPException(422, detail="Unknown source character_id.")
+            if not any(t['role'] == 'user' and t['text'].strip() for t in turns):
+                raise HTTPException(422, detail="P5 requires a user turn.")
         row = conn.execute(
             """
             INSERT INTO raw_sessions (session_id, user_id, character_id, session_date, transcript, raw_text)
             VALUES (%s, %s, %s, %s, %s, %s)
+            ON CONFLICT (session_id) DO NOTHING
             RETURNING session_id, user_id, character_id, session_date, transcript, raw_text
             """,
-            (uuid4().hex, user_id, payload.character_id, session_date, Jsonb(turns), raw_text),
+            (session_id, user_id, payload.character_id, session_date, Jsonb(turns), raw_text),
         ).fetchone()
-    return serialize_session(row)
+        if row is None:
+            row = conn.execute('''SELECT session_id, user_id, character_id, session_date, transcript, raw_text
+                FROM raw_sessions WHERE session_id=%s AND user_id=%s''', (session_id, user_id)).fetchone()
+            if (row is None or row['character_id'] != payload.character_id
+                    or row['session_date'] != session_date or row['transcript'] != turns):
+                raise HTTPException(409, detail="Session ID already used for a different payload.")
+            # A replay never promotes old/raw-only sessions to automatic memory processing.
+            queued = conn.execute('SELECT session_id FROM memory_pending_sessions WHERE session_id=%s AND user_id=%s',
+                                  (session_id, user_id)).fetchone()
+            if bool(queued) != payload.enqueue_memory:
+                raise HTTPException(409, detail="Session memory policy cannot change on replay.")
+        elif payload.enqueue_memory:
+            conn.execute('''INSERT INTO memory_pending_sessions(session_id,user_id,character_id)
+                VALUES(%s,%s,%s)''', (session_id, user_id, payload.character_id))
+            task_processing.register_session(conn, user_id, session_id)
+    return serialize_session(row) | {'memory_queue': {'enqueued': payload.enqueue_memory}}
+
+
+@app.get('/users/{user_id}/memory-pending/status', tags=['memory'])
+def get_memory_pending_status(user_id: str, response: Response, _: None = Depends(require_api_key)):
+    response.headers['Cache-Control'] = 'private, no-store'
+    try:
+        with get_conn() as conn:
+            count = memory_pending.pending_count(conn, user_id)
+    except UndefinedTable as exc:
+        raise HTTPException(503, detail='Memory pending migration is required.') from exc
+    return {'pending_count': count, 'batch_size': memory_pending.BATCH_SIZE}
+
+
+@app.post('/users/{user_id}/characters/{character_id}/memory-pending/flush', tags=['memory'])
+@app.post('/users/{user_id}/memory-pending/flush', tags=['memory'])
+def flush_memory_pending(user_id: str, payload: MemoryFlushRequest, character_id: str = 'shared',
+                         _: None = Depends(require_api_key)):
+    task_result = None
+    try:
+        if character_id not in {'shared', 'study', 'cooking'}:
+            raise HTTPException(404, detail='Character not found.')
+        # Raw upload has already committed. Schedule changes commit independently
+        # before the P5 threshold/check, so a later memory error cannot undo them.
+        task_result = task_processing.process_pending_tasks(get_conn, user_id)
+        if task_result['status'] != 'done':
+            raise HTTPException(409, detail=dict(code='task_processing_pending',
+                task_processing=task_result, message='일정 처리 대기 중입니다. 저장 상태를 다시 확인하세요.'))
+        with get_conn() as conn:
+            result = memory_pending.flush_pending(conn, user_id, character_id, force=payload.force)
+        return result | {'task_processing': task_result}
+    except MemoryConfigError as exc:
+        raise HTTPException(503, detail=str(exc)) from exc
+    except (ValueError, OpenAIError) as exc:
+        raise HTTPException(502, detail=dict(code='memory_or_task_processing_failed',
+            task_processing=task_result,
+            message='저장 처리를 완료하지 못했습니다. 완료된 일정은 유지하고 나머지 원문은 대기 상태로 보존합니다.')) from exc
+    except UndefinedTable as exc:
+        raise HTTPException(503, detail='Memory pending migration is required.') from exc
+
+
+@app.get('/users/{user_id}/task-processing/status', tags=['memory'])
+def get_task_processing_status(user_id: str, response: Response,
+                               session_id: str | None = Query(default=None, max_length=100),
+                               _: None = Depends(require_api_key)):
+    """Read-only task processing receipts; no extraction, replay, or P5 consumption."""
+    response.headers['Cache-Control'] = 'private, no-store'
+    try:
+        with get_conn() as conn:
+            return task_processing.status(conn, user_id, session_id=session_id)
+    except UndefinedTable as exc:
+        raise HTTPException(503, detail='Immediate task migration is required.') from exc
 
 
 @app.get(
@@ -413,12 +559,25 @@ def extract_session(
     if session is None:
         raise HTTPException(status_code=404, detail="Session not found.")
     try:
-        facts, task_candidates = extract_session_memories(
-            session["transcript"] or [],
-            session["session_date"],
-            active_character_id=session.get("character_id"),
-        )
+        # A P5-managed session's schedules are handled in their own transaction.
+        # Manual fact re-extraction must never recreate an already cancelled task.
         with get_conn() as conn:
+            managed = task_processing.managed_sessions(conn, user_id, [session_id])
+        if managed:
+            task_result = task_processing.process_pending_tasks(get_conn, user_id)
+            if task_result['status'] != 'done':
+                raise HTTPException(409, detail=dict(code='task_processing_pending',
+                    task_processing=task_result,
+                    message='일정 처리 대기 중입니다. 저장 상태를 다시 확인하세요.'))
+        with get_conn() as conn:
+            if not memory_pending.lock_user(conn, user_id):
+                raise HTTPException(409, detail="Memory update already in progress.")
+            task_processing.assert_sessions_ready(conn, user_id, [session_id])
+            facts, task_candidates = extract_session_memories(
+                session["transcript"] or [],
+                session["session_date"],
+                active_character_id=session.get("character_id"),
+            )
             # Serialize retries for this session so the task upserts share one transaction.
             conn.execute("SELECT session_id FROM raw_sessions WHERE session_id = %s AND user_id = %s FOR UPDATE",
                          (session_id, user_id))
@@ -430,9 +589,10 @@ def extract_session(
                 facts,
                 active_character_id=session.get("character_id"),
             )
-            future_result = store_future_tasks(
+            future_result = {'tasks': [], 'skipped': len(task_candidates)} if managed else store_future_tasks(
                 conn, user_id, session_id, session.get("character_id"),
                 task_candidates, session["transcript"] or [],
+                session_date=session["session_date"],
             )
             updated_memory_sections = refresh_memory_sections_after_fact_update(
                 conn,
@@ -441,6 +601,7 @@ def extract_session(
                 active_character_id=session.get("character_id"),
                 session_id=session_id,
             )
+            memory_pending.consume_sessions(conn, user_id, [session_id], 'manual-' + uuid4().hex)
     except MemoryConfigError as exc:
         raise HTTPException(status_code=503, detail=str(exc)) from exc
     except ValueError as exc:
@@ -479,6 +640,8 @@ def get_future_tasks(
     ready_only: bool = False,
     character_id: Literal["study", "cooking"] | None = None,
     limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+    bucket: Literal['all','pending_upcoming','pending_overdue'] = 'all',
     _: None = Depends(require_api_key),
 ) -> list[dict[str, Any]]:
     """pending 일정을 반환한다. ready_only는 날짜와 시각이 확정된 행만 선택한다.
@@ -488,7 +651,7 @@ def get_future_tasks(
     """
     with get_conn() as conn:
         return list_future_tasks(conn, user_id, task_date=task_date, ready_only=ready_only,
-                                 character_id=character_id, limit=limit)
+                                 character_id=character_id, limit=limit, offset=offset, bucket=bucket)
 
 
 @app.post(
@@ -634,7 +797,7 @@ def search_facts(
     summary="MAP 필터를 적용한 2단계 상세 기억 검색",
     description=(
         "Realtime function calling에서 쓰는 저비용 2단계 recall 경로입니다. "
-        "vector 후보를 먼저 가져온 뒤 active character 기준 MAP을 적용해 다른 character private memory를 제외합니다."
+        "같은 사용자의 후보 기억에 공통 정책을 적용합니다. 출처 캐릭터로 기억을 제외하지 않습니다."
     ),
     response_description="MAP을 통과한 상세 기억 검색 결과",
     response_model=RecallDetailResponse,
@@ -646,18 +809,8 @@ def recall_detail(
 ) -> dict[str, Any]:
     require_user_profile(user_id)
     with get_conn() as conn:
-        character = conn.execute(
-            """
-            SELECT character_id, name, description, allowed_domains, blocked_domains, tone
-            FROM characters WHERE character_id = %s
-            """,
-            (payload.active_character_id,),
-        ).fetchone()
-        if character is None:
-            raise HTTPException(
-                status_code=404,
-                detail=f"Character not found: {payload.active_character_id}",
-            )
+        # Legacy clients may still send a mode; it no longer restricts memory.
+        character = None
         try:
             rows = retrieve_ranked(
                 conn,
@@ -675,12 +828,13 @@ def recall_detail(
         allowed = apply_memory_policy(
             conn,
             user_id=user_id,
-            active_character_id=payload.active_character_id,
+            active_character_id='shared',
             memories=rows,
             character=character,
             query=payload.query,
             log_decisions=payload.log_decisions,
             allow_sensitive=True,
+            allow_expired=True,
         )
 
     returned = allowed[: payload.k]
@@ -692,7 +846,7 @@ def recall_detail(
         results.append(item)
     return {
         "query": payload.query,
-        "active_character_id": payload.active_character_id,
+        "active_character_id": "shared",
         "results": results,
         "counts": {
             "retrieved": len(rows),
@@ -793,20 +947,21 @@ def search_reflections(
 @app.get(
     "/users/{user_id}/characters/{character_id}/memory-pack",
     tags=["realtime"],
-    summary="Active character용 Realtime memory pack 생성",
+    summary="사용자 공통 기억팩 조회 (기존 캐릭터 경로 호환)",
     description=(
-        "study/cooking 같은 active character 기준으로 shared memory와 해당 character private memory만 "
-        "선택해 Realtime instructions에 붙일 compact memory pack을 만듭니다. 다른 character private memory, "
-        "blocked/outdated/sensitive memory는 제외됩니다."
+        "같은 사용자의 공통 기억과 미정리 원문을 반환합니다. "
+        "캐릭터 구분은 사용하지 않으며 차단·수명·민감정보 정책은 유지합니다."
     ),
-    response_description="캐릭터별 memory pack + MAP 필터링 count",
+    response_description="사용자 공통 memory pack + 정책 필터링 count",
     response_model=CharacterMemoryPackResponse,
 )
+@app.get('/users/{user_id}/memory-pack', tags=['realtime'], response_model=CharacterMemoryPackResponse,
+         summary='사용자 공통 기억팩과 미정리 원문')
 def get_character_memory_pack(
     user_id: str,
-    character_id: str,
+    character_id: str = 'shared',
     shared_limit: int = Query(default=0, ge=0, le=100, description="포함할 shared memory 최대 개수. 0이면 개수 제한 없이 점수 순서와 문자 예산으로 선택합니다."),
-    private_limit: int = Query(default=0, ge=0, le=100, description="포함할 character_private memory 최대 개수. 0이면 개수 제한 없이 점수 순서와 문자 예산으로 선택합니다."),
+    private_limit: int = Query(default=0, ge=0, le=100, description="호환용 한도. shared_limit과 합산하며 0은 별도 개수 제한 없음."),
     reflection_limit: int = Query(default=0, ge=0, le=50, description="포함할 reflection 최대 개수. 0이면 내부 상한까지 포함하고 전체 문자 예산으로 제한합니다."),
     max_prompt_chars: int = Query(default=12000, ge=1000, le=30000, description="memory pack 최대 문자 수."),
     refresh_cache: bool = Query(default=False, description="True면 캐시를 무시하고 다시 조립해 저장."),
@@ -816,17 +971,28 @@ def get_character_memory_pack(
     require_user_profile(user_id)
     try:
         with get_conn() as conn:
-            return get_or_build_character_memory_pack(
+            # Pack and pending originals must describe the same committed memory state.
+            conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+            task_context = build_task_context(conn, user_id,
+                max_chars=min(2000, max(400, max_prompt_chars // 4)))
+            pack = get_or_build_character_memory_pack(
                 conn,
                 user_id=user_id,
                 character_id=character_id,
                 shared_limit=shared_limit,
                 private_limit=private_limit,
                 reflection_limit=reflection_limit,
-                max_prompt_chars=max_prompt_chars,
+                max_prompt_chars=max_prompt_chars - len(task_context) - 2,
                 refresh_cache=refresh_cache,
                 log_decisions=log_decisions,
             )
+            pack = dict(pack, text=pack['text'] + '\n\n' + task_context)
+            return memory_pending.attach_pending(conn, pack, user_id, character_id)
+    except MemoryPackTooLarge as exc:
+        raise HTTPException(409, detail=dict(code='memory_context_too_large', message=str(exc))) from exc
+    except (SerializationFailure, UndefinedTable) as exc:
+        raise HTTPException(503, detail=dict(code='memory_snapshot_retry',
+            message='기억 상태를 일관되게 읽지 못했습니다. 서버 준비 상태를 확인하고 다시 시작하세요.')) from exc
     except CharacterNotFound as exc:
         raise HTTPException(status_code=404, detail=f"Character not found: {character_id}") from exc
     except UserNotFound as exc:
@@ -864,13 +1030,14 @@ def get_memory_block(
     ),
     _: None = Depends(require_api_key),
 ) -> dict[str, Any]:
-    require_user_profile(user_id)
-    with get_conn() as conn:
-        return build_memory_block(
-            conn, user_id,
-            k_reflections=k_reflections, m_facts=(m_facts or None),
-            recent_split=recent_split, consolidate=consolidate,
-        )
+    if consolidate:
+        raise HTTPException(422, detail='Use the common memory pack; on-read LLM consolidation is disabled.')
+    pack = get_character_memory_pack(
+        user_id=user_id, character_id='shared', shared_limit=m_facts,
+        private_limit=0, reflection_limit=k_reflections, max_prompt_chars=12000,
+        refresh_cache=False, log_decisions=False,
+    )
+    return dict(text=pack['text'], counts=pack['counts'], updated_at=None)
 
 
 def require_user_profile(user_id: str) -> dict[str, Any]:

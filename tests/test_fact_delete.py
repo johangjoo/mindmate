@@ -83,14 +83,14 @@ class FactDeleteApiTests(unittest.TestCase):
         self.assertEqual(params, ("u", 1095))
         refresh.assert_called_once_with(self.conn, user_id="u", results=[{"fact": row}])
 
-    def test_section_for_deleted_private_fact_is_its_owner(self):
+    def test_section_for_deleted_legacy_private_fact_is_shared(self):
         from server.character_memory import affected_memory_sections
 
         sections = affected_memory_sections(
             Mock(), results=[{"fact": fact_row(scope="character_private", owner_character_id="cooking")}],
             active_character_id=None,
         )
-        self.assertEqual(sections, ["cooking"])
+        self.assertEqual(sections, ["shared"])
         shared = affected_memory_sections(Mock(), results=[{"fact": fact_row()}], active_character_id=None)
         self.assertEqual(shared, ["shared"])
 

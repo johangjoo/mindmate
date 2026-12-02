@@ -8,8 +8,9 @@ from __future__ import annotations
 
 from datetime import date
 from typing import Any, Literal
+from uuid import UUID
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, ConfigDict, StrictBool
 from server.future_tasks import FutureTaskResponse
 
 
@@ -106,6 +107,8 @@ class SessionCreate(BaseModel):
     fact 추출·임베딩은 이후 단계의 WRITE 파이프라인이 담당합니다.
     """
 
+    client_session_id: UUID | None = Field(default=None, description="재전송에도 유지하는 원문 세션 UUID")
+    enqueue_memory: bool = Field(default=False, description="새 원문을 P5 기억 정리 대기에 함께 등록")
     session_date: date | None = Field(
         default=None,
         description=(
@@ -176,6 +179,7 @@ class SessionResponse(BaseModel):
     """원본 세션 응답."""
 
     session_id: str = Field(description="세션 고유 ID. (`session_id`)")
+    memory_queue: dict[str, Any] | None = Field(default=None, description="P5 대기 등록 확인")
     user_id: str = Field(description="사용자 ID. (`user_id`)")
     character_id: str | None = Field(default=None, description="세션의 active character ID. (`character_id`)")
     session_date: str | None = Field(default=None, description="세션 날짜. YYYY-MM-DD. (`session_date`)")
@@ -288,12 +292,18 @@ class MemoryBlockResponse(BaseModel):
     )
 
 
+class MemoryFlushRequest(BaseModel):
+    model_config = ConfigDict(extra='forbid')
+    force: StrictBool = False
+
+
 class CharacterMemoryPackResponse(BaseModel):
-    """active character 기준으로 필터링된 Realtime memory pack."""
+    """사용자 공통 Realtime memory pack. 클래스 이름은 호환용."""
 
     text: str = Field(description="Realtime instructions 뒤에 붙일 memory pack text. (`text`)")
+    pending_memory: dict[str, Any] | None = Field(default=None, description="같은 사용자의 미정리 원문 전달 상태")
     user: dict[str, Any] = Field(description="memory pack 생성에 사용한 user profile. (`user`)")
-    character: dict[str, Any] = Field(description="active character metadata. (`character`)")
+    character: dict[str, Any] = Field(description="호환용 공통 메타데이터. character_id=shared.")
     counts: dict[str, int] = Field(description="candidate/included/blocked/section별 개수. (`counts`)")
     included_memory_ids: list[int] = Field(description="pack에 허용된 memory_id 목록. (`included_memory_ids`)")
     blocked_memory_ids: list[int] = Field(description="MAP에서 차단한 memory_id 목록. (`blocked_memory_ids`)")
@@ -324,7 +334,7 @@ class RecallDetailRequest(BaseModel):
     """Realtime function calling에서 쓰는 2단계 상세 기억 검색 요청."""
 
     query: str = Field(description="검색할 질문 또는 기억 단서. (`query`)")
-    active_character_id: str = Field(default="study", description="현재 active character ID. (`active_character_id`)")
+    active_character_id: str = Field(default="shared", description="호환용 필드. 기억 검색은 사용자 공통 범위로 처리합니다.")
     k: int = Field(default=5, ge=1, le=20, description="반환할 memory 최대 개수. (`k`)")
     pool: int = Field(default=30, ge=1, le=200, description="vector 후보 pool 크기. (`pool`)")
     log_decisions: bool = Field(default=False, description="MAP allow/block 결정을 policy_decisions에 기록할지 여부.")

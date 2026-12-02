@@ -126,7 +126,7 @@ DROP TABLE IF EXISTS user_character_prompts;
 
 -- User-specific prompt-ready memory sections.
 -- memory_facts remains the source of truth. These rows are the compact sections
--- used at Realtime start: shared + one active character section.
+-- used at Realtime start: one shared section per user (legacy keys retained for migration compatibility).
 CREATE TABLE IF NOT EXISTS user_memory_sections (
     user_id              TEXT NOT NULL,
     section_key          TEXT NOT NULL CHECK (section_key IN ('shared', 'study', 'cooking')),

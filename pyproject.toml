@@ -16,9 +16,16 @@ dependencies = [
   "pgvector==0.3.6",
   "openai==2.33.0",
   "requests==2.32.3",
+  "pywebpush==2.5.0",
+  "httpx==0.28.1",
+  "tiktoken==0.14.0",
 ]
 
 [project.optional-dependencies]
+test = [
+  "numpy>=1.26,<3",
+  "Pillow>=10,<13",
+]
 porcupine = [
   "pvporcupine==4.0.2",
 ]

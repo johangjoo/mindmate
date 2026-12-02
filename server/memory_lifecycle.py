@@ -42,7 +42,8 @@ def derive_valid_until(
     if explicit_valid_until is not None:
         return explicit_valid_until
     normalized_type = (memory_type or "").strip().lower()
-    owner = (owner_character_id or "").strip().lower()
-    if owner == "cooking" and normalized_type in RECENT_COOKING_MEMORY_TYPES and event_time is not None:
+    # Retention follows the fact type, not a former study/cooking partition.
+    # Keep the owner argument for compatibility with existing storage adapters.
+    if normalized_type in RECENT_COOKING_MEMORY_TYPES and event_time is not None:
         return event_time + timedelta(days=RECENT_COOKING_RETENTION_DAYS)
     return None
