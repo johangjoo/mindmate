@@ -31,7 +31,10 @@ def main(*, score_v3: bool = False) -> None:
     parser.add_argument('--operations', type=Path, default=root / 'operations_settings.json',
                         help='PIR presence and data retention settings')
     if score_v3:
+        from .intent_protocol import SCORE_POLICIES
         from .score_policy import THRESHOLDS
+        parser.add_argument('--policy', choices=SCORE_POLICIES, default='score_v3',
+                            help='GPU 서버와 같은 점수 정책을 선택합니다.')
         parser.add_argument('--proactive-level', choices=THRESHOLDS,
                             help='기기 강도 설정. 생략하면 저장된 강도(초기 medium)를 사용합니다.')
     args = parser.parse_args()
@@ -61,7 +64,7 @@ def main(*, score_v3: bool = False) -> None:
         parser.error('presence.enabled requires a presence source (file or gpiozero) on the device')
     intent = replace(IntentBridgeSettings.from_json(args.intent_settings), enabled=True)
     if score_v3:
-        intent = replace(intent, decision_policy='score_v3', inference_requires_task=True)
+        intent = replace(intent, decision_policy=args.policy, inference_requires_task=True)
     settings = replace(VLMSettings(), enabled=True, max_pixels=intent.max_pixels,
                        max_new_tokens=intent.max_new_tokens, inference_interval_seconds=intent.analysis_interval_seconds)
     session = DeviceSession()

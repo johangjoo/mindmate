@@ -54,6 +54,29 @@ def test_estimator_calls_backend_once_and_keeps_raw():
     with pytest.raises(ValueError):estimator.estimate(frames[:1])
 
 
+def test_v35_sends_leisure_instructions_only_when_selected_and_keeps_score():
+    from pathlib import Path
+    from unittest.mock import Mock
+
+    m = api()
+    frames = [dict(timestamp=t) for t in (10, 15, 20)]
+    prediction = dict(past='playing video game', now='holding game controller',
+                      intent='CONTINUING_ACTIVITY', attention='CASUAL', decision='ASK_PERMISSION',
+                      reason='controller and gameplay visible', score=.76)
+    backend = Mock()
+    backend.infer.return_value = dict(raw=json.dumps(prediction))
+    for policy in ('score_v3', 'score_v3_5'):
+        result = m.VisualIntentEstimator(backend, decision_policy=policy).estimate(frames)
+        assert result['prediction'] == prediction
+    v3, v35 = (call.args[0] for call in backend.infer.call_args_list)
+    assert v3 == m.SCORE_INTENT_PROMPT
+    assert v35 != v3
+    guide = Path(__file__).resolve().parents[2] / 'proactive_v3' / 'V3.5.md'
+    assert f'```text\n{v35}\n```' in guide.read_text(encoding='utf-8')
+    for activity in ('video game', 'TV', 'phone'):
+        assert activity in v35
+
+
 def test_study_contract_success_distinguishes_original_minimal_and_new_intent():
     from experiments.activity_recognition.vlm_ab.intent_study import contract_issues
     assert contract_issues(dict(format='B',prediction={'evidence':' '.join(['word']*13)},issues=[]))==['length_contract']

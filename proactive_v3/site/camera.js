@@ -2,6 +2,12 @@ const sampleMs = 5000;
 const toleranceMs = 200;
 const maxEdge = 640;
 
+export function policyError(result, expected) {
+  // 이전 서버는 score_v3만 지원하며 응답에 정책을 넣지 않는다.
+  return (result?.decision_policy ?? 'score_v3') === expected ? '' :
+    '서버의 관측 정책이 바뀌었습니다. 페이지를 새로고침하세요.';
+}
+
 function deviceError(error) {
   switch (error.name) {
     case 'NotAllowedError':
@@ -30,7 +36,7 @@ function captureJpeg(canvas, video) {
 }
 
 /** 사용자 동작에서 호출한다. 반환한 stop은 권한 요청 중에도 즉시 세션을 취소한다. */
-export function startCamera(video, {signal, onStatus, onLive, onResult, onError, onStop} = {}) {
+export function startCamera(video, {signal, decisionPolicy = 'score_v3', onStatus, onLive, onResult, onError, onStop} = {}) {
   const requestController = new AbortController();
   const canvas = document.createElement('canvas');
   let stream;
@@ -118,12 +124,14 @@ export function startCamera(video, {signal, onStatus, onLive, onResult, onError,
       const response = await fetch('/api/observe', {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify({id, frames}),
+        body: JSON.stringify({id, frames, decision_policy: decisionPolicy}),
         signal: requestController.signal,
       });
       if (stopped) return;
       const result = await response.json().catch(() => null);
       if (stopped) return;
+      const mismatch = policyError(result, decisionPolicy);
+      if (mismatch) return endWithError(mismatch);
       if (!response.ok) {
         const label = response.status === 422 ? '관측 보류' :
           response.status === 503 ? 'GPU 요청 실패' : '관측 요청 실패';

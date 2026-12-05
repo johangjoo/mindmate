@@ -10,7 +10,7 @@ from typing import Callable
 import webbrowser
 
 from proactive_v1.vlm_config import VLMSettings
-from proactive_v2.intent_protocol import MAX_REQUEST_BYTES, unique_pairs
+from proactive_v2.intent_protocol import MAX_REQUEST_BYTES, SCORE_POLICIES, unique_pairs
 from proactive_v2.score_policy import THRESHOLDS, evaluate
 from proactive_v2.visual_intent import ATTENTION_LEVELS, parse_intent
 from proactive_v2.visual_intent_process import VisualIntentProcess
@@ -29,6 +29,11 @@ def compare(score: object, attention: str, hold: str | None = None) -> dict:
 
 
 class WebHandler(_Handler):
+    def _reply(self, status: int, value: dict) -> None:
+        if self.path.startswith('/api/'):
+            value = dict(value, decision_policy=self.server.policy)
+        super()._reply(status, value)
+
     def end_headers(self) -> None:
         self.send_header('Cache-Control', 'no-store')
         self.send_header('X-Content-Type-Options', 'nosniff')
@@ -58,6 +63,10 @@ class WebHandler(_Handler):
             return self._reply(404, dict(error='페이지를 찾을 수 없습니다.'))
         file, mime = ASSETS[self.path]
         body = (STATIC / file).read_bytes()
+        if file == 'index.html':
+            version = self.server.policy.removeprefix('score_').upper().replace('_', '.')
+            body = body.replace(b'{{version}}', version.encode('ascii'))
+            body = body.replace(b'{{policy}}', self.server.policy.encode('ascii'))
         self.send_response(200)
         self.send_header('Content-Type', mime + '; charset=utf-8')
         self.send_header('Content-Length', str(len(body)))
@@ -82,6 +91,9 @@ class WebHandler(_Handler):
             body = json.loads(self.rfile.read(size), object_pairs_hook=unique_pairs)
             if not isinstance(body, dict):
                 raise ValueError('object_required')
+            # 정책 필드를 보내지 않던 V3 페이지도 같은 포트를 계속 사용할 수 있다.
+            if body.get('decision_policy', 'score_v3') != self.server.policy:
+                return self._reply(409, dict(error='서버의 관측 정책이 바뀌었습니다. 페이지를 새로고침하세요.'))
             if self.path == '/api/mock':
                 return self._mock(body)
             return self._observe(body)
@@ -121,7 +133,7 @@ class WebHandler(_Handler):
                 returned = self.server.infer(frames)
             except Exception:
                 return self._reply(503, dict(error='GPU 모델 실행 실패 · 모델 경로와 CUDA 환경을 확인하세요.'))
-            parsed = parse_intent(returned.get('raw', ''), decision_policy='score_v3')
+            parsed = parse_intent(returned.get('raw', ''), decision_policy=self.server.policy)
             error = 'token_limit' if returned.get('hit_token_limit') else returned.get('error') or parsed.error
             if error:
                 return self._reply(422, dict(error=_model_error_reason(error)))
@@ -132,15 +144,18 @@ class WebHandler(_Handler):
             self.server.gate.release()
 
 
-def create_web_server(port: int, worker_factory: Callable):
+def create_web_server(port: int, worker_factory: Callable, decision_policy: str = 'score_v3'):
+    if decision_policy not in SCORE_POLICIES:
+        raise ValueError('unsupported score policy')
     token = os.environ.get('MINDMATE_VLM_SERVER_TOKEN') or secrets.token_urlsafe(36)
-    server = create_server(('127.0.0.1', port), token, worker_factory, 'score_v3')
+    server = create_server(('127.0.0.1', port), token, worker_factory, decision_policy)
     server.RequestHandlerClass = WebHandler
     return server
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--policy', choices=SCORE_POLICIES, default='score_v3')
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--python', help='CUDA/Qwen 모델 워커의 Python 경로')
     parser.add_argument('--no-browser', action='store_true', help='브라우저 자동 열기 생략')
@@ -148,7 +163,7 @@ def main() -> None:
     settings = replace(VLMSettings(), max_pixels=262144, max_new_tokens=160)
     if args.python:
         settings = replace(settings, python_executable=str(Path(args.python).resolve()))
-    server = create_web_server(args.port, lambda: VisualIntentProcess(settings, decision_policy='score_v3'))
+    server = create_web_server(args.port, lambda: VisualIntentProcess(settings, decision_policy=args.policy), args.policy)
     url = f'http://127.0.0.1:{server.server_port}/'
     try:
         if not args.no_browser:

@@ -8,7 +8,8 @@ import json
 import os
 import threading
 
-from .intent_protocol import MAX_FRAME_EDGE, MAX_REQUEST_BYTES, POLICIES, unique_pairs, validate_frames
+from .intent_protocol import (MAX_FRAME_EDGE, MAX_REQUEST_BYTES, POLICIES, SCORE_POLICIES,
+                              unique_pairs, validate_frames)
 
 
 class _InferenceServer(ThreadingHTTPServer):
@@ -132,7 +133,7 @@ class _Handler(BaseHTTPRequestHandler):
                 result = self.server.infer(frames)
                 # Expose only the result contract, never local paths or backend metadata.
                 keys = ('raw', 'error', 'hit_token_limit', 'latency_s', 'output_tokens', 'issues')
-                if self.server.policy == 'score_v3':
+                if self.server.policy in SCORE_POLICIES:
                     keys += ('prediction',)
                 result = {key: result[key] for key in keys if key in result}
                 self._reply(200, dict(id=request['id'], decision_policy=self.server.policy,

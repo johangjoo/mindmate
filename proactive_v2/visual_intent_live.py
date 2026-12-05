@@ -47,6 +47,7 @@ else:
     from proactive_v1.vlm_process import VLMWorkerError
     from proactive_v1.companion import CompanionPolicy, Preferences
     from proactive_v1.companion_dialogue import CompanionDialogue
+from .intent_protocol import SCORE_POLICIES
 from .visual_intent_bridge import IntentBridgeSettings,VisualIntentBridge
 from .visual_intent import parse_intent
 from .visual_intent_process import B10FrameBuffer
@@ -270,7 +271,7 @@ class VisualIntentLiveService(ProactiveService):
         self.settings,self.session=settings,session
         intent_settings=intent_settings or IntentBridgeSettings(enabled=settings.enabled)
         if permission_mode:intent_settings=replace(intent_settings,decision_policy='rest_only')
-        if intent_settings.decision_policy == 'score_v3':
+        if intent_settings.decision_policy in SCORE_POLICIES:
             intent_settings = replace(intent_settings, inference_requires_task=True)
         self.intent_settings=intent_settings
         self.clock=clock or SystemClock();self.devices=device_settings or replace(LaptopSettings(),semantic_models=False)
@@ -292,7 +293,7 @@ class VisualIntentLiveService(ProactiveService):
         self._presence_source=presence_source;self._presence_state=self.presence.state()
         self.retention=retention or RetentionSettings()
         self._invalid_results=0;self._inference_succeeded=False
-        self._work_available = intent_settings.decision_policy != 'score_v3'
+        self._work_available = intent_settings.decision_policy not in SCORE_POLICIES
         self.inference_requests=0
         # 생성된 음성 중 실제 재생을 시작하지 못한 빈도. 메모리에만 두며 재시작 시 초기화된다.
         self.speech_stats=dict(audio_generated=0,playback_started=0,not_played=0,yielded=0,not_played_reasons={})
@@ -441,7 +442,7 @@ class VisualIntentLiveService(ProactiveService):
         self.last_inference=result;self._last_analysis=ticket['analysis_id']
         parsed = parse_intent(result.get('raw', ''), decision_policy=self.intent_settings.decision_policy)
         valid=not result.get('error') and not result.get('hit_token_limit')
-        if self.intent_settings.decision_policy == 'score_v3':
+        if self.intent_settings.decision_policy in SCORE_POLICIES:
             self._score_error = parsed.error if parsed.error in (
                 'invalid_output: missing_score', 'invalid_output: invalid_score') else None
             valid = valid and parsed.error is None
@@ -848,7 +849,7 @@ class VisualIntentLiveService(ProactiveService):
                 self.stop.wait(.2);continue
             frames=self.buffer.latest(self.clock.now())
             if frames is None or frames[-1]['timestamp']==last_at:self.stop.wait(.1);continue
-            if self.intent_settings.decision_policy == 'score_v3' and not self._inference_needed():
+            if self.intent_settings.decision_policy in SCORE_POLICIES and not self._inference_needed():
                 self._work_available = False
                 continue
             last_at=frames[-1]['timestamp'];ticket=self.begin_analysis(frames)

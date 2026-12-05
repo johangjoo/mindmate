@@ -103,6 +103,26 @@ def test_mock_controls_change_all_three_levels_without_devices(panel):
     assert camera.starts == camera.requests == 0
 
 
+def test_v35_panel_passes_policy_to_camera_and_device_hint(tmp_path, desktop, monkeypatch):
+    from unittest.mock import Mock
+    from proactive_v3 import camera
+    from proactive_v3.gui_history import default_history_path
+    factory = Mock(return_value=FakeCamera())
+    monkeypatch.setattr(camera, 'CameraObserver', factory)
+    root = tk.Toplevel(desktop)
+    root.withdraw()
+    view = ScorePanel(root, history_path=tmp_path / 'v35.sqlite3', decision_policy='score_v3_5')
+    try:
+        view.tabs.select(view.real_tab)
+        root.update()
+        view.camera_button.invoke()
+        factory.assert_called_once_with(decision_policy='score_v3_5')
+        assert '--policy score_v3_5' in view.cli_hint.get()
+        assert default_history_path('score_v3_5') != default_history_path()
+    finally:
+        view.close()
+
+
 def test_camera_results_ratings_and_level_changes(panel):
     view, camera = panel
     view.tabs.select(view.real_tab)

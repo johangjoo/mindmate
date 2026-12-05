@@ -9,9 +9,10 @@ import sqlite3
 LIMIT = 100
 
 
-def default_history_path() -> Path:
+def default_history_path(decision_policy: str = 'score_v3') -> Path:
     base = os.getenv('LOCALAPPDATA') or os.getenv('XDG_STATE_HOME')
-    return (Path(base) if base else Path.home() / '.local' / 'state') / 'MindMate' / 'proactive_v3' / 'history.sqlite3'
+    directory = {'score_v3': 'proactive_v3', 'score_v3_5': 'proactive_v3_5'}[decision_policy]
+    return (Path(base) if base else Path.home() / '.local' / 'state') / 'MindMate' / directory / 'history.sqlite3'
 
 
 @dataclass(frozen=True)

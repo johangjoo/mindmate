@@ -41,14 +41,14 @@ def test_invalid_score_cannot_pass(bad):
     assert verdict.passed is None and verdict.reason
 
 
-@pytest.fixture
-def device(tmp_path, monkeypatch):
+@pytest.fixture(params=['score_v3', 'score_v3_5'])
+def device(tmp_path, monkeypatch, request):
     memory, helper = memory_for()
     monkeypatch.setenv('MINDMATE_VLM_SERVER_URL', 'http://127.0.0.1')
     monkeypatch.setenv('MINDMATE_VLM_SERVER_TOKEN', TOKEN)
     item = VisualIntentLiveService(VLMSettings(enabled=True),
         SimpleNamespace(is_connected=True, is_session_configured=True, is_responding=False),
-        intent_settings=IntentBridgeSettings(enabled=True, decision_policy='score_v3'),
+        intent_settings=IntentBridgeSettings(enabled=True, decision_policy=request.param),
         memory=memory, clock=memory.clock, store=SQLiteStore(), voice=Mock(),
         run_directory=tmp_path, emit=lambda _: None)
     item.model_state = 'ready'
@@ -63,7 +63,7 @@ def device(tmp_path, monkeypatch):
 
 def test_device_waits_for_verified_task_before_first_request(device):
     item, _ = device
-    assert item.worker.decision_policy == 'score_v3'
+    assert item.worker.decision_policy == item.intent_settings.decision_policy
     assert item.intent_settings.inference_requires_task
     assert not item._work_available
     assert not item._inference_needed()
@@ -71,16 +71,19 @@ def test_device_waits_for_verified_task_before_first_request(device):
     assert item._inference_needed()
 
 
-def test_v3_entry_point_selects_one_level_and_preserves_task_gate(monkeypatch):
+@pytest.mark.parametrize('policy_args,expected_policy', [
+    ([], 'score_v3'), (['--policy', 'score_v3_5'], 'score_v3_5'),
+])
+def test_v3_entry_point_selects_one_level_and_preserves_task_gate(monkeypatch, policy_args, expected_policy):
     from proactive_v3 import device_runtime
     monkeypatch.setenv('MINDMATE_VLM_SERVER_URL', 'http://127.0.0.1')
     monkeypatch.setenv('MINDMATE_VLM_SERVER_TOKEN', TOKEN)
     monkeypatch.setitem(sys.modules, 'config', Mock())
-    monkeypatch.setattr(sys, 'argv', ['device_runtime', '--proactive-level', 'high'])
+    monkeypatch.setattr(sys, 'argv', ['device_runtime', '--proactive-level', 'high', *policy_args])
     with patch('proactive_v2.visual_intent_live.VisualIntentLiveService') as service:
         device_runtime.main()
         settings = service.call_args.kwargs['intent_settings']
-        assert settings.decision_policy == 'score_v3' and settings.inference_requires_task
+        assert settings.decision_policy == expected_policy and settings.inference_requires_task
         service.return_value.agent.companion.preferences.update.assert_called_once_with(proactive_level='high')
         service.return_value.start.assert_called_once()
 
@@ -91,10 +94,11 @@ def test_http_score_drives_device_and_rechecks_before_playback(device):
               for d in (-10, -5, 0)]
     model = Model()
     with patch.object(model, 'infer', return_value=dict(raw=raw(.72), error=None)) as infer:
-        server = create_server(('127.0.0.1', 0), TOKEN, lambda: model, 'score_v3')
+        policy = item.intent_settings.decision_policy
+        server = create_server(('127.0.0.1', 0), TOKEN, lambda: model, policy)
         thread = threading.Thread(target=server.serve_forever, daemon=True)
         thread.start()
-        client = RemoteVisualIntentProcess(f'http://127.0.0.1:{server.server_port}', TOKEN, decision_policy='score_v3')
+        client = RemoteVisualIntentProcess(f'http://127.0.0.1:{server.server_port}', TOKEN, decision_policy=policy)
         try:
             client.start()
             # 새 관측의 고유 촬영 시각을 유지한다.

@@ -11,6 +11,7 @@ import tempfile
 from experiments.activity_recognition.data import sha256
 from experiments.activity_recognition.vlm_ab.data import local_path
 from experiments.activity_recognition.vlm_ab.root_cause_backend import DiagnosticBackend,image_content
+from .intent_protocol import SCORE_POLICIES
 from .visual_intent import VisualIntentEstimator
 
 ROOT=Path(__file__).resolve().parents[1]
@@ -63,7 +64,7 @@ def main() -> None:
             request=json.loads(line)
             if not isinstance(request,dict):request={};raise ValueError('request_contract')
             if set(request)!={'id','frames'} or not isinstance(request['id'],str):raise ValueError('request_contract')
-            storage=(nullcontext() if estimator.decision_policy=='score_v3'
+            storage=(nullcontext() if estimator.decision_policy in SCORE_POLICIES
                      else tempfile.TemporaryDirectory(prefix='frames-',dir=temporary))
             with storage as directory:
                 frames=request_frames(request['frames'],Path(directory) if directory else None)

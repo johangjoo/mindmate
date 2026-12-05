@@ -346,28 +346,32 @@ def test_windows_camera_consent_only_reports_explicit_deny(monkeypatch, root, su
     assert camera._windows_camera_denied() is denied
 
 
-def test_transport_and_thumbnail_use_identical_jpeg_bytes(monkeypatch):
+@pytest.mark.parametrize('policy', ['score_v3', 'score_v3_5'])
+def test_transport_and_thumbnail_use_identical_jpeg_bytes(monkeypatch, policy):
     cv2 = pytest.importorskip('cv2')
     np = pytest.importorskip('numpy')
     moment = datetime.now(timezone.utc)
     frames = [dict(timestamp=moment.timestamp() + t, image=np.full((40, 60, 3), value, np.uint8))
               for t, value in ((-10, 10), (-5, 50), (0, 100))]
-    transport = camera.RemoteVisualIntentProcess('http://test.invalid', 'fixture', decision_policy='score_v3')
+    transport = camera.RemoteVisualIntentProcess('http://test.invalid', 'fixture', decision_policy=policy)
     received = []
 
     def mock_request(path, payload=None):
         if path == '/v1/status':
-            return {'protocol': 1, 'decision_policy': 'score_v3'}
+            return {'protocol': 1, 'decision_policy': policy}
+        assert payload['decision_policy'] == policy
         received.extend(base64.b64decode(f['jpeg']) for f in payload['frames'])
-        return dict(id=payload['id'], decision_policy='score_v3', timestamps=[f['timestamp'] for f in frames],
+        return dict(id=payload['id'], decision_policy=policy, timestamps=[f['timestamp'] for f in frames],
                     result=dict(raw=raw()))
 
     monkeypatch.setenv('MINDMATE_VLM_SERVER_URL', 'http://test.invalid')
     monkeypatch.setenv('MINDMATE_VLM_SERVER_TOKEN', 'fixture')
     monkeypatch.setattr(transport, '_request', mock_request)
-    monkeypatch.setattr(camera, 'RemoteVisualIntentProcess', Mock(return_value=transport))
-    observer = camera.CameraObserver()
+    factory = Mock(return_value=transport)
+    monkeypatch.setattr(camera, 'RemoteVisualIntentProcess', factory)
+    observer = camera.CameraObserver(decision_policy=policy)
     observer._infer(frames, observer._session)
+    factory.assert_called_once_with('http://test.invalid', 'fixture', decision_policy=policy, timeout=60)
     sent = observer.snapshot().result.frames
     assert [f.jpeg for f in sent] == received
     assert [f.ppm for f in sent] == [

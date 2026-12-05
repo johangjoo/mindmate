@@ -1,9 +1,10 @@
-import {startCamera} from './camera.js';
+import {policyError, startCamera} from './camera.js';
 
 const byId = id => document.getElementById(id);
 const names = {low: '저', medium: '중', high: '고'};
 const attentionNames = {CASUAL: '일상 활동', FOCUSED: '집중 중', UNKNOWN: '식별 불가'};
-const historyKey = 'mindmate.v3.web.observations.1';
+const historyKey = 'mindmate.' + byId('policy-version').textContent.toLowerCase() + '.web.observations.1';
+const decisionPolicy = byId('policy-version').dataset.policy;
 const maxAgeSeconds = 20;
 let mode = 'camera';
 let level = 'medium';
@@ -159,6 +160,7 @@ function beginCamera() {
   try {
     session.stop = startCamera(byId('camera-video'), {
       signal: session.controller.signal,
+      decisionPolicy,
       onLive() {
         if (!active()) return;
         cameraLive = true;
@@ -203,6 +205,8 @@ function beginCamera() {
 async function fetchJson(url, options) {
   const response = await fetch(url, options);
   const data = await response.json();
+  const mismatch = policyError(data, decisionPolicy);
+  if (mismatch) throw new Error(mismatch);
   if (!response.ok) throw new Error(data.error || '요청을 처리하지 못했습니다.');
   return data;
 }
@@ -222,7 +226,7 @@ async function evaluateMock() {
   byId('score-range').value = score;
   renderDecision();
   const body = {score, attention: byId('mock-attention').value, speaking: byId('speaking').checked,
-                dnd: byId('dnd').checked, has_task: byId('has-task').checked};
+                dnd: byId('dnd').checked, has_task: byId('has-task').checked, decision_policy: decisionPolicy};
   try {
     const result = await fetchJson('/api/mock', {method: 'POST', headers: {'Content-Type': 'application/json'},
                                                  body: JSON.stringify(body), signal: request.signal});
@@ -334,6 +338,6 @@ fetchJson('/api/settings').then(settings => {
     document.querySelector('input[name="level"][value="' + level + '"]').checked = true;
   }
   renderDecision();
-}).catch(() => {
-  byId('camera-stage').textContent = '로컬 관측 서버의 연결 상태를 확인하세요.';
+}).catch(error => {
+  byId('camera-stage').textContent = '로컬 관측 서버를 확인하세요. ' + error.message;
 });

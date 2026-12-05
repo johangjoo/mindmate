@@ -1,5 +1,7 @@
 # Proactive V3
 
+V3.5는 게임, TV 시청, 가벼운 휴대폰 사용을 알림 후보로 평가합니다. 웹·GUI·기기 실행 시 `--policy score_v3_5`로 선택합니다. [V3.5 실행 방법과 프롬프트 한국어 번역](V3.5.md)
+
 ## Windows에서 웹 테스트 열기
 
 ```powershell

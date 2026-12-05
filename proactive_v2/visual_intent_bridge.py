@@ -18,7 +18,7 @@ else:
     from proactive_v1.config import Settings
     from proactive_v1.models import Prediction,PredictionValue,SensorSnapshot
 from .visual_intent import parse_intent
-from .intent_protocol import POLICIES
+from .intent_protocol import POLICIES, SCORE_POLICIES
 from .score_policy import evaluate
 
 
@@ -107,7 +107,7 @@ class VisualIntentPredictor:
         p,blocked=self.bridge.decision_snapshot()
         if blocked:return Prediction(PredictionValue.UNKNOWN,blocked)
         if p is None:return Prediction(PredictionValue.UNKNOWN,'관측이 동시에 무효화되었습니다.')
-        if self.bridge.settings.decision_policy == 'score_v3':
+        if self.bridge.settings.decision_policy in SCORE_POLICIES:
             # decision_snapshot은 같은 관측의 점수·집중 상태까지 원자적으로 검사한다.
             return Prediction(PredictionValue.YES, '개입 적합도 통과 · ' + p['reason'])
         return Prediction(PredictionValue.YES if p['decision']=='ASK_PERMISSION' else PredictionValue.NO,
@@ -165,7 +165,7 @@ class VisualIntentBridge:
         with self._lock:return dict(self._current['prediction']) if self._current else None
 
     def _proactive_level(self) -> str:
-        if self.settings.decision_policy == 'score_v3' and self.agent.companion:
+        if self.settings.decision_policy in SCORE_POLICIES and self.agent.companion:
             # DB 잠금은 항상 bridge 잠금 밖에서 얻는다 (재생 스레드는 DB를 먼저 잡는다).
             return self.agent.companion.preferences.get()['proactive_level']
         return 'medium'
@@ -182,7 +182,7 @@ class VisualIntentBridge:
                 observation_at=current['at'].isoformat() if current else None,
                 raw=current['raw'] if current else None,validation_issues=current['issues'] if current else [],
                 intent_is_hypothesis=True,rest_vote_policy_applied=False)
-            if current and self.settings.decision_policy == 'score_v3':
+            if current and self.settings.decision_policy in SCORE_POLICIES:
                 p = current['prediction']
                 verdict = evaluate(p['score'], p['attention'], level)
                 situation['score_policy'] = dict(proactive_level=level, threshold=verdict.threshold,
@@ -205,7 +205,7 @@ class VisualIntentBridge:
             if self.dnd_active():return 'DND'
             if self._current is None:return '유효한 의도 관측 없음'
             if not 0<=(now-self._current['at']).total_seconds()<=s.observation_max_age_seconds:return '의도 관측 만료'
-            if s.decision_policy == 'score_v3':
+            if s.decision_policy in SCORE_POLICIES:
                 p = self._current['prediction']
                 quality = '관측 설명 길이 오류' if 'length_contract' in self._current['issues'] else None
                 return evaluate(p.get('score'), p.get('attention'), level, block_reason=quality).reason

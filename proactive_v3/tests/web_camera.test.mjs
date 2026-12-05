@@ -106,6 +106,7 @@ test('송신시각 세 개와 서버 판정은 실제 전송 JPEG와 연결된�
   b.frames();
   const req = b.http[0];
   assert.equal(req.path, '/api/observe');
+  assert.equal(req.body.decision_policy, 'score_v3');
   assert.equal(req.options.method, 'POST');
   assert.deepEqual(req.body.frames.map(f => f.timestamp), [1800000000.097, 1800000005.097, 1800000010.097]);
   assert.deepEqual(req.body.frames.map(f => f.jpeg), ['MQ==', 'Mg==', 'Mw==']);
@@ -117,6 +118,19 @@ test('송신시각 세 개와 서버 판정은 실제 전송 JPEG와 연결된�
   stop();
   assert.equal(b.track.stops, 1);
   assert.equal(b.video.srcObject, null);
+});
+
+test('열린 V3.5 탭은 이전 V3 서버의 결과를 기록하지 않고 카메라를 중지한다', async t => {
+  const b = browser(t);
+  b.callbacks.decisionPolicy = 'score_v3_5';
+  await b.live();
+  b.frames();
+  assert.equal(b.http[0].body.decision_policy, 'score_v3_5');
+  b.answer(0); // 이전 V3 서버에는 응답 정책 필드가 없다.
+  await flush();
+  assert.equal(b.results.length, 0);
+  assert.match(b.errors[0].msg, /새로고침/);
+  assert.equal(b.track.stops, 1);
 });
 
 test('콜드 GPU 응답 중 한 요청만 실행하고 지난 구간을 대기열에 쌓지 않는다', async t => {

@@ -71,18 +71,20 @@ def test_score_policy_uses_one_call_with_original_frames_and_fixed_question():
     assert result['prediction']['score'] == .58 and result['raw'] == raw()
 
 
-def test_visual_intent_server_cli_forwards_score_policy(monkeypatch):
+@pytest.mark.parametrize('policy', ['score_v3', 'score_v3_5'])
+def test_visual_intent_server_cli_forwards_score_policy(monkeypatch, policy):
     from proactive_v2 import visual_intent_server
     from unittest.mock import patch
 
-    monkeypatch.setattr(sys, 'argv', ['visual_intent_server', '--policy', 'score_v3'])
+    monkeypatch.setattr(sys, 'argv', ['visual_intent_server', '--policy', policy])
     with patch.object(visual_intent_server, 'create_server') as create:
         visual_intent_server.main()
-    _, _, factory, policy = create.call_args.args
-    assert factory().decision_policy == policy == 'score_v3'
+    _, _, factory, server_policy = create.call_args.args
+    assert factory().decision_policy == server_policy == policy
 
 
-def test_score_worker_reads_exact_pixels_in_memory(monkeypatch, tmp_path):
+@pytest.mark.parametrize('policy', ['score_v3', 'score_v3_5'])
+def test_score_worker_reads_exact_pixels_in_memory(monkeypatch, tmp_path, policy):
     from PIL import Image
     from proactive_v2 import visual_intent_worker
 
@@ -101,7 +103,7 @@ def test_score_worker_reads_exact_pixels_in_memory(monkeypatch, tmp_path):
 
     backend.infer.side_effect = infer
     frames = [dict(timestamp=t, png=base64.b64encode(data).decode('ascii')) for t in (10, 15, 20)]
-    options = dict(max_pixels=262144, max_new_tokens=160, decision_policy='score_v3')
+    options = dict(max_pixels=262144, max_new_tokens=160, decision_policy=policy)
     monkeypatch.setattr(sys, 'argv', ['worker', json.dumps(options)])
     monkeypatch.setattr(sys, 'stdin', StringIO(json.dumps(dict(id='x', frames=frames)) + '\n'))
     monkeypatch.setattr(visual_intent_worker, 'ROOT', tmp_path)
@@ -112,15 +114,23 @@ def test_score_worker_reads_exact_pixels_in_memory(monkeypatch, tmp_path):
     monkeypatch.setattr(visual_intent_worker, 'emit', emit)
     visual_intent_worker.main()
     backend.infer.assert_called_once()
-    assert emit.call_args_list[0].args[0]['metadata']['decision_policy'] == 'score_v3'
+    assert emit.call_args_list[0].args[0]['metadata']['decision_policy'] == policy
     result = emit.call_args.args[0]
     assert result['prediction']['score'] == .58
     assert [f['sha256'] for f in result['input_images']] == [hashlib.sha256(data).hexdigest()] * 3
     assert not any(f.is_file() for f in tmp_path.rglob('*'))
 
 
-def client():
-    return RemoteVisualIntentProcess('http://127.0.0.1:8765', 'test-only-token', decision_policy='score_v3')
+def client(policy='score_v3'):
+    return RemoteVisualIntentProcess('http://127.0.0.1:8765', 'test-only-token', decision_policy=policy)
+
+
+def test_v35_client_rejects_original_v3_server(monkeypatch):
+    remote = client('score_v3_5')
+    monkeypatch.setattr(remote, '_request', lambda _: dict(protocol=1, decision_policy='score_v3'))
+    with pytest.raises(RuntimeError, match='remote_policy_mismatch'):
+        remote.start()
+    assert remote.metadata is None
 
 
 def test_callback_gets_exact_jpegs_sent_to_gpu_once(monkeypatch):
@@ -156,28 +166,30 @@ def test_callback_gets_exact_jpegs_sent_to_gpu_once(monkeypatch):
     assert result['prediction']['score'] == .58
 
 
-def test_remote_rechecks_score_if_server_sent_invalid_raw(monkeypatch):
-    remote = client()
-    remote.metadata = dict(decision_policy='score_v3')
+@pytest.mark.parametrize('policy', ['score_v3', 'score_v3_5'])
+def test_remote_rechecks_score_if_server_sent_invalid_raw(monkeypatch, policy):
+    remote = client(policy)
+    remote.metadata = dict(decision_policy=policy)
     frames = [dict(timestamp=t, image=np.zeros((3, 3, 3), np.uint8)) for t in (10, 15, 20)]
     monkeypatch.setattr(remote, '_request', lambda _, payload: dict(
-        id=payload['id'], timestamps=[10, 15, 20], decision_policy='score_v3',
+        id=payload['id'], timestamps=[10, 15, 20], decision_policy=policy,
         result=dict(raw=raw(score=True), prediction={'score': 1})))
     result = remote.infer(frames)
     assert result['error'] == 'invalid_output: invalid_score' and result['prediction'] is None
 
 
-def test_loopback_server_sends_parsed_score_with_raw_model_output(monkeypatch):
+@pytest.mark.parametrize('policy', ['score_v3', 'score_v3_5'])
+def test_loopback_server_sends_parsed_score_with_raw_model_output(monkeypatch, policy):
     from proactive_v2.visual_intent_server import create_server
     token = 'test-only-score-model-token'
     backend = Mock()
     backend.infer.return_value = dict(raw=raw(), error=None)
     model = Mock()
-    model.infer.side_effect = VisualIntentEstimator(backend, decision_policy='score_v3').estimate
-    server = create_server(('127.0.0.1', 0), token, lambda: model, 'score_v3')
+    model.infer.side_effect = VisualIntentEstimator(backend, decision_policy=policy).estimate
+    server = create_server(('127.0.0.1', 0), token, lambda: model, policy)
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
-    remote = RemoteVisualIntentProcess(f'http://127.0.0.1:{server.server_port}', token, decision_policy='score_v3')
+    remote = RemoteVisualIntentProcess(f'http://127.0.0.1:{server.server_port}', token, decision_policy=policy)
     request = remote._request
 
     def inspect_response(path, payload=None):

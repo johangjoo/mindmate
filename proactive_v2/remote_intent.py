@@ -11,7 +11,7 @@ from urllib.request import Request, build_opener, HTTPRedirectHandler, ProxyHand
 from uuid import uuid4
 
 from .intent_protocol import (MAX_FRAME_EDGE, MAX_REQUEST_BYTES, MAX_RESPONSE_BYTES,
-                              POLICIES, unique_pairs, validate_frames)
+                              POLICIES, SCORE_POLICIES, unique_pairs, validate_frames)
 # V1 공용 모듈 재사용. mindmate 패키지 실행(main.py 패키지 모드)과 프로젝트 루트 실행을 모두 지원한다.
 if __package__.startswith('mindmate.'):
     from ..proactive_v1.vlm_process import VLMWorkerError
@@ -63,14 +63,14 @@ class RemoteVisualIntentProcess:
             return result
         except HTTPError as error:
             error.close()
-            code = f'remote_http_{error.code}' if self.decision_policy == 'score_v3' else 'remote_unavailable'
+            code = f'remote_http_{error.code}' if self.decision_policy in SCORE_POLICIES else 'remote_unavailable'
             raise VLMWorkerError(code) from None
         except (OSError, HTTPException) as error:
-            if self.decision_policy == 'score_v3' and isinstance(getattr(error, 'reason', error), TimeoutError):
+            if self.decision_policy in SCORE_POLICIES and isinstance(getattr(error, 'reason', error), TimeoutError):
                 raise VLMWorkerError('remote_timeout') from None
             raise VLMWorkerError('remote_unavailable') from None
         except (ValueError, RecursionError):
-            code = 'remote_invalid_result' if self.decision_policy == 'score_v3' else 'remote_unavailable'
+            code = 'remote_invalid_result' if self.decision_policy in SCORE_POLICIES else 'remote_unavailable'
             raise VLMWorkerError(code) from None
 
     def start(self) -> None:
@@ -119,10 +119,10 @@ class RemoteVisualIntentProcess:
             if not error and result.get('hit_token_limit', False) is not False:
                 error = 'token_limit'
             if not error and parsed.error:
-                error = parsed.error if self.decision_policy == 'score_v3' else 'invalid_model_output'
+                error = parsed.error if self.decision_policy in SCORE_POLICIES else 'invalid_model_output'
             if not error and self.decision_policy == 'focus_aware' and parsed.attention is None:
                 error = 'invalid_model_output'
-            if self.decision_policy == 'score_v3':
+            if self.decision_policy in SCORE_POLICIES:
                 result = dict(result, prediction=None if error else parsed.prediction())
             if error:
                 return dict(result, error=str(error)[:80] or 'invalid_model_output')

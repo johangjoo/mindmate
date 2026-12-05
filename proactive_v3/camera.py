@@ -139,13 +139,13 @@ def _quality_guard() -> QualityGuard:
     return guard
 
 
-def _remote_error(code: str) -> str:
+def _remote_error(code: str, decision_policy: str) -> str:
     if code == 'remote_unavailable':
         return 'GPU 미연결 · 서버 주소와 네트워크를 확인하세요'
     if code == 'remote_timeout':
         return 'GPU 응답 시간 초과 · 첫 모델 로드 중이면 완료 후 다시 관측하세요'
     if code == 'remote_policy_mismatch':
-        return 'GPU 정책 불일치 · score_v3 서버가 필요합니다'
+        return f'GPU 정책 불일치 · {decision_policy} 서버가 필요합니다'
     if code.startswith('remote_http_') and code[12:].isdigit():
         return f'GPU HTTP 오류 {code[12:]}'
     return 'GPU 응답 오류 · 요청과 응답 형식을 확인하세요'
@@ -168,8 +168,9 @@ def _model_error_reason(code: str) -> str:
 
 
 class CameraObserver:
-    def __init__(self, camera_index: int | None = None) -> None:
+    def __init__(self, camera_index: int | None = None, *, decision_policy: str = 'score_v3') -> None:
         self._camera_index = camera_index
+        self._decision_policy = decision_policy
         self._lock = threading.Lock()
         self._closed = threading.Event()
         self._state = CameraSnapshot()
@@ -329,7 +330,7 @@ class CameraObserver:
                 stop = True
                 return
             try:
-                remote = RemoteVisualIntentProcess(url, token, decision_policy='score_v3', timeout=60)
+                remote = RemoteVisualIntentProcess(url, token, decision_policy=self._decision_policy, timeout=60)
             except ValueError:
                 status = 'GPU 연결 설정 오류 · 주소와 인증 설정을 확인하세요'
                 stop = True
@@ -341,7 +342,7 @@ class CameraObserver:
             raw = reply.get('raw')
             if len(sent) != 3 or not isinstance(raw, str):
                 return
-            parsed = parse_intent(raw, decision_policy='score_v3')
+            parsed = parse_intent(raw, decision_policy=self._decision_policy)
             error = 'token_limit' if reply.get('hit_token_limit') else reply.get('error') or parsed.error
             if error:
                 # 원격 worker 자체가 실패하면 raw가 비고 예외명만 온다. 모델 관측으로 세지 않는다.
@@ -357,7 +358,7 @@ class CameraObserver:
                                        parsed.observation.past, parsed.observation.now, parsed.reason, quality_hold)
             status = '관측 완료'
         except VLMWorkerError as exc:
-            status = _remote_error(exc.code)
+            status = _remote_error(exc.code, self._decision_policy)
             stop = True
         except Exception:
             pass

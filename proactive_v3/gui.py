@@ -1,5 +1,6 @@
 """모의 입력과 카메라 관측으로 세 가지 발화 강도를 비교하는 Tk 화면."""
 
+import argparse
 from collections.abc import Callable
 from dataclasses import replace
 from datetime import datetime
@@ -13,8 +14,10 @@ from typing import TYPE_CHECKING
 from uuid import uuid4
 
 if __package__.startswith('mindmate.'):
+    from ..proactive_v2.intent_protocol import SCORE_POLICIES
     from ..proactive_v2.score_policy import THRESHOLDS, evaluate
 else:
+    from proactive_v2.intent_protocol import SCORE_POLICIES
     from proactive_v2.score_policy import THRESHOLDS, evaluate
 from .gui_history import HistoryStore, LIMIT, Record, default_history_path
 
@@ -54,8 +57,10 @@ def _outcome(passed: bool | None, reason: str | None, camera: bool) -> tuple[str
 
 class ScorePanel:
     def __init__(self, root: tk.Tk | tk.Toplevel, *, history_path: Path | None = None,
-                 camera_factory: 'Callable[[], CameraObserver] | None' = None) -> None:
+                 camera_factory: 'Callable[[], CameraObserver] | None' = None,
+                 decision_policy: str = 'score_v3') -> None:
         self.root = root
+        self.decision_policy = decision_policy
         self.camera_factory = camera_factory
         self.camera: 'CameraObserver | None' = None
         self.result: 'CameraObservation | None' = None
@@ -90,7 +95,7 @@ class ScorePanel:
         self.storage_state = tk.StringVar(root)
         self._build()
         try:
-            self.store = HistoryStore(history_path or default_history_path())
+            self.store = HistoryStore(history_path or default_history_path(decision_policy))
             for record in reversed(self.store.recent()):
                 self._show_record(record)
         except (OSError, sqlite3.Error) as exc:
@@ -105,7 +110,7 @@ class ScorePanel:
         root.protocol('WM_DELETE_WINDOW', self.close)
 
     def _build(self) -> None:
-        self.root.title('MindMate · 발화 강도 비교')
+        self.root.title(f'MindMate · 발화 강도 비교 · {self.decision_policy}')
         self.root.minsize(830, 650)
         outer = ttk.Frame(self.root, padding=(14, 8))
         outer.pack(fill='both', expand=True)
@@ -291,7 +296,8 @@ class ScorePanel:
         score_text = str(score) if score is not None else '—'
         source = '모의' if mock else '마지막 관측'
         self.comparison_title.set(f'{source} 점수 {score_text} · 세 강도 비교')
-        self.cli_hint.set(f'실제 발화 시험 명령   python -m proactive_v3.device_runtime --proactive-level {selected}')
+        self.cli_hint.set(f'실제 발화 시험 명령   python -m proactive_v3.device_runtime '
+                          f'--policy {self.decision_policy} --proactive-level {selected}')
         fields = ('level', 'threshold', 'passed')
         self.comparison.configure(displaycolumns=fields + (() if mock else ('scene',)) + ('outcome', 'reason'))
         self.comparison.heading('outcome', text='최종 예상' if mock else '실제 발화 평가')
@@ -320,8 +326,9 @@ class ScorePanel:
             if self.camera is None:
                 if self.camera_factory is None:
                     from .camera import CameraObserver
-                    self.camera_factory = CameraObserver
-                self.camera = self.camera_factory()
+                    self.camera = CameraObserver(decision_policy=self.decision_policy)
+                else:
+                    self.camera = self.camera_factory()
             getattr(self.camera, action)()
             self.refresh_camera()
             if self._timer is None:
@@ -541,8 +548,11 @@ class ScorePanel:
 
 
 def main() -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--policy', choices=SCORE_POLICIES, default='score_v3')
+    args = parser.parse_args()
     root = tk.Tk()
-    ScorePanel(root)
+    ScorePanel(root, decision_policy=args.policy)
     root.mainloop()
 
 

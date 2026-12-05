@@ -4,7 +4,8 @@ import math
 MAX_REQUEST_BYTES = 4 * 1024 * 1024
 MAX_RESPONSE_BYTES = 65536
 MAX_FRAME_EDGE = 640
-POLICIES = ('rest_only', 'focus_aware', 'score_v3')
+SCORE_POLICIES = ('score_v3', 'score_v3_5')
+POLICIES = ('rest_only', 'focus_aware', *SCORE_POLICIES)
 
 
 def unique_pairs(pairs: list[tuple]) -> dict:
