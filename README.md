@@ -15,7 +15,7 @@ MindMate는 Realtime 대화, Task·Memory, 상황에 따른 선제 알림을 연
 | V2 상시 기기(Raspberry Pi + GPU PC) | 기기 `python -m proactive_v2.device_runtime`, GPU PC `python -m proactive_v2.visual_intent_server` | PIR 재실 게이트, 원격 GPU 추론. 실기기 검증 전 |
 | V3 강도 비교 GUI | `python -m proactive_v3.gui` | 장비 없는 모의 테스트, 카메라 점수·근거, 동일 관측의 저·중·고 비교 |
 | V3 상시 기기 | `python -m proactive_v3.device_runtime --proactive-level medium` | 실제 Task, 선택 강도와 재생 직전 검사, 기존 전달 이력 공유 |
-| V3.5 여가 중 알림 | `python v3.5/run.py web` | 게임·TV·가벼운 휴대폰 사용 중에도 알림 시점 평가. [프롬프트와 실행 방법](v3.5/README.md) |
+| V3.5 여가 중 알림 | `python v3.5/run.py web` | `v3.5/`만 복사해 기기와 GPU 서버에 설치 가능. [프롬프트·실행 방법](v3.5/README.md) · [실기기 이식과 인계](v3.5/DEPLOYMENT.md) |
 | 허락 기반 Agent 합성 데모/GUI | `python -m proactive_v1 --demo` | 합성 센서·응답·출력. 실제 사용자 검증 아님 |
 
 콘솔은 `--agent study`와 `--agent chef`를 지원합니다. 기억 검색·Task 작성, Google Calendar 일정 관리, Open-Meteo 날씨 도구가 연결되어 있습니다. Calendar·Memory는 각각의 인증과 외부 서비스가 필요합니다.

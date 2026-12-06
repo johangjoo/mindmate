@@ -25,16 +25,23 @@ def device_command(launcher: Path) -> str:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__, epilog='각 모드의 옵션은 <mode> --help로 확인하세요.')
-    parser.add_argument('mode', choices=MODES)
+    parser.add_argument('mode', choices=(*MODES, 'check'))
     mode = parser.parse_args(sys.argv[1:2]).mode
     launcher = Path(__file__).resolve()
-    sys.path.insert(0, str(launcher.parents[1]))
-    entry = import_module(MODES[mode])
-    sys.argv = [f'{parser.prog} {mode}', *sys.argv[2:]]
-    options = {'fixed_policy': 'score_v3_5'}
-    if mode == 'gui':
-        options['device_command'] = device_command(launcher)
-    entry.main(**options)
+    original_argv = sys.argv
+    sys.path.insert(0, str(launcher.parent))
+    try:
+        import_module('config')  # 모든 역할에서 이 배포 폴더의 .env를 먼저 읽는다.
+        sys.argv = [f'{parser.prog} {mode}', *original_argv[2:]]
+        if mode == 'check':
+            raise SystemExit(import_module('preflight').main())
+        options = {'fixed_policy': 'score_v3_5'}
+        if mode == 'gui':
+            options['device_command'] = device_command(launcher)
+        import_module(MODES[mode]).main(**options)
+    finally:
+        sys.path.remove(str(launcher.parent))
+        sys.argv = original_argv
 
 
 if __name__ == '__main__':

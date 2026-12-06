@@ -1,0 +1,23 @@
+{
+  "enabled": true,
+  "route": "visual_intent_experimental",
+  "decision_policy": "score_v3_5",
+  "focus_scene_change_threshold": 0.08,
+  "observation_max_age_seconds": 20.0,
+  "conversation_hold_seconds": 15.0,
+  "speech_end_hold_seconds": 3.0,
+  "block_on_sound_rms": false,
+  "dnd_start": "",
+  "dnd_end": "",
+  "timezone_offset_hours": 9.0,
+  "observation_window_seconds": 10.0,
+  "frame_sampling": "uniform",
+  "analysis_interval_seconds": 0.1,
+  "scene_change_threshold": 0.04,
+  "max_scene_rechecks": 3,
+  "max_pixels": 262144,
+  "max_new_tokens": 160,
+  "voice_recheck_timeout_seconds": 8.0,
+  "max_invalid_results": 3,
+  "inference_requires_task": true
+}

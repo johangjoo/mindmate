@@ -1,0 +1,5 @@
+# Raspberry Pi / 기기 호스트. PortAudio는 OS에서 제공한다.
+-r requirements-gui.txt
+sounddevice==0.5.5
+websocket-client==1.9.0
+tzdata>=2024.1

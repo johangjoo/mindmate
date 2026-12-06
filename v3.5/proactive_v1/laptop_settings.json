@@ -1,0 +1,17 @@
+{
+  "camera_index": 0,
+  "microphone_index": null,
+  "speaker_index": null,
+  "camera_interval_seconds": 0.2,
+  "semantic_models": false,
+  "pose_interval_seconds": 0.5,
+  "pose_dwell_seconds": 2.0,
+  "audio_block_seconds": 0.1,
+  "audio_max_age_seconds": 1.0,
+  "sound_block_rms": 0.015,
+  "echo_tail_seconds": 0.3,
+  "max_output_seconds": 25.0,
+  "vad_threshold": 0.5,
+  "voice": "coral",
+  "transcription_model": "gpt-4o-mini-transcribe"
+}

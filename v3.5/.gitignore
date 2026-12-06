@@ -1,0 +1,17 @@
+.env
+.env.*
+!.env.example
+.venv*/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.cache/
+/models/
+/proactive_v1/runtime/
+*.local.json
+*.sqlite*
+*.db
+*.db-*
+*.log
+*.safetensors

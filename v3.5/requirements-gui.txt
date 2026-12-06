@@ -1,0 +1,4 @@
+# Tk GUI의 카메라 및 HTTP 영상 처리. GPU 서버와 기기도 이 패키지를 사용한다.
+numpy==2.2.6
+opencv-python-headless==4.12.0.88
+python-dotenv==1.1.1
