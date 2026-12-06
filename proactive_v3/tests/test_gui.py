@@ -123,6 +123,40 @@ def test_v35_panel_passes_policy_to_camera_and_device_hint(tmp_path, desktop, mo
         view.close()
 
 
+def test_folder_gui_displays_device_command_usable_outside_repository(tmp_path, desktop, monkeypatch):
+    import os
+    from pathlib import Path
+    import runpy
+    import subprocess
+    import sys
+    from proactive_v3 import gui
+
+    root = tk.Toplevel(desktop)
+    root.withdraw()
+    views = []
+
+    def open_panel(root, **kwargs):
+        views.append(ScorePanel(root, history_path=tmp_path / 'history.sqlite3', **kwargs))
+
+    monkeypatch.setattr(gui.tk, 'Tk', lambda: root)
+    monkeypatch.setattr(root, 'mainloop', lambda: None)
+    monkeypatch.setattr(gui, 'ScorePanel', open_panel)
+    launcher = Path(__file__).resolve().parents[2] / 'v3.5' / 'run.py'
+    monkeypatch.setattr(sys, 'argv', [str(launcher), 'gui'])
+    monkeypatch.chdir(launcher.parent)
+    runpy.run_path(str(launcher), run_name='__main__')
+    view, = views
+    try:
+        view.level.set('high')
+        command = view.cli_hint.get().split('시험 명령', 1)[1].strip()
+        assert '--proactive-level high' in command
+        shell = ['powershell', '-NoProfile', '-Command'] if os.name == 'nt' else ['sh', '-c']
+        result = subprocess.run([*shell, command + ' --help'], cwd=tmp_path, capture_output=True, timeout=10)
+        assert result.returncode == 0 and b'--policy {score_v3_5}' in result.stdout
+    finally:
+        view.close()
+
+
 def test_camera_results_ratings_and_level_changes(panel):
     view, camera = panel
     view.tabs.select(view.real_tab)

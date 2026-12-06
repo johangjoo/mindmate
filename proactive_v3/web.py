@@ -153,9 +153,10 @@ def create_web_server(port: int, worker_factory: Callable, decision_policy: str 
     return server
 
 
-def main() -> None:
+def main(*, fixed_policy: str | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--policy', choices=SCORE_POLICIES, default='score_v3')
+    parser.add_argument('--policy', choices=(fixed_policy,) if fixed_policy else SCORE_POLICIES,
+                        default=fixed_policy or 'score_v3')
     parser.add_argument('--port', type=int, default=8766)
     parser.add_argument('--python', help='CUDA/Qwen 모델 워커의 Python 경로')
     parser.add_argument('--no-browser', action='store_true', help='브라우저 자동 열기 생략')

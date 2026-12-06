@@ -58,9 +58,10 @@ def _outcome(passed: bool | None, reason: str | None, camera: bool) -> tuple[str
 class ScorePanel:
     def __init__(self, root: tk.Tk | tk.Toplevel, *, history_path: Path | None = None,
                  camera_factory: 'Callable[[], CameraObserver] | None' = None,
-                 decision_policy: str = 'score_v3') -> None:
+                 decision_policy: str = 'score_v3', device_command: str | None = None) -> None:
         self.root = root
         self.decision_policy = decision_policy
+        self.device_command = device_command or f'python -m proactive_v3.device_runtime --policy {decision_policy}'
         self.camera_factory = camera_factory
         self.camera: 'CameraObserver | None' = None
         self.result: 'CameraObservation | None' = None
@@ -296,8 +297,7 @@ class ScorePanel:
         score_text = str(score) if score is not None else '—'
         source = '모의' if mock else '마지막 관측'
         self.comparison_title.set(f'{source} 점수 {score_text} · 세 강도 비교')
-        self.cli_hint.set(f'실제 발화 시험 명령   python -m proactive_v3.device_runtime '
-                          f'--policy {self.decision_policy} --proactive-level {selected}')
+        self.cli_hint.set(f'실제 발화 시험 명령   {self.device_command} --proactive-level {selected}')
         fields = ('level', 'threshold', 'passed')
         self.comparison.configure(displaycolumns=fields + (() if mock else ('scene',)) + ('outcome', 'reason'))
         self.comparison.heading('outcome', text='최종 예상' if mock else '실제 발화 평가')
@@ -547,12 +547,13 @@ class ScorePanel:
         self.root.destroy()
 
 
-def main() -> None:
+def main(*, fixed_policy: str | None = None, device_command: str | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('--policy', choices=SCORE_POLICIES, default='score_v3')
+    parser.add_argument('--policy', choices=(fixed_policy,) if fixed_policy else SCORE_POLICIES,
+                        default=fixed_policy or 'score_v3')
     args = parser.parse_args()
     root = tk.Tk()
-    ScorePanel(root, decision_policy=args.policy)
+    ScorePanel(root, decision_policy=args.policy, device_command=device_command)
     root.mainloop()
 
 

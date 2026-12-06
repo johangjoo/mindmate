@@ -71,8 +71,8 @@ def test_v35_sends_leisure_instructions_only_when_selected_and_keeps_score():
     v3, v35 = (call.args[0] for call in backend.infer.call_args_list)
     assert v3 == m.SCORE_INTENT_PROMPT
     assert v35 != v3
-    guide = Path(__file__).resolve().parents[2] / 'proactive_v3' / 'V3.5.md'
-    assert f'```text\n{v35}\n```' in guide.read_text(encoding='utf-8')
+    prompt_file = Path(__file__).resolve().parents[2] / 'v3.5' / 'prompt.txt'
+    assert v35 == prompt_file.read_text(encoding='utf-8').removesuffix('\n')
     for activity in ('video game', 'TV', 'phone'):
         assert activity in v35
 

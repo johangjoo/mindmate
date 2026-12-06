@@ -5,8 +5,8 @@ else:
     from proactive_v2.device_runtime import main as run_device
 
 
-def main() -> None:
-    run_device(score_v3=True)
+def main(*, fixed_policy: str | None = None) -> None:
+    run_device(score_v3=True, fixed_policy=fixed_policy)
 
 
 if __name__ == '__main__':

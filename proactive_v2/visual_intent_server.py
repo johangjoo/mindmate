@@ -166,7 +166,7 @@ def create_server(address, token: str, worker_factory, decision_policy: str = 'f
     return _InferenceServer(address, token, worker_factory, decision_policy)
 
 
-def main() -> None:
+def main(*, fixed_policy: str | None = None) -> None:
     from dataclasses import replace
     import sys
     if __package__.startswith('mindmate.'):
@@ -177,10 +177,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--host', default='127.0.0.1')
     parser.add_argument('--port', type=int, default=8765)
-    parser.add_argument('--python', default=sys.executable, help='Python with CUDA/Qwen dependencies')
-    parser.add_argument('--policy', choices=POLICIES, default='focus_aware')
+    parser.add_argument('--python', help='Python with CUDA/Qwen dependencies')
+    parser.add_argument('--policy', choices=(fixed_policy,) if fixed_policy else POLICIES,
+                        default=fixed_policy or 'focus_aware')
     args = parser.parse_args()
-    settings = replace(VLMSettings(), python_executable=args.python, max_pixels=262144, max_new_tokens=160)
+    python_executable = os.path.abspath(args.python) if args.python is not None else sys.executable
+    settings = replace(VLMSettings(), python_executable=python_executable, max_pixels=262144, max_new_tokens=160)
     server = create_server((args.host, args.port), os.environ.get('MINDMATE_VLM_SERVER_TOKEN', ''),
                            lambda: VisualIntentProcess(settings, decision_policy=args.policy), args.policy)
     print('MindMate visual inference server listening; model loads on first request.', flush=True)

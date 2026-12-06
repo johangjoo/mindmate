@@ -21,7 +21,7 @@ class DeviceSession:
         return self.is_connected
 
 
-def main(*, score_v3: bool = False) -> None:
+def main(*, score_v3: bool = False, fixed_policy: str | None = None) -> None:
     root = Path(__file__).resolve().parent
     # 장치·Agent 설정은 V1과 공용이므로 proactive_v1에 그대로 둔다. V2 전용 설정만 이 폴더에 있다.
     v1_root = root.parent / 'proactive_v1'
@@ -33,7 +33,8 @@ def main(*, score_v3: bool = False) -> None:
     if score_v3:
         from .intent_protocol import SCORE_POLICIES
         from .score_policy import THRESHOLDS
-        parser.add_argument('--policy', choices=SCORE_POLICIES, default='score_v3',
+        parser.add_argument('--policy', choices=(fixed_policy,) if fixed_policy else SCORE_POLICIES,
+                            default=fixed_policy or 'score_v3',
                             help='GPU 서버와 같은 점수 정책을 선택합니다.')
         parser.add_argument('--proactive-level', choices=THRESHOLDS,
                             help='기기 강도 설정. 생략하면 저장된 강도(초기 medium)를 사용합니다.')
