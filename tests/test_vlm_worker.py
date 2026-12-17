@@ -192,7 +192,7 @@ class WorkerAPITests(unittest.TestCase):
         self.transport_calls = []
         def backend(request):
             self.transport_calls.append(request)
-            return httpx.Response(200, json={'status':'ready'})
+            return httpx.Response(200, json={'status':'ready', 'loaded_model':'qwen-1.7b'})
         def auth(user_id: str, x_api_key: str = Header(default='')):
             if x_api_key != 'key-'+user_id:
                 raise HTTPException(401)
@@ -328,21 +328,22 @@ class WorkerAPITests(unittest.TestCase):
     def test_v3_score_candidate_survives_public_worker_relay_without_thresholding(self):
         # The app applies the chosen .55/.70/.85 threshold. The relay must not
         # silently impose medium, or turn the model's diagnostic WAIT into denial.
-        with self.connect() as ws:
-            self.greet(ws)
-            payload = observation(variant='v3')
-            future, job = self.pending_request(ws, data=payload)
-            self.assertEqual(job['payload'], payload)
-            body = dict(variant='v3', request_id=payload['request_id'], valid=True,
-                        allowed=True, prediction=dict(score=.55, attention='CASUAL', decision='WAIT'),
-                        config=dict(verdict_basis='score_candidate_requires_threshold'), issues=[])
-            ws.send_json(result_message(job, body))
-            result = future.result(timeout=2)
-            self.assertEqual(result.status_code, 200)
-            for key, value in body.items():
-                self.assertEqual(result.json()[key], value)
-            self.assertEqual(result.json()['execution_backend'], 'notebook')
-            self.assertFalse(self.transport_calls)
+        for variant in ('v3', 'v3_5'):
+            with self.connect() as ws:
+                self.greet(ws)
+                payload = observation(variant=variant)
+                future, job = self.pending_request(ws, data=payload)
+                self.assertEqual(job['payload'], payload)
+                body = dict(variant=variant, request_id=payload['request_id'], valid=True,
+                            allowed=True, prediction=dict(score=.55, attention='CASUAL', decision='WAIT'),
+                            config=dict(verdict_basis='score_candidate_requires_threshold'), issues=[])
+                ws.send_json(result_message(job, body))
+                result = future.result(timeout=2)
+                self.assertEqual(result.status_code, 200)
+                for key, value in body.items():
+                    self.assertEqual(result.json()[key], value)
+                self.assertEqual(result.json()['execution_backend'], 'notebook')
+                self.assertFalse(self.transport_calls)
 
     def test_timeout_releases_http_lock_but_retains_worker_reservation(self):
         with self.connect() as ws:

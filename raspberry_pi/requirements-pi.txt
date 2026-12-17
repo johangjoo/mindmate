@@ -1,5 +1,6 @@
 python-dotenv==1.1.1
 numpy>=1.26
+audioop-lts; python_version >= "3.13"
 sounddevice==0.5.5
 sherpa-onnx==1.13.2
 websockets==15.0.1

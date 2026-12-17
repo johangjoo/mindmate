@@ -50,7 +50,7 @@ def configure(root: Path, *, kiosk: bool, interactive: bool) -> None:
             print("[invalid] Enter a valid value; Pi server URLs must point to the PC/server.")
 
     require("OPENAI_API_KEY", "OpenAI API key", secret=True)
-    require("MINDMATE_SERVER_URL", "Public API URL (https://api.mindmate.cloud)",
+    require("MINDMATE_SERVER_URL", "Server URL (HTTPS)",
             lambda value: valid_remote_url(value) and urlsplit(value).scheme == 'https')
     require("MINDMATE_USER_ID", "Existing server user ID")
     require("MINDMATE_API_KEY", "Existing user's memory API key", secret=True)
@@ -81,6 +81,8 @@ def configure(root: Path, *, kiosk: bool, interactive: bool) -> None:
     local = root / "settings/assistant_profile.pi.local.json"
     if not local.exists():
         profile = json.loads((root / "settings/assistant_profile.pi.json").read_text(encoding="utf-8"))
+        if profile.get("wake_engine", "sherpa") == "sherpa":
+            profile["wake_model_path"] = "models/icefall-asr-ko-streaming-zipformer-174m"
         local.write_text(json.dumps(profile, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
     (root / "logs").mkdir(exist_ok=True)
     print("[ok] .env and local Pi audio profile ready. Existing settings preserved.")

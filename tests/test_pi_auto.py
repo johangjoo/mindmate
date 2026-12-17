@@ -40,11 +40,14 @@ class Camera:
         self.last_scene_change = 0
         self.controllable = True
         self.hand_enabled = False
+        self.people = None
         self.start = Mock()
         self.close = Mock()
 
     def add(self, at, signature=50):
         self.frames.append(dict(captured_at=at, timestamp=1000+at, jpeg='dGVzdA==', signature=[signature]*64))
+        if self.people is not None:
+            self.frames[-1]['presence'] = dict(people=self.people, ok=True, at=at)
 
     def latest_frame(self):
         return dict(self.frames[-1]) if self.frames else None
@@ -54,6 +57,8 @@ class Camera:
 
 
 class VLM:
+    variant = 'j'
+
     def __init__(self):
         self.calls = []
         self.allowed = True
@@ -103,6 +108,172 @@ class AutoTests(unittest.IsolatedAsyncioTestCase):
             await self.runtime.step()
         await asyncio.sleep(0)
         await self.runtime.step()
+
+    async def configure_v35(self, frequency, score, attention='CASUAL'):
+        await self.runtime.close()
+        self.camera.people = 1
+        self.vlm.variant = 'v3_5'
+        self.vlm.infer = AsyncMock(return_value=dict(
+            valid=True, allowed=attention == 'CASUAL', now='watching television', error=None,
+            prediction=dict(score=score, attention=attention)))
+        self.settings.update(proactive_frequency=frequency)
+        self.runtime = PiProactiveRuntime(self.api, self.camera, self.ui, CONFIG,
+            speak=True, clock=lambda: self.now, scene_client=self.vlm)
+
+    async def test_v35_requires_one_recent_person_before_automatic_collection(self):
+        await self.configure_v35('high', .99)
+        self.now = 5
+        self.camera.add(self.now)
+        for presence in (None, {}, dict(ok=True, people=None, at=5), dict(ok=False, people=1, at=5),
+                         dict(ok=1, people=1, at=5), dict(ok=True, people=True, at=5),
+                         dict(ok=True, people=0, at=5), dict(ok=True, people=2, at=5),
+                         dict(ok=True, people=1, at=2.999), dict(ok=True, people=1, at=5.001),
+                         dict(ok=True, people=1, at=float('nan')), dict(ok=True, people=1, at='5')):
+            with self.subTest(presence=presence):
+                self.camera.frames[-1]['presence'] = presence
+                await self.runtime.step()
+                self.assertFalse(self.runtime.scene.collecting)
+                self.assertIsNone(self.runtime.offer)
+        self.vlm.infer.assert_not_awaited()
+        self.camera.frames[-1]['presence'] = dict(ok=True, people=1, at=3)
+        await self.runtime.step()
+        self.assertTrue(self.runtime.scene.collecting)
+
+    async def test_v35_loss_during_collection_drops_photos_no_inference(self):
+        await self.configure_v35('high', .99)
+        for self.now in (0, 1, 6):
+            self.camera.add(self.now)
+            await self.runtime.step()
+        self.assertEqual(len(self.runtime.scene.frames), 2)
+        self.now = 11
+        self.camera.people = 0
+        self.camera.add(self.now)
+        await self.runtime.step()
+        await asyncio.sleep(0)
+        self.assertEqual(self.runtime.scene.frames, [])
+        self.vlm.infer.assert_not_awaited()
+
+    async def test_v35_empty_manual_test_survives_person_change_without_offer(self):
+        await self.configure_v35('high', .99)
+        self.ui.request = True
+        for self.now in (0, 1, 6, 11):
+            self.camera.people = 0 if self.now <= 1 else 1
+            self.camera.add(self.now)
+            await self.runtime.step()
+        await asyncio.sleep(0)
+        await self.runtime.step()
+        self.vlm.infer.assert_awaited_once()
+        self.assertEqual(self.ui.state['scene_status'], 'complete')
+        self.assertIsNone(self.runtime.take_offer())
+
+    async def test_v35_presence_checked_again_after_handoff_but_not_during_playback(self):
+        await self.configure_v35('high', .99)
+        await self.round()
+        offer = self.runtime.take_offer()
+        self.assertIsNotNone(offer)
+        self.ui.state['mode'] = 'connecting'
+        await self.runtime.step()
+        self.assertTrue(self.camera.hand_enabled)
+        self.assertTrue(await self.runtime.validate(offer))
+        self.camera.people = 2
+        self.camera.add(self.now)
+        self.assertFalse(await self.runtime.validate(offer))
+        self.assertTrue(await self.runtime.validate(offer, playing=True))
+        self.camera.people = 1
+        self.camera.add(self.now)
+        async def pcm(*args, **kwargs):
+            self.camera.people = 0
+            self.camera.add(self.now)
+            yield b'\x01\x00' * 100
+        audio = Mock()
+        await play_reminder(self.runtime, offer, SimpleNamespace(stream_pcm=pcm), audio,
+                            'study', Mock(), AsyncMock())
+        self.api.claim.assert_not_awaited()
+        audio.queue_output_audio.assert_not_called()
+
+    async def test_v35_queued_offer_cannot_be_taken_after_person_leaves(self):
+        await self.configure_v35('high', .99)
+        await self.round()
+        self.assertIsNotNone(self.runtime.offer)
+        self.camera.people = 0
+        self.camera.add(self.now)
+        self.assertIsNone(self.runtime.take_offer())
+
+    async def test_studio_account_rechecks_task_and_person_after_confirming_scene(self):
+        self.ui.studio = True
+        await self.configure_v35('high', .99)
+        await self.round()
+        offer = self.runtime.take_offer()
+        self.assertIsNotNone(offer)
+        self.runtime.pending = None
+        self.ui.state['mode'] = 'connecting'
+        self.now = offer.observed + 24
+        self.camera.last_scene_change = self.now
+        self.camera.add(self.now, signature=160)
+        await self.runtime.step()
+        self.assertTrue(await self.runtime.validate(offer))
+        self.camera.people = 0
+        self.camera.add(self.now)
+        self.assertFalse(await self.runtime.validate(offer))
+        self.assertTrue(await self.runtime.validate(offer, playing=True))
+        self.camera.people = 1
+        self.camera.add(self.now)
+        self.settings['settings_version'] += 1
+        self.assertFalse(await self.runtime.validate(offer))
+        self.settings['settings_version'] -= 1
+        self.tasks.clear()
+        self.assertFalse(await self.runtime.validate(offer))
+        self.assertFalse(await self.runtime.validate(offer, playing=True))
+
+    async def test_studio_departure_at_final_audio_gate_prevents_playback(self):
+        self.ui.studio = True
+        await self.configure_v35('high', .99)
+        await self.round()
+        offer = self.runtime.take_offer()
+        async def outcome(delivery, status, *args):
+            if status == 'playing':
+                self.camera.people = 0
+                self.camera.add(self.now, signature=150)
+        self.api.outcome.side_effect = outcome
+        audio, started, completed = Mock(), Mock(), AsyncMock()
+        hold = await play_reminder(self.runtime, offer, None, audio, 'study', started, completed,
+                                   make_audio=AsyncMock(return_value=('확인했어?', b'aa')))
+        self.assertEqual(hold, '한 명 감지 대기')
+        started.assert_not_called()
+        audio.queue_output_audio.assert_not_called()
+        completed.assert_not_awaited()
+        self.assertEqual(self.api.outcome.call_args.args[1], 'interrupted')
+
+    async def test_v35_single_score_mobile_threshold_and_offer_gates(self):
+        await self.configure_v35('low', .85)
+        await self.round()
+        self.assertEqual(self.ui.state['proactive_method'], 'v3_5')
+        self.assertEqual(self.ui.state['scene_judgement']['threshold'], .85)
+        self.assertIsNotNone(self.runtime.offer)
+        self.vlm.infer.assert_awaited_once()
+        self.settings.update(proactive_frequency='medium', settings_version=2)
+        await self.runtime.refresh()
+        self.assertIsNone(self.runtime.take_offer())
+        await self.runtime.step()
+        self.assertIsNone(self.ui.state['scene_judgement']['score'])
+        self.assertEqual(self.ui.state['scene_judgement']['threshold'], .70)
+        await self.round()
+        self.camera.add(self.now, signature=120)
+        self.assertIsNone(self.runtime.take_offer())
+
+    async def test_v35_low_scores_do_not_accumulate_and_focus_blocks_high_score(self):
+        await self.configure_v35('medium', .69)
+        for _ in range(3):
+            await self.round()
+            self.assertIsNone(self.runtime.offer)
+            self.assertEqual(self.ui.state['scene_judgement']['reason'], '점수 미달')
+        self.vlm.infer.return_value.update(allowed=False, prediction=dict(score=.99, attention='FOCUSED'))
+        await self.round()
+        self.assertIsNone(self.runtime.offer)
+        self.assertEqual(self.ui.state['scene_judgement']['reason'], '집중 중')
+        self.vlm.infer.return_value.update(allowed=True, prediction=dict(score=.7, attention='CASUAL'))
+        await self.round()
+        self.assertIsNotNone(self.runtime.take_offer())
 
     async def test_auto_starts_without_manual_and_counts_rounds_not_frames(self):
         self.ui.state['proactive_frequency'] = 'low'

@@ -19,7 +19,7 @@ from realtime_client import RealtimeClient, RealtimeClientOptions
 from session_prompt import build_instructions
 from spoken_response import add_spoken_tts_instructions
 from tts_client import CosyVoiceTTSClient
-from tools import TOOL_DEFINITIONS, set_default_location, set_memory_server_config
+from tools import session_tools, set_default_location, set_memory_server_config
 from wakeword.factory import create_wakeword_detector
 from ui_bridge import KioskBridge, wait_for_wake
 
@@ -55,11 +55,8 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
     tts_client: CosyVoiceTTSClient | None = None
     if config.output_mode == "cosyvoice_tts":
         tts_client = CosyVoiceTTSClient.from_config(config)
-        health = await tts_client.verify()
-        print(
-            f"[output] cosyvoice_tts -> {config.tts_server_url} "
-            f"(model={health.get('model', 'unknown')})"
-        )
+        await tts_client.verify()
+        print("[output] external TTS ready")
     else:
         print("[output] realtime_audio")
     profile_barge_in_enabled = (
@@ -80,18 +77,8 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
         api_key=config.memory_api_key,
         character_id=current_character_id,
     )
-    set_memory_server_config(
-        base_url=config.memory_server_url,
-        user_id=config.memory_user_id,
-        api_key=config.memory_api_key,
-        character_id=current_character_id,
-    )
-    print(f"[profile] {config.profile_name} ({config.profile_path})")
     if memory_server_client.enabled:
-        print(
-            f"[memory] connecting -> {config.memory_server_url} "
-            f"(user_id={config.memory_user_id}, character={current_character_id})"
-        )
+        print("[memory] connecting")
         if await memory_server_client.verify():
             print("[memory] user verified OK")
         else:
@@ -118,23 +105,20 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
             wake_detector.close()
             raise
 
-    print(
-        f"[idle] waiting for {config.profile.wake_engine}: "
-        f"{', '.join(config.profile.wake_phrases)}"
-    )
+    print("[idle] waiting for wakeword")
 
     try:
         while True:
             notification = None
             if continue_session:
-                print(f"[character] continuing with {current_character_id}")
+                print("[character] continuing")
             else:
                 ui.update(mode="idle")
                 detected_phrase = await wait_for_wake(wake_detector, ui,
                     gesture_factory=lambda: GestureInput.from_env(profile_name=config.profile_name), proactive=proactive)
                 if detected_phrase == '__proactive__':
                     notification, proactive.pending = proactive.pending, None
-                print(f"[wakeword] {detected_phrase}")
+                print("[wakeword] ready")
             continue_session = False
             if requested := ui.take_character_request():
                 ui.activate_character(requested)
@@ -148,13 +132,6 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 api_key=config.memory_api_key,
                 character_id=current_character_id,
             )
-            set_memory_server_config(
-                base_url=config.memory_server_url,
-                user_id=config.memory_user_id,
-                api_key=config.memory_api_key,
-                character_id=current_character_id,
-            )
-
             # 세션 시작 전에 active character memory pack을 가져와 instructions를 동적으로 생성한다.
             context = None
             if memory_server_client.enabled:
@@ -162,8 +139,16 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                     context = await memory_server_client.get_memory_pack()
                     ui.update(notice="" if context else "기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
                 except Exception as exc:
-                    print(f"[memory] memory pack fetch failed, using fallback instructions: {exc}")
+                    print(f"[memory] memory pack fetch failed, using fallback instructions: {type(exc).__name__}")
                     ui.update(notice="기억을 불러오지 못했습니다. 기본 대화로 시작합니다.")
+
+            set_memory_server_config(
+                base_url=config.memory_server_url,
+                user_id=config.memory_user_id,
+                api_key=config.memory_api_key,
+                character_id=current_character_id,
+                search_context=context,
+            )
 
             instructions, user_location = build_instructions(
                 context,
@@ -175,13 +160,11 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 profile_name=config.profile_name,
                 model=config.model,
                 voice=config.profile.voice,
-                user_id=config.memory_user_id,
                 character_id=current_character_id,
-                server_url=config.memory_server_url,
                 instructions=instructions,
             )
             if prompt_log_path:
-                print(f"[prompt] saved -> {prompt_log_path}")
+                print("[prompt] local log saved")
 
             if user_location:
                 set_default_location(user_location)
@@ -200,7 +183,7 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                     vad_silence_duration_ms=config.profile.vad_silence_duration_ms,
                     transcribe_model=config.transcribe_model,
                     reasoning_effort=config.reasoning_effort,
-                    tools=tuple(TOOL_DEFINITIONS),
+                    tools=session_tools(),
                     output_modality=(
                         "text" if config.output_mode == "cosyvoice_tts" else "audio"
                     ),
@@ -237,7 +220,7 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                     await memory_server_client.save_session(transcript, extract=True)
                     print("[memory] session saved and extraction requested")
                 except Exception as exc:
-                    print(f"[memory] session save/extract failed: {exc}")
+                    print(f"[memory] session save/extract failed: {type(exc).__name__}")
                     ui.update(notice="대화 저장 또는 기억 추출을 완료하지 못했습니다. 로그를 확인해 주세요.")
 
             if reason == "switch" and requested_character_id:
@@ -246,7 +229,7 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
                 # Touch switches return an empty string: don't replay private dialogue.
                 pending_text = replay_text if replay_text is not None else turns_to_text(transcript)
                 continue_session = True
-                print(f"[character] switched -> {current_character_id}")
+                print("[character] switched")
                 await asyncio.sleep(0.2)
                 continue
 
@@ -255,10 +238,7 @@ async def _run(config: AppConfig, ui: KioskBridge) -> None:
 
             await asyncio.sleep(0.8)
 
-            print(
-                f"[idle] waiting for {config.profile.wake_engine}: "
-                f"{', '.join(config.profile.wake_phrases)}"
-            )
+            print("[idle] waiting for wakeword")
     finally:
         if proactive is not None:
             await proactive.close()
@@ -278,13 +258,11 @@ def write_realtime_prompt_log(
     profile_name: str,
     model: str,
     voice: str,
-    user_id: str,
     character_id: str,
-    server_url: str,
     instructions: str,
 ) -> Path | None:
-    log_dir_value = os.getenv("MINDMATE_PROMPT_LOG_DIR", "logs/realtime_prompts").strip()
-    if log_dir_value.lower() in {"0", "false", "off", "none", "no"}:
+    log_dir_value = os.getenv("MINDMATE_PROMPT_LOG_DIR", "").strip()
+    if not log_dir_value or log_dir_value.lower() in {"0", "false", "off", "none", "no"}:
         return None
 
     project_root = Path(__file__).resolve().parents[1]
@@ -304,9 +282,7 @@ def write_realtime_prompt_log(
             f"- profile: {profile_name}",
             f"- model: {model}",
             f"- voice: {voice}",
-            f"- user_id: {user_id}",
             f"- character_id: {character_id}",
-            f"- memory_server_url: {server_url}",
             f"- instructions_chars: {len(instructions)}",
             "",
             "## Instructions",

@@ -49,23 +49,46 @@ class FakeCamera(SimulatedGesture):
         self.jpeg=base64.b64encode(buffer.getvalue()).decode()
     def latest_frame(self):
         return dict(captured_at=time.monotonic(),jpeg=self.jpeg)
+    def frames_after(self,since):
+        now=time.monotonic()
+        return [dict(captured_at=since+.01+offset,timestamp=1000+offset,jpeg=self.jpeg)
+                for offset in [i*.2 for i in range(55)] if since+.01+offset<=now]
     def set_hand_enabled(self,enabled):
         self.hand_enabled=enabled
         self.clear()
+
+
+class FakeVLM:
+    async def infer(self,frames):
+        assert [f['timestamp'] for f in frames]==[1000,1005,1010]
+        await asyncio.sleep(.45)
+        return dict(valid=True, allowed=True, generation_s=.31, issues=[],
+                    prediction=dict(attention='CASUAL',now='playing video game',score=.8))
 
 
 class BrowserDesk(Desk):
     async def set_camera_source(self,source,index=0):
         if self.active:
             raise ValueError('Active session')
+        self.scene_trial.reset()
         self.gesture.close()
         self.gesture=FakeCamera() if source=='real' else SimulatedGesture()
         self.camera_source,self.camera_index=source,index
 
 
 desk=BrowserDesk(session_runner=fake_session)
+class FakeLanguages:
+    async def save(self, code, version):
+        assert version == desk.ui.state['language_version']
+        desk.ui.update(response_language=code, language_version=version+1)
+    async def close(self):
+        pass
+
+desk.languages=FakeLanguages()
+desk.ui.update(response_language='ko', language_version=0, language_ready=True)
 desk.save_scenario='waiting'
 desk.config_ready=True
+desk.scene_trial.client_factory=lambda _:FakeVLM()
 desk.record('브라우저 검사','음성 엔진도 모의로 실행 중 · 운영 앱과 구별')
 app=create_app(desk,port=18769,configure=False)
 

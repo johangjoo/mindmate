@@ -1,0 +1,2 @@
+[Service]
+Environment=MINDMATE_COSY_LAZY=1

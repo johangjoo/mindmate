@@ -1,15 +1,25 @@
 # 문서 목차
 
-저장소에 포함한 실행·구조 문서와 확인한 외부 연구 자료를 연결합니다. 과거 로컬 발표 파일·개인 실험 출력·설치물 경로는 목록에 포함하지 않습니다. 현재 구현은 코드와 최신 기준 문서를 우선하며 과거 측정치를 현행 성능으로 옮기지 않습니다.
+모바일 통합 소스는 [main](https://github.com/johangjoo/mindmate/tree/main/mobile), 개발 경위는 [JHJ](https://github.com/johangjoo/mindmate/tree/JHJ)에서 확인한다.
+
+- [전체 시스템 구조](01_전체시스템구조.md)
+- [JHJ 개발 및 통합 작업](02_직접개발기능.md)
+- [팀원별 원본과 변경 내역](03_팀원코드활용및변경내역.md)
+- [기억과 일정](04_기억시스템.md)
+- [음성 대화와 개인 목소리](05_음성대화및개인목소리.md)
+- [먼저 말하기와 상황 판단](06_선제발화및상황판단.md)
+- [Raspberry Pi 전용 앱](07_라즈베리파이통합.md)
+- [모바일 앱과 계정 연동](08_모바일앱연동.md)
+- [검증 결과 및 한계](09_검증결과및한계.md)
 
 ## 실행과 구조
 
 | 문서 | 확인할 내용 |
 |---|---|
-| [프로젝트 README](../README.md) | 기능의 필요성, 장치별 역할, 모델·음성 선택, 실행 경계 |
+| [프로젝트 README](../README.md) | 기기별 역할, 설치 순서와 실행 경로 |
 | [현재 상태](../HANDOFF.md) | 적용 범위, 검증 항목과 남은 실사용 확인 |
 | [서버 안내](../server/README.md) | 인증·API·DB 준비와 마이그레이션 |
-| [최신 노트북 앱](../notebook/README.md) | 독립 실행 루트, Realtime/Live 선택, VLM worker |
+| [최신 노트북 앱](../notebook/README.md) | 일반·촬영·시험 앱과 VLM 워커 |
 | [루트 PC 시험 앱](../pc_test_app/README.md) | 루트 코드의 PC 시험 경로 |
 | [Raspberry Pi](../raspberry_pi/README.md) | 장치 준비, 설정, 실행·업데이트 |
 | [Pi 화면](../raspberry_pi/kiosk/README.md) | 터치 화면과 실행 구성 |

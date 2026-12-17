@@ -13,25 +13,15 @@
   "output_device": "default",
   "wake_engine": "sherpa",
   "wake_phrases": [
-    "진석",
-    "진석아",
-    "진서가",
-    "진스기",
-    "진스가",
-    "진소가",
-    "진석이",
-    "윤진석",
-    "진수기",
-    "진숙이",
-    "진수가",
-    "진숙아"
+    "마인드메이트야",
+    "마인드메이트"
   ],
   "wake_aliases": [
-    "진석"
+    "마인드메이트"
   ],
   "wake_builtin_keywords": [],
   "wake_keyword_paths": [],
-  "wake_model_path": "models/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
+  "wake_model_path": "models/icefall-asr-ko-streaming-zipformer-174m",
   "wake_sensitivity": 1.0,
   "wake_debounce_seconds": 0.8,
   "awake_idle_seconds": 30,

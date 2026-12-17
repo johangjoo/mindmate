@@ -2,9 +2,11 @@ from pathlib import Path
 import asyncio
 import copy
 import json
+import os
 import sys
 import threading
 import unittest
+from unittest.mock import patch
 from types import SimpleNamespace
 
 import httpx
@@ -12,6 +14,7 @@ import httpx
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'src'))
 from pi_scene import PiBenchmarkClient, PiSceneAnalysis, validate_response
 from proactive.pi_judgement import JHJPolicy
+from proactive.ysi_score import V35_PROMPT_ID, V35_PROMPT_SHA256, V35_YSI_REF
 
 
 CONFIG = SimpleNamespace(memory_server_url='https://example.invalid', memory_user_id='user/name',
@@ -54,6 +57,8 @@ class Camera:
 
 
 class Client:
+    variant = 'j'
+
     def __init__(self):
         self.calls = []
         self.release = asyncio.Event()
@@ -100,6 +105,34 @@ class PolicyTests(unittest.TestCase):
 
 
 class TransportTests(unittest.IsolatedAsyncioTestCase):
+    async def test_default_v35_validates_actual_prompt_and_rejects_relabelled_score(self):
+        prediction = dict(past='holding controller', now='playing game', intent='CONTINUING_ACTIVITY',
+                          attention='CASUAL', decision='ASK_PERMISSION', reason='controller in hands', score=.8)
+        override = {}
+        def handler(request):
+            body = json.loads(request.content)
+            self.assertEqual(body['variant'], 'v3_5')
+            self.assertEqual([f['timestamp'] for f in body['frames']], [1001, 1006, 1011])
+            result = response(body['request_id'])
+            result.update(variant='v3_5', ysi_ref=V35_YSI_REF, prompt_sha256=V35_PROMPT_SHA256,
+                          prediction=prediction, raw=json.dumps(prediction), raw_decision=prediction['decision'],
+                          now=prediction['now'], score=.8, issues=[])
+            result['config'].update(prompt_id=V35_PROMPT_ID, max_new_tokens=160, language='en')
+            result.update(override)
+            return httpx.Response(200, json=result)
+        factory = lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler), **kw)
+        with patch.dict(os.environ):
+            os.environ.pop('MINDMATE_PI_SCENE_VARIANT', None)
+            client = PiBenchmarkClient(CONFIG, client_factory=factory)
+            os.environ['MINDMATE_PI_SCENE_VARIANT'] = 'j'
+            self.assertEqual(PiBenchmarkClient(CONFIG).variant, 'j')
+        result = await client.infer(frames())
+        self.assertEqual(result['prediction'], prediction)
+        for key, value in [('variant','v3'), ('score',.99), ('prompt_sha256','b'*64), ('ysi_ref','old')]:
+            override = {key:value}
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                await client.infer(frames())
+
     async def test_authenticated_public_route_and_fixed_j(self):
         seen = []
         def handler(request):
@@ -111,7 +144,7 @@ class TransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertIn('/users/user%2Fname/inference/vlm/v1/benchmark', str(request.url))
             return httpx.Response(200, json=response(body['request_id']))
         factory = lambda **kw: httpx.AsyncClient(transport=httpx.MockTransport(handler), **kw)
-        client = PiBenchmarkClient(CONFIG, client_factory=factory)
+        client = PiBenchmarkClient(CONFIG, variant='j', client_factory=factory)
         self.assertTrue((await client.infer(frames()))['allowed'])
         self.assertEqual(len(seen), 1)
 

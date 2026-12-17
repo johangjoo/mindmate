@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import struct
+import shutil
 import subprocess
 import wave
 
@@ -75,7 +76,7 @@ def detected_language(path):
 class LocalTranscriber:
     def __init__(self, *, ffmpeg=None, whisper=None, model=None, runner=subprocess.run):
         project = Path(__file__).resolve().parents[1]
-        self.ffmpeg = str(ffmpeg or os.getenv('MINDMATE_VOICE_FFMPEG', 'C:/ffmpeg/bin/ffmpeg.exe'))
+        self.ffmpeg = str(ffmpeg or os.getenv('MINDMATE_VOICE_FFMPEG') or shutil.which('ffmpeg') or '')
         self.whisper = str(whisper or os.getenv('MINDMATE_VOICE_WHISPER', str(project / 'tools/whisper.cpp/build/bin/Release/whisper-cli.exe')))
         self.model = str(model or os.getenv('MINDMATE_VOICE_WHISPER_MODEL', str(project / 'tools/whisper.cpp/ggml-small.bin')))
         self.runner = runner

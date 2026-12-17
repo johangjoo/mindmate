@@ -11,8 +11,8 @@
 
 2. 한국어 스트리밍 모델 다운로드 (int8, 약 126 MB):
    https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-korean-2024-06-16.tar.bz2
-   → 압축 해제 후 C:/Mindmate/models/ 폴더에 저장
-   → 결과 경로: C:/Mindmate/models/sherpa-onnx-streaming-zipformer-korean-2024-06-16/
+   → 압축 해제 후 C:/path/to/mindmate/models/ 폴더에 저장
+   → 결과 경로: C:/path/to/mindmate/models/sherpa-onnx-streaming-zipformer-korean-2024-06-16/
 
 3. 실행:
    python tools/test_sherpa_wakeword.py
@@ -56,7 +56,7 @@ def check_model() -> None:
   https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-korean-2024-06-16.tar.bz2
 
   Windows PowerShell 다운로드 명령:
-    cd C:\\Mindmate\\models
+    cd C:\\path\\to\\mindmate\\models
     Invoke-WebRequest -Uri "https://github.com/k2-fsa/sherpa-onnx/releases/download/asr-models/sherpa-onnx-streaming-zipformer-korean-2024-06-16.tar.bz2" -OutFile model.tar.bz2
     tar -xf model.tar.bz2
 """)
@@ -257,8 +257,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--wakeword", "-w",
-        default="진석,진서가,진석아,진스기,진스가,진소가,진석이,윤진석,진수기,진숙이,진수가,진숙아",
-        help="감지할 웨이크워드. 쉼표로 여러 개 지정 가능 (기본: 진석,진서가)",
+        default="마인드메이트야,마인드메이트",
+        help="감지할 웨이크워드. 쉼표로 여러 개 지정 가능 (기본값 마인드메이트야, 마인드메이트)",
     )
     parser.add_argument(
         "--threshold", "-t",

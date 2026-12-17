@@ -10,7 +10,7 @@ import time
 import unittest
 import wave
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import httpx
 from fastapi import FastAPI, Header, HTTPException
@@ -19,7 +19,7 @@ from server.inference_api import create_router
 from server.voice_profiles import VoiceProfileError
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]/'src'))
-from tts_client import CosyVoiceTTSClient
+from tts_client import CosyVoiceTTSClient, TTSModelMismatchError
 
 
 class PublicInferenceTests(unittest.TestCase):
@@ -27,7 +27,7 @@ class PublicInferenceTests(unittest.TestCase):
         self.temp = tempfile.TemporaryDirectory()
         token = Path(self.temp.name)/'token'
         token.write_text('internal-secret-'*3)
-        self.env = patch.dict(os.environ, {'MINDMATE_INFERENCE_USERS':'alice',
+        self.env = patch.dict(os.environ, {'MINDMATE_INFERENCE_USERS':'alice', 'MINDMATE_VLM_MODE':'local',
                           'MINDMATE_INTERNAL_VLM_TOKEN_FILE':str(token)})
         self.env.start()
         self.calls = []
@@ -46,12 +46,22 @@ class PublicInferenceTests(unittest.TestCase):
             if getattr(self, 'backend_status', 200) != 200:
                 return httpx.Response(self.backend_status, text='private backend detail')
             if request.url.path == '/health':
-                return httpx.Response(200, json={'status':'ready','model_dir':'private-path','sample_rate':24000})
+                health = {'status':'ready','model_dir':'private-path','sample_rate':24000}
+                if request.url.port == 18786:
+                    health.update(model='qwen-1.7b', loaded_model=getattr(self, 'loaded_model', 'qwen-1.7b'),
+                                  warmed=True)
+                return httpx.Response(200, json=health)
             if request.url.path == '/v1/tts':
                 headers = {'X-Sample-Rate':'24000'}
                 if request.url.port == 18786:
                     body = json.loads(request.content)
                     headers['X-TTS-Model'] = getattr(self, 'reported_model', body['tts_model'])
+                    engine = getattr(self, 'reported_engine', 'qwen-1.7b')
+                    if engine is not None:
+                        headers['X-TTS-Engine'] = engine
+                    actual = getattr(self, 'reported_language', body.get('response_language', 'ko'))
+                    if actual is not None:
+                        headers['X-Response-Language'] = actual
                     if 'voice_reference' in body:
                         ref = body['voice_reference']
                         headers['X-Voice-ID'] = getattr(self, 'reported_voice', ref['voice_id'])
@@ -111,10 +121,11 @@ class PublicInferenceTests(unittest.TestCase):
         self.assertEqual(len(self.calls), 1)
 
     def test_registered_voice_health_uses_same_ownership_and_qwen_backend(self):
-        query = {'custom_voice_id': 'b'*32, 'custom_voice_revision': 2, 'tts_model': 'qwen-1.7b'}
+        query = {'custom_voice_id': 'b'*32, 'custom_voice_revision': 2, 'tts_model': 'voxcpm2'}
         r = self.c.get('/users/bob/inference/tts/health', params=query, headers={'X-API-Key': 'key-bob'})
         self.assertEqual(r.status_code, 200)
         self.assertEqual(self.calls[-1].url.port, 18786)
+        self.assertEqual(r.json()['loaded_model'], 'qwen-1.7b')
         self.assertNotIn('model_dir', r.json())
         self.assertEqual(self.c.get('/users/alice/inference/tts/health', params=query,
                                     headers=self.headers).status_code, 404)
@@ -189,6 +200,9 @@ class PublicInferenceTests(unittest.TestCase):
         self.assertEqual(r.headers['cache-control'], 'private, no-store')
         self.assertEqual(r.headers['x-voice-id'], voice_id)
         self.assertEqual(r.headers['x-voice-revision'], '2')
+        # Existing Android and web relays validate this legacy model ID.
+        self.assertEqual(r.headers['x-tts-model'], 'qwen-1.7b')
+        self.assertEqual(r.headers['x-tts-engine'], 'qwen-1.7b')
         with wave.open(io.BytesIO(r.content)) as frames:
             self.assertEqual((frames.getnchannels(), frames.getsampwidth(), frames.getframerate()), (1, 2, 24000))
             self.assertEqual(frames.readframes(frames.getnframes()), b'\x01\x00'*240)
@@ -271,6 +285,9 @@ class PublicInferenceTests(unittest.TestCase):
         self.reported_voice = 'c'*32
         self.assertEqual(preview().status_code, 502)
         del self.reported_voice
+        self.reported_engine = 'voxcpm2'
+        self.assertEqual(preview().status_code, 502)
+        del self.reported_engine
         self.backend_status = 503
         self.assertEqual(preview().status_code, 503)
         self.backend_status = 200
@@ -314,14 +331,59 @@ class PublicInferenceTests(unittest.TestCase):
         self.assertFalse(self.calls)
 
     def test_switch_model_on_existing_endpoint(self):
-        for key in ('qwen-0.6b', 'qwen-1.7b', 'cosyvoice'):
+        for key in ('voxcpm2', 'qwen-0.6b', 'qwen-1.7b', 'cosyvoice'):
             r = self.c.post(self.base+'/tts/v1/tts', headers=self.headers,
                             json={'text':'안녕하세요.', 'character_id':'cooking', 'tts_model':key})
             self.assertEqual((r.status_code,r.headers.get('x-tts-model')), (200,key))
             request = self.calls[-1]
             self.assertEqual(request.url.port, 18766 if key == 'cosyvoice' else 18786)
+            if key != 'cosyvoice':
+                self.assertEqual(json.loads(request.content)['tts_model'], 'qwen-1.7b')
+                self.assertEqual(r.headers['x-tts-engine'], 'qwen-1.7b')
+            else:
+                self.assertNotIn('tts_model', json.loads(request.content))
             self.assertEqual(json.loads(request.content)['character_id'], 'cooking')
             self.assertNotIn('x-api-key', request.headers)
+
+    def test_language_is_scoped_to_each_utterance_and_preserves_registered_voice(self):
+        path = '/users/bob/inference/tts/v1/tts'
+        headers = {'X-API-Key': 'key-bob'}
+        for model in ('voxcpm2', 'qwen-0.6b', 'qwen-1.7b'):
+            for code in ('ja', 'zh', 'en', 'auto', 'ko'):
+                with self.subTest(model=model, code=code):
+                    req = {'text': 'こんにちは', 'tts_model': model, 'response_language': code,
+                           'custom_voice_id': 'b'*32, 'custom_voice_revision': 2,
+                           'ref_text': 'untrusted', 'detected_language': 'untrusted'}
+                    r = self.c.post(path, headers=headers, json=req)
+                    self.assertEqual(r.status_code, 200)
+                    self.assertEqual(r.headers['X-TTS-Model'], model)
+                    self.assertEqual(r.headers['X-TTS-Engine'], 'qwen-1.7b')
+                    self.assertEqual(r.headers['X-Response-Language'], code)
+                    body = json.loads(self.calls[-1].content)
+                    self.assertEqual(body['tts_model'], 'qwen-1.7b')
+                    self.assertEqual(body.get('response_language', 'ko'), code)
+                    self.assertNotIn('ref_text', body)
+                    self.assertNotIn('detected_language', body)
+                    self.assertEqual(body['voice_reference'], {
+                        'owner_key': hashlib.sha256(b'bob').hexdigest(), 'voice_id': 'b'*32, 'revision': 2})
+                    self.assertEqual(body['text'], req['text'])
+
+    def test_invalid_and_unconfirmed_language_rejected_without_korean_fallback(self):
+        path = self.base+'/tts/v1/tts'
+        valid = {'text': 'こんにちは', 'tts_model': 'qwen-1.7b', 'response_language': 'ja'}
+        for bad in (None, [], {}, True, 'JA', 'Japanese', 'fr', ''):
+            self.assertEqual(self.c.post(path, headers=self.headers,
+                                         json=dict(valid, response_language=bad)).status_code, 422)
+        self.assertEqual(self.c.post(path, headers=self.headers,
+                                     json=dict(valid, tts_model='cosyvoice')).status_code, 422)
+        self.assertFalse(self.calls)
+        for bad in (None, 'ko', 'zh', 'auto', 'ja, en'):
+            self.reported_language = bad
+            self.assertEqual(self.c.post(path, headers=self.headers, json=valid).status_code, 502)
+        self.reported_language = 'ja'
+        self.assertEqual(self.c.post(path, headers=self.headers,
+                                     json=dict(valid, response_language='ko')).status_code, 502)
+        self.assertEqual(self.c.post(path, headers=self.headers, json=valid).status_code, 200)
 
     def test_unknown_model_and_unconfirmed_qwen_are_rejected(self):
         url = self.base+'/tts/v1/tts'
@@ -329,7 +391,25 @@ class PublicInferenceTests(unittest.TestCase):
         self.assertFalse(self.calls)
         self.reported_model = 'cosyvoice'
         self.assertEqual(self.c.post(url, headers=self.headers, json={'text':'test','tts_model':'qwen-0.6b'}).status_code,502)
-        self.assertEqual(self.c.post(url, headers=self.headers, json={'text':'test'}).headers['x-tts-model'],'cosyvoice')
+        self.assertEqual(self.c.post(url, headers=self.headers, json={'text':'test'}).status_code, 502)
+        del self.reported_model
+        for wrong in ('voxcpm2', 'qwen-0.6b', None):
+            self.reported_engine = wrong
+            self.assertEqual(self.c.post(url, headers=self.headers, json={'text':'test'}).status_code, 502)
+        del self.reported_engine
+        response = self.c.post(url, headers=self.headers, json={'text':'test'})
+        self.assertEqual(response.headers['x-tts-model'], 'qwen-1.7b')
+        self.assertEqual(response.headers['x-tts-engine'], 'qwen-1.7b')
+        self.assertEqual(json.loads(self.calls[-1].content)['tts_model'], 'qwen-1.7b')
+
+    def test_health_uses_selected_backend(self):
+        for params, port in (({}, 18786), ({'tts_model':'qwen-1.7b'}, 18786), ({'tts_model':'voxcpm2'}, 18786),
+                             ({'tts_model':'qwen-0.6b'}, 18786), ({'tts_model':'cosyvoice'}, 18766)):
+            r = self.c.get(self.base + '/tts/health', params=params, headers=self.headers)
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(self.calls[-1].url.port, port)
+        self.loaded_model = 'voxcpm2'
+        self.assertEqual(self.c.get(self.base + '/tts/health', headers=self.headers).status_code, 503)
 
     def test_failure_is_sanitized_and_retry_possible(self):
         self.fail=True
@@ -385,6 +465,46 @@ class PublicInferenceTests(unittest.TestCase):
                     dict(data, url='http://untrusted'), dict(data, variant='legacy_unknown')):
             self.assertEqual(self.c.post(route, headers=self.headers, json=bad).status_code, 422)
         self.assertEqual(len(self.calls), 1)
+
+
+class LanguageClientTests(unittest.IsolatedAsyncioTestCase):
+    async def test_utterance_preserves_pinned_voice_and_language_and_legacy_shape(self):
+        base = CosyVoiceTTSClient('https://example.invalid/tts', api_key='test-key', tts_model='qwen-1.7b',
+                                  custom_voice_id='b'*32, custom_voice_revision=2)
+        for code in ('ja', 'en', 'zh', 'auto', 'ko'):
+            client = base.with_response_language(code)
+            self.assertEqual(base.response_language, 'ko')
+            response = Mock()
+            response.headers = {'X-TTS-Model': base.tts_model, 'X-Sample-Rate': '24000',
+                                'X-Voice-ID': 'b'*32, 'X-Voice-Revision': '2'}
+            if code != 'ko':
+                response.headers['X-Response-Language'] = code
+            response.read.side_effect = [b'x', b'']
+            with patch('tts_client.urlopen', return_value=response) as mock:
+                self.assertEqual([b async for b in client.stream_pcm('テスト')], [b'x'])
+                data = json.loads(mock.call_args.args[0].data)
+                self.assertEqual(data.get('response_language', 'ko'), code)
+                self.assertEqual((data['custom_voice_id'], data['custom_voice_revision']), ('b'*32, 2))
+                if code == 'ko':
+                    self.assertNotIn('response_language', data)
+        default = CosyVoiceTTSClient('http://localhost:18766')
+        self.assertIs(default.with_response_language('ja'), default)
+        for invalid in ('jp', 'invalid', [], {}, None, False):
+            with self.assertRaises(ValueError):
+                base.with_response_language(invalid)
+
+    async def test_client_checks_language_before_first_audio_byte(self):
+        pinned = CosyVoiceTTSClient('https://example.invalid/tts', tts_model='qwen-0.6b').with_response_language('ja')
+        for actual in (None, 'ko', 'zw', 'en'):
+            response = Mock()
+            response.headers = {'X-TTS-Model': pinned.tts_model, 'X-Sample-Rate': '24000'}
+            if actual is not None:
+                response.headers['X-Response-Language'] = actual
+            with patch('tts_client.urlopen', return_value=response):
+                with self.assertRaises(TTSModelMismatchError):
+                    await anext(pinned.stream_pcm('テスト'))
+            response.read.assert_not_called()
+            response.close.assert_called_once()
 
 
 if __name__ == '__main__':

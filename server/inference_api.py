@@ -22,6 +22,12 @@ from server.voice_previews import PreviewClips
 PREVIEW_TEXT = '안녕하세요. 제 목소리를 들어 보세요.'
 MAX_PREVIEW_AUDIO_BYTES = 24000 * 2 * 30
 PREVIEW_TIMEOUT_SECONDS = 90
+CLONE_ENGINE = 'qwen-1.7b'
+CLONE_URL = 'http://127.0.0.1:18786'
+# Preserve previously registered voice IDs. Only the selected engine is
+# sent to the private backend, even when a client requests a legacy ID.
+CLONE_MODEL_IDS = (CLONE_ENGINE, 'qwen-0.6b', 'voxcpm2')
+TTS_MODEL_IDS = ('cosyvoice', *CLONE_MODEL_IDS)
 
 
 def create_router(require_api_key, *, transport=None, worker=None, voice_service=None):
@@ -56,7 +62,7 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
             raise HTTPException(403, 'Inference access not enabled for this account')
 
     async def reference_for(user_id, voice_id, revision, model, *, current_only=False):
-        if (model not in ('qwen-0.6b', 'qwen-1.7b') or not isinstance(voice_id, str)
+        if (model not in CLONE_MODEL_IDS or not isinstance(voice_id, str)
                 or type(revision) is not int or revision < 1):
             raise HTTPException(422, 'Invalid custom voice selection')
         if voice_service is None:
@@ -106,7 +112,7 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
 
     @router.get('/{kind}/health', dependencies=[Depends(require_api_key)])
     async def health(kind: str, user_id: str, custom_voice_id: str | None = None,
-                     custom_voice_revision: int | None = None, tts_model: str = 'cosyvoice'):
+                     custom_voice_revision: int | None = None, tts_model: str = CLONE_ENGINE):
         if kind not in locks:
             raise HTTPException(404)
         custom = custom_voice_id is not None or custom_voice_revision is not None
@@ -121,13 +127,19 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
             if not state.get('connected'):
                 raise HTTPException(503, 'Vision worker offline; start notebook server')
             return {k: state[k] for k in ('status', 'busy', 'backend', 'connected')}
-        url, headers = ('http://127.0.0.1:18786', {}) if custom else upstream(kind)
+        if kind == 'tts' and tts_model not in TTS_MODEL_IDS:
+            raise HTTPException(422, 'Unknown voice model')
+        cloning = kind == 'tts' and tts_model in CLONE_MODEL_IDS
+        url, headers = (CLONE_URL, {}) if cloning else upstream(kind)
         try:
             async with client() as c:
                 response = await c.get(url+'/health', headers=headers, timeout=5)
                 check_status(response)
                 data = response.json()
-                keys = ('status', 'model', 'model_source', 'sample_rate', 'characters', 'busy')
+                if cloning and (not isinstance(data, dict) or data.get('loaded_model') != CLONE_ENGINE):
+                    raise HTTPException(503, 'Voice engine unavailable')
+                keys = ('status', 'model', 'model_source', 'sample_rate', 'characters', 'busy',
+                        'warmed', 'loaded_model', 'secondary_model', 'loaded')
                 return {k: data[k] for k in keys if k in data}
         except (httpx.HTTPError, ValueError):
             raise HTTPException(503, 'Inference backend unavailable')
@@ -155,7 +167,7 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
         async def disconnected():
             while (await request.receive())['type'] != 'http.disconnect':
                 pass
-        task = asyncio.create_task(synthesize(user_id, {'text': PREVIEW_TEXT, 'tts_model': 'qwen-1.7b',
+        task = asyncio.create_task(synthesize(user_id, {'text': PREVIEW_TEXT, 'tts_model': CLONE_ENGINE,
                                       'custom_voice_id': voice_id, 'custom_voice_revision': revision}, preview=True))
         disconnect = asyncio.create_task(disconnected())
         try:
@@ -180,7 +192,7 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
         if clip is None:
             raise missing
         try:
-            await reference_for(user_id, clip.voice_id, clip.revision, 'qwen-1.7b', current_only=True)
+            await reference_for(user_id, clip.voice_id, clip.revision, CLONE_ENGINE, current_only=True)
         except HTTPException:
             previews.discard(handle)
             raise missing from None
@@ -188,14 +200,17 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
             raise missing
         return Response(clip.wav, media_type='audio/wav', headers={'Cache-Control': 'private, no-store',
                         'X-Voice-ID': clip.voice_id, 'X-Voice-Revision': str(clip.revision),
-                        'X-TTS-Model': 'qwen-1.7b', 'X-Sample-Rate': '24000'})
+                        'X-TTS-Model': CLONE_ENGINE, 'X-TTS-Engine': CLONE_ENGINE, 'X-Sample-Rate': '24000'})
 
     async def synthesize(user_id, data, *, preview=False):
         text = data.get('text')
         character = data.get('character_id', 'study')
-        model = data.get('tts_model', 'cosyvoice')
-        if model not in ('cosyvoice', 'qwen-0.6b', 'qwen-1.7b'):
+        model = data.get('tts_model', CLONE_ENGINE)
+        if model not in TTS_MODEL_IDS:
             raise HTTPException(422, 'Unknown voice model')
+        language = data.get('response_language', 'ko')
+        if language not in ('ko', 'ja', 'en', 'zh', 'auto') or (model == 'cosyvoice' and language != 'ko'):
+            raise HTTPException(422, 'Unsupported response language')
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 2000 or character not in ('study', 'cooking'):
             raise HTTPException(422, 'Invalid text or character')
         custom = 'custom_voice_id' in data or 'custom_voice_revision' in data
@@ -209,8 +224,10 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
         if model == 'cosyvoice':
             url, headers = upstream('tts')
         else:
-            url, headers = 'http://127.0.0.1:18786', {}
-            body['tts_model'] = model
+            url, headers = CLONE_URL, {}
+            body['tts_model'] = CLONE_ENGINE
+            if language != 'ko':
+                body['response_language'] = language
         if reference is not None:
             body['voice_reference'] = reference
         lock = locks['tts']
@@ -225,8 +242,11 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
             if reference is not None and response.status_code in (404, 409):
                 raise HTTPException(response.status_code, 'Registered voice unavailable; refresh selection')
             check_status(response)
-            if model != 'cosyvoice' and response.headers.get('X-TTS-Model') != model:
+            if model != 'cosyvoice' and (response.headers.get('X-TTS-Model') != CLONE_ENGINE
+                                        or response.headers.get('X-TTS-Engine') != CLONE_ENGINE):
                 raise HTTPException(502, 'Unexpected voice model')
+            if model != 'cosyvoice' and response.headers.get('X-Response-Language') != language:
+                raise HTTPException(502, 'Unexpected response language')
             if reference is not None and (response.headers.get('X-Voice-ID') != reference['voice_id']
                     or response.headers.get('X-Voice-Revision') != str(reference['revision'])):
                 raise HTTPException(502, 'Unexpected registered voice')
@@ -264,6 +284,9 @@ def create_router(require_api_key, *, transport=None, worker=None, voice_service
                 await cleanup()
         response_headers = {'X-Sample-Rate': '24000', 'X-TTS-Model': model,
                             'Cache-Control': 'no-store', 'X-Accel-Buffering': 'no'}
+        if model != 'cosyvoice':
+            response_headers['X-TTS-Engine'] = CLONE_ENGINE
+            response_headers['X-Response-Language'] = language
         if reference is not None:
             response_headers.update({'X-Voice-ID': reference['voice_id'],
                                      'X-Voice-Revision': str(reference['revision'])})

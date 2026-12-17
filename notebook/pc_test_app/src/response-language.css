@@ -1,0 +1,5 @@
+.language-controls{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:8px;margin-top:7px}
+.settings .language-controls select{margin-top:0;min-width:0}
+.language-controls button{border:1px solid var(--line);border-radius:8px;padding:8px 14px;color:var(--green);background:var(--soft);font-size:12px;font-weight:600}
+.language-controls button:enabled:hover{border-color:var(--green)}
+.response-language p{font-size:11px;color:#506258;line-height:1.6;word-break:keep-all;overflow-wrap:anywhere;margin:6px 0 0}

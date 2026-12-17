@@ -53,7 +53,7 @@ fi
 "$ROOT/.venv-pi/bin/python" -m pip install -r "$ROOT/raspberry_pi/requirements-pi.txt"
 
 echo "[5/6] Downloading Korean sherpa-onnx wakeword model if missing"
-"$ROOT/.venv-pi/bin/python" "$ROOT/tools/download_korean_model.py"
+"$ROOT/.venv-pi/bin/python" "$ROOT/tools/download_korean_model.py" --model pi
 
 echo "[6/6] Preparing .env"
 if [ ! -f "$ROOT/.env" ]; then

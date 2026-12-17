@@ -116,11 +116,38 @@ class ValidationTests(unittest.TestCase):
         self.assertIs(session["store"], False)
         backend = session["delegation"]["responses"]
         self.assertEqual(backend["model"], "gpt-6-luna")
-        self.assertEqual(backend["reasoning"], {"effort": "low"})
-        self.assertEqual(len(backend["tools"]), 9)
+        self.assertEqual(backend["reasoning"], {"effort": "medium"})
+        self.assertEqual(len(backend["tools"]), 10)
+        self.assertIn("search_web", {tool["name"] for tool in backend["tools"]})
         self.assertTrue(all(tool["type"] == "function" and tool["strict"] is False for tool in backend["tools"]))
         backend["tools"][0]["parameters"]["properties"]["injected"] = {}
         self.assertEqual(TOOL_DEFINITIONS, before)
+
+    def test_legacy_low_medium_and_omitted_reasoning_all_forward_medium(self):
+        for backend in [{}, {"reasoning": {"effort": "low"}},
+                        {"reasoning": {"effort": "medium"}}]:
+            with self.subTest(backend=backend):
+                event = {"type": "session.start", "session": {
+                    "delegation": {"responses": deepcopy(backend)}}}
+                before = deepcopy(event)
+                result = live.validate_start(event)["session"]["delegation"]["responses"]
+                self.assertEqual(result["reasoning"], {"effort": "medium"})
+                self.assertEqual(event, before)
+
+    def test_other_reasoning_and_extra_options_are_rejected(self):
+        for reasoning in [{"effort": "high"}, {"effort": "none"}, {"effort": "minimal"},
+                          {"effort": "medium", "summary": "auto"}, {}, None, "medium", [],
+                          {"effort": ["medium"]}, {"effort": True}]:
+            with self.subTest(reasoning=reasoning), self.assertRaises(live.InvalidEvent):
+                live.validate_start({"type": "session.start", "session": {
+                    "delegation": {"responses": {"reasoning": reasoning}}}})
+
+    def test_clients_cannot_supply_builtin_or_function_search_tools(self):
+        for tools in [[{"type": "web_search"}], [{"type": "web_search_preview"}],
+                      [tool for tool in TOOL_DEFINITIONS if tool["name"] == "search_web"]]:
+            with self.subTest(tools=tools), self.assertRaises(live.InvalidEvent):
+                live.validate_start({"type": "session.start", "session": {
+                    "delegation": {"responses": {"tools": tools}}}})
 
     def test_startup_text_history_preserves_memory_and_assistant_text(self):
         history = [{"type": "message", "role": role, "content": [{"type": kind, "text": "기억 및 이전 발화"}]}
@@ -145,7 +172,7 @@ class ValidationTests(unittest.TestCase):
                 self.assertIs(start["store"], False)
                 backend = start["delegation"]["responses"]
                 self.assertEqual(backend["model"], "gpt-6-luna")
-                self.assertEqual(backend["reasoning"], {"effort": "low"})
+                self.assertEqual(backend["reasoning"], {"effort": "medium"})
                 self.assertEqual(backend["tool_choice"], "auto")
                 self.assertEqual(backend["tools"], [dict(tool, strict=False) for tool in TOOL_DEFINITIONS])
         resolver.assert_not_called()
@@ -230,6 +257,8 @@ class ValidationTests(unittest.TestCase):
             {"type": "session.update", "session": {"model": "other"}},
             {"type": "session.update", "session": {"delegation": {"type": "client"}}},
             {"type": "session.update", "session": {"delegation": {"responses": {"tools": [{"type": "mcp"}]}}}},
+            {"type": "session.update", "session": {"delegation": {"responses": {"tools": [{"type": "web_search"}]}}}},
+            {"type": "session.update", "session": {"delegation": {"responses": {"reasoning": {"effort": "high"}}}}},
             {"type": "session.update", "session": {"delegation": {"responses": {"model": "other"}}}},
             {"type": "response.cancel"},
             {"type": "session.start", "session": {}},
@@ -640,6 +669,28 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         await self.finish(client, task)
         self.assertIn(result, self.provider.sent)
         self.assertIn(typed, self.provider.sent)
+        self.assertFalse(any(event["type"] == "error" for event in client.sent))
+
+    async def test_legacy_client_can_relay_server_owned_search_result_with_medium(self):
+        client, task = self.launch(start={"type": "session.start", "session": {
+            "delegation": {"responses": {"reasoning": {"effort": "low"}}}}})
+        await client.next("session.started")
+        backend = self.provider.sent[0]["session"]["delegation"]["responses"]
+        self.assertEqual(backend["reasoning"], {"effort": "medium"})
+        self.assertIn("search_web", {tool["name"] for tool in backend["tools"]})
+        self.provider.emit({"type": "response.event", "event": {
+            "type": "response.output_item.done", "item": {
+                "type": "function_call", "name": "search_web", "call_id": "search_1",
+                "arguments": '{"query": "Raspberry Pi display"}'}}})
+        await client.next("response.event")
+        result = {"type": "response.item.create", "item": {
+            "type": "function_call_output", "call_id": "search_1",
+            "output": json.dumps({"ok": True, "answer": "Synthetic search answer",
+                                  "sources": [{"url": "https://example.invalid/source"}]})}}
+        client.send(result)
+        client.send({"type": "response.create"})
+        await self.finish(client, task)
+        self.assertIn(result, self.provider.sent)
         self.assertFalse(any(event["type"] == "error" for event in client.sent))
 
     async def test_duplicate_or_invented_function_result_is_rejected(self):

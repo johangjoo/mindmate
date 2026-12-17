@@ -58,3 +58,11 @@ python -m eval.report --dataset longmemeval_s
 - T3 적재 시 매 세션에 대해 `extract_facts`+`store_facts`를 호출한다. 비용·시간이 크면 `--no-extract`로 끌 수 있다(이 경우 T3는 빈 컨텍스트).
 - 같은 (variant, question_id, test_name) 조합으로 여러 번 돌리면 `eval_results`에 중복 행이 쌓인다. 집계 시 평균이 희석될 수 있으니, 비교를 깔끔히 하려면 SQL로 최신만 골라 보거나 테이블을 비우고 다시 돌리세요:
   `TRUNCATE eval_results;`
+
+## LongMind 평가
+
+`longmind_runner.py`는 평가 조건과 실행을 관리한다. `longmind_context.py`와 `longmind_schedule.py`는 입력과 일정 조건을 만들며, `longmind_clock.py`와 `longmind_storage.py`는 가상 시각과 평가 스키마를 처리한다. `longmind_models.py`에는 모델 호출과 사용량 기록이 있다.
+
+1. 루트 의존성에 더해 `python -m pip install -r eval/requirements-longmind.txt`를 실행한다. 별도 평가 데이터와 프로토콜, 매니페스트를 `data/longmindmemeval/v3/`에 준비한다. 로컬 평가에 필요한 토크나이저 경로는 `data/longmindmemeval/runtime/qwen3-8b-tokenizer/`다. 데이터와 모델은 배포본에서 제외했다.
+2. 운영 데이터와 분리된 PostgreSQL 인스턴스를 사용하고 `LONGMIND_DATABASE_URL`을 지정한다. 기준 데이터 변동 검사 대상은 `LONGMIND_REFERENCE_USER`로 지정한다. 기본값은 `reference_fixture`다.
+3. 루트에서 `python -m eval.longmind_runner --help`로 실행 인수를 확인한다. 실행 방식에 따라 데이터베이스 쓰기, 모델 다운로드, 유료 API 호출이 발생할 수 있다. 결과나 원문은 저장소에 추가하지 않는다.

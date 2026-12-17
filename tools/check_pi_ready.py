@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import sys
 import importlib
+import importlib.util
 import argparse
 import json
 from pathlib import Path
@@ -20,6 +21,15 @@ for path in (PROJECT_ROOT, SRC_DIR):
 
 from src.config import load_config
 from raspberry_pi.configure import valid_remote_url
+# src/tools.py is also importable as "tools". Load this sibling unambiguously.
+_spec = importlib.util.spec_from_file_location("pi_model_download", Path(__file__).with_name("download_korean_model.py"))
+if _spec is None or _spec.loader is None:
+    raise ImportError("Missing Pi model installer")
+_download = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(_download)
+ZIPFORMER_174M = _download.ZIPFORMER_174M
+verified_174m = _download.verified_174m
+model_complete = _download.model_complete
 
 
 def check_network(config) -> bool:
@@ -109,17 +119,13 @@ def main() -> int:
         model_dir = profile.wake_model_path or (
             PROJECT_ROOT / "models" / "sherpa-onnx-streaming-zipformer-korean-2024-06-16"
         )
-        required_files = (
-            "encoder-epoch-99-avg-1.int8.onnx",
-            "decoder-epoch-99-avg-1.int8.onnx",
-            "joiner-epoch-99-avg-1.int8.onnx",
-            "tokens.txt",
-        )
-        for filename in required_files:
-            path = model_dir / filename
-            exists = path.exists()
-            print(f"[model] {'ok' if exists else 'missing'}: {path}")
-            ok = ok and exists
+        if model_dir.name == ZIPFORMER_174M:
+            valid = verified_174m(model_dir)
+            print("[model] 174M INT8 SHA-256", "ok" if valid else "missing or invalid")
+        else:
+            valid = model_complete(model_dir)
+            print("[model] 2024 required files", "ok" if valid else "missing or empty")
+        ok = ok and valid
 
     try:
         from src.audio.sounddevice_io import choose_stream_settings

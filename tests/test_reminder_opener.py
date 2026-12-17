@@ -188,7 +188,7 @@ class OpeningSessionTests(unittest.IsolatedAsyncioTestCase):
         await until(lambda:self.ui.state['mode']=='listening')
         self.assertEqual(self.ui.state['mode'],'listening')
         self.client.send_event.assert_any_await({'type':'conversation.item.create','item':{
-            'type':'message','role':'assistant','content':[{'type':'text','text':QUESTION}]}})
+            'type':'message','role':'assistant','content':[{'type':'output_text','text':QUESTION}]}})
         await asyncio.sleep(.23)
         await self.audio.input.put(SimpleNamespace(pcm16=b'answer',captured_at=time.time()))
         await until(lambda:self.client.send_input_audio.await_count==2)

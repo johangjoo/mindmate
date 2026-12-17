@@ -3,7 +3,8 @@ import asyncio
 
 
 async def play_reminder(runtime, offer, tts, audio, character_id, on_started, on_completed, *,
-                        make_text=None, make_audio=None, should_cancel=None):
+                        make_text=None, make_audio=None, should_cancel=None, on_caption=None, stream_pcm=None):
+    """Return a short reason for a skipped opening, without exposing the task."""
     delivery_id = None
     claim_task = None
     started = False
@@ -22,12 +23,15 @@ async def play_reminder(runtime, offer, tts, audio, character_id, on_started, on
                     return
             pcm = bytearray()
             async with asyncio.timeout(60):
-                async for chunk in tts.stream_pcm(text,character_id=character_id):
+                synthesize = stream_pcm or tts.stream_pcm
+                async for chunk in synthesize(text, character_id=character_id):
                     pcm.extend(chunk)
                     # At 24 kHz PCM16 mono, maximum 30 seconds.
                     if len(pcm) > 24000*2*30:
                         raise ValueError('reminder audio too long')
-        if not pcm or cancelled() or not await runtime.validate(offer) or cancelled():
+        if not pcm:
+            return '합성 음성 없음'
+        if cancelled() or not await runtime.validate(offer) or cancelled():
             return
         # Cancellation may race an already committed claim. Keep that request
         # alive long enough to retain its receipt and close it without replay.
@@ -39,14 +43,19 @@ async def play_reminder(runtime, offer, tts, audio, character_id, on_started, on
             return
         await runtime.api.outcome(delivery_id,'playing')
         # No await between final local check and queueing the first sample.
-        if cancelled() or runtime.gate(offer):
+        hold = '알림 취소' if cancelled() else runtime.gate(offer)
+        if hold:
             status,reason = 'interrupted','conditions_changed'
-            return
+            return hold
         audio.reset_output_tracking()
-        on_started()
-        started = True
         queued_seconds = audio.queue_output_audio(bytes(pcm))
+        if queued_seconds <= 0:
+            return '재생할 음성 없음'
+        started = True
+        on_started()
         status,reason = 'unknown','playback_not_confirmed'
+        if on_caption is not None:
+            on_caption(text)
         since_check = 0.0
         while audio.get_buffered_output_duration() > 0:
             if cancelled() or runtime.gate(offer,playing=True):

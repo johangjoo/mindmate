@@ -1,4 +1,4 @@
-"""Manual, JHJ-only Pi scene trials over the authenticated public gateway.
+"""Pi scene trials over the authenticated public gateway.
 
 The existing camera remains the sole hardware owner. This module keeps only
 three fresh photos in memory, never writes images, and never starts speech.
@@ -8,6 +8,7 @@ from __future__ import annotations
 import asyncio
 import json
 import math
+import os
 import re
 import time
 from urllib.parse import quote, urlsplit
@@ -16,7 +17,11 @@ from uuid import uuid4
 import httpx
 
 from proactive.intent_protocol import unique_pairs
-from proactive.pi_judgement import FREQUENCIES, JHJPolicy
+from proactive.pi_judgement import FREQUENCIES, JHJPolicy, YSI35Policy
+from proactive.ysi_score import validate_v35_result
+
+
+POLICIES = {'v3_5': YSI35Policy, 'j': JHJPolicy}
 
 
 def number(value, *, minimum=0):
@@ -44,8 +49,8 @@ def finite_json(value):
     return False
 
 
-def validate_response(data, request_id, frames):
-    """The notebook benchmark contract, restricted to its existing J variant."""
+def validate_response(data, request_id, frames, *, variant='j'):
+    """Bind camera timestamps and the requested policy to the returned trial."""
     optional_times = ('generation_s', 'preprocess_s', 'postprocess_s')
     required_times = ('setup_s', 'decode_s', 'server_s')
     required = {'schema', 'request_id', 'variant', 'observed_at', 'frame_count',
@@ -56,7 +61,7 @@ def validate_response(data, request_id, frames):
     if not isinstance(data, dict) or not finite_json(data) or not required.issubset(data):
         raise ValueError('invalid benchmark response')
     if (type(data['schema']) is not int or data['schema'] != 1
-            or data['request_id'] != request_id or data['variant'] != 'j'
+            or data['request_id'] != request_id or variant not in POLICIES or data['variant'] != variant
             or not number(data['observed_at']) or data['observed_at'] != frames[-1]['timestamp']
             or not integer(data['frame_count']) or data['frame_count'] != 3):
         raise ValueError('benchmark response mismatch')
@@ -104,11 +109,18 @@ def validate_response(data, request_id, frames):
             for k in ('prompt_id', 'language', 'verdict_basis')) or any(
             not integer(config.get(k), minimum=1) for k in ('max_pixels', 'max_new_tokens')):
         raise ValueError('invalid benchmark configuration')
+    if variant == 'v3_5':
+        if data['valid']:
+            validate_v35_result(data)
+        optional.update({'raw', 'score', 'raw_decision'}.intersection(data))
     return {key: data[key] for key in required | optional}
 
 
 class PiBenchmarkClient:
-    def __init__(self, config, *, client_factory=httpx.AsyncClient):
+    def __init__(self, config, *, variant=None, client_factory=httpx.AsyncClient):
+        self.variant = os.environ.get('MINDMATE_PI_SCENE_VARIANT', 'v3_5') if variant is None else variant
+        if self.variant not in POLICIES:
+            raise ValueError('invalid Pi scene variant')
         url = config.memory_server_url
         parsed = urlsplit(url)
         if (parsed.scheme != 'https' or not parsed.netloc or parsed.username or parsed.password
@@ -125,7 +137,7 @@ class PiBenchmarkClient:
         if any(abs(f['timestamp'] - frames[0]['timestamp'] - i * 5) > .250001 for i, f in enumerate(frames)):
             raise ValueError('invalid capture spacing')
         rid = str(uuid4())
-        body = dict(request_id=rid, variant='j',
+        body = dict(request_id=rid, variant=self.variant,
                     frames=[dict(timestamp=f['timestamp'], jpeg=f['jpeg']) for f in frames])
         async with self.client_factory(timeout=90, follow_redirects=False) as client:
             async with client.stream('POST', self.url, headers=self.headers, json=body) as response:
@@ -135,7 +147,8 @@ class PiBenchmarkClient:
                     raw.extend(part)
                     if len(raw) > 2 * 1024 * 1024:
                         raise ValueError('benchmark response too large')
-        return validate_response(json.loads(raw, object_pairs_hook=unique_pairs), rid, frames)
+        return validate_response(json.loads(raw, object_pairs_hook=unique_pairs), rid, frames,
+                                 variant=self.variant)
 
 
 class PiSceneAnalysis:
@@ -146,7 +159,7 @@ class PiSceneAnalysis:
         self.ui, self.clock = ui, clock
         self.client = client or PiBenchmarkClient(config)
         frequency = ui.state.get('proactive_frequency', 'high')
-        self.policy = JHJPolicy(frequency if frequency in FREQUENCIES else 'high')
+        self.policy = POLICIES[self.client.variant](frequency if frequency in FREQUENCIES else 'high')
         self.work = None
         self.closed = False
         self.collecting = False
@@ -192,20 +205,29 @@ class PiSceneAnalysis:
     def _publish(self):
         age = self.clock() - self.result_at if self.result_at is not None else None
         fresh = age is not None and 0 <= age <= self.FRESH_SECONDS
+        judgement = self.policy.snapshot()
         ready = (not self.collecting and not self.busy and fresh and self.result is not None
                  and self.result['valid'] and self.result['allowed'] is True
-                 and self.policy.snapshot()['condition_met'])
+                 and judgement['condition_met'])
         reason = ('분석 완료 대기' if self.collecting or self.busy else
                   '최신 관측 필요' if not fresh else
                   '판단 오류' if not self.result['valid'] else
+                  judgement['hold'] if judgement.get('hold') else
                   '사진 조건 미충족' if self.result['allowed'] is not True else
                   '연속 조건 대기' if not ready else '조건 충족 · 자동 발화 꺼짐')
-        self.ui.update(scene_status=self.status, scene_notice=self.notice,
-            scene_judgement=dict(self.policy.snapshot(), action_ready=bool(ready), reason=reason,
+        extra = {}
+        if getattr(self.ui, 'studio', False) is True:
+            # Keep the model's visible cue separate from the host's decision reason.
+            prediction = self.result.get('prediction') if self.result and self.result['valid'] else None
+            prediction = prediction if isinstance(prediction, dict) else {}
+            extra = dict(studio_evidence=prediction.get('reason', ''),
+                         studio_intent=prediction.get('intent', ''))
+        self.ui.update(scene_status=self.status, scene_notice=self.notice, proactive_method=judgement['policy'],
+            scene_judgement=dict(judgement, action_ready=bool(ready), reason=reason,
                                  age_s=round(age, 1) if age is not None else None),
             scene_progress=dict(count=len(self.frames), target=3,
                 seconds=round(max(0, self.clock() - self.frames[0]['captured_at']), 1) if self.frames else 0),
-            scene_observation=self.result['now'] if self.result else '', scene_auto=False)
+            scene_observation=self.result['now'] if self.result else '', scene_auto=False, **extra)
 
     def _finish_error(self, notice):
         self.collecting = False
@@ -296,7 +318,8 @@ class PiSceneAnalysis:
             self.result, self.result_at = result, frames[-1]['captured_at']
             self.status = 'complete' if result['valid'] else 'error'
             self.notice = '분석 완료' if result['valid'] else '판단 결과 오류'
-            self.policy.record(self.number, allowed=result['allowed'], error=result['error'], completed_at=time.time())
+            self.policy.record(self.number, allowed=result['allowed'], error=result['error'],
+                               prediction=result.get('prediction'), completed_at=time.time())
         except Exception as exc:
             if generation != self.generation or self.closed:
                 return

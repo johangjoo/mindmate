@@ -1,5 +1,6 @@
 """Completed-trial policy, independent of photo capture and observation TTL."""
 from collections import deque
+from pc_test_app.benchmark_client import YSI_VARIANTS
 from proactive.ysi_score import FREQUENCY_LEVELS, THRESHOLDS, evaluate_frequency, valid_score
 
 
@@ -55,7 +56,8 @@ class JudgementPolicy:
         self.score = None
         if self.policy == 'ysi':
             prediction = response.get('prediction') if response else None
-            if (raw in ('allowed', 'disallowed') and response.get('variant') == 'v3'
+            if (raw in ('allowed', 'disallowed') and response.get('variant') in YSI_VARIANTS
+                    and response['variant'] == trial.get('variant', 'v3')
                     and isinstance(prediction, dict) and valid_score(prediction.get('score'))):
                 self.score = prediction['score']
                 verdict = evaluate_frequency(self.score, prediction.get('attention'), self.frequency,

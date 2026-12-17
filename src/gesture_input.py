@@ -1,6 +1,7 @@
 """Optional, isolated CJS camera worker for a single voice session."""
 from __future__ import annotations
 
+import base64
 import json
 import math
 import os
@@ -17,7 +18,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 class GestureInput:
     def __init__(self, *, python=None, camera='opencv', index=0, model=None,
-                 controllable=False, hand_enabled=True):
+                 controllable=False, hand_enabled=True, studio=False):
         self.command = [python or sys.executable, '-u', '-m', 'gesture.worker',
                         '--camera', camera, '--index', str(index), '--model',
                         str(model or ROOT / 'gesture/models/hand_landmarker.task')]
@@ -28,6 +29,10 @@ class GestureInput:
         self._hand_epoch = 0
         self._hand_since = time.monotonic()
         self._event_lock = threading.RLock()
+        self.studio = studio
+        self._studio_frame = None
+        if studio:
+            self.command.append('--studio-preview')
         if controllable:
             self.command.append('--hand-control')
         if not hand_enabled:
@@ -104,6 +109,8 @@ class GestureInput:
                             self.frames.append(event)
                     except (KeyError,ValueError,TypeError):
                         continue
+                elif event.get('type') == 'studio' and self.studio and self.share_frames:
+                    self._receive_studio(event)
                 elif event.get('type') == 'error':
                     self.error = str(event.get('message', 'gesture error'))
                 elif event.get('type') == 'status':
@@ -115,7 +122,8 @@ class GestureInput:
                         if self.controllable and (event.get('mode_id') != self._hand_epoch or at < self._hand_since):
                             continue
                         if math.isfinite(at):
-                            self._status = (at, event.get('hand') is True, event.get('open_hand') is True)
+                            self._status = (at, event.get('hand') is True, event.get('open_hand') is True,
+                                            event.get('clipped') is True)
                             self.hand_ack = event.get('hand_enabled') is True
                             if type(event.get('hand_frames')) is int:
                                 self.hand_frames = event['hand_frames']
@@ -140,6 +148,35 @@ class GestureInput:
     def latest_frame(self):
         with self.frame_lock:
             return dict(self.frames[-1]) if self.frames else None
+
+    def _receive_studio(self, event):
+        # Preview pixels belong only to the local viewer, not frames/frame_triplet.
+        try:
+            at = float(event['captured_at'])
+            progress = float(event['progress'])
+            hold = float(event['hold_seconds'])
+            if not (0 <= time.monotonic() - at <= 1 and 0 <= progress <= 1
+                    and .1 <= hold <= 3 and 0 < len(event['jpeg']) <= 800000):
+                return
+            jpeg = base64.b64decode(event['jpeg'], validate=True)
+        except (KeyError, ValueError, TypeError, OverflowError):
+            return
+        if not jpeg.startswith(b'\xff\xd8') or not jpeg.endswith(b'\xff\xd9'):
+            return
+        with self.frame_lock:
+            if self._closing or at < self._frames_since:
+                return
+            if self._studio_frame and at <= self._studio_frame['captured_at']:
+                return
+            self._studio_frame = dict(captured_at=at, jpeg=jpeg, hand=event.get('hand') is True,
+                                      progress=progress, hold_seconds=hold)
+
+    def latest_studio(self):
+        with self.frame_lock:
+            frame = self._studio_frame
+            if frame and not self._closing and not self.error and 0 <= time.monotonic() - frame['captured_at'] <= 1:
+                return dict(frame)
+            return None
 
     def clear_stops(self):
         with self._event_lock:
@@ -174,6 +211,7 @@ class GestureInput:
         with self.frame_lock:
             self._frames_since = time.monotonic()
             self.frames.clear()
+            self._studio_frame = None
 
     def frame_progress(self):
         with self.frame_lock:
@@ -206,6 +244,8 @@ class GestureInput:
             return 'stale'
         if 0 <= now - self._last_stop <= 1:
             return 'stop'
+        if len(status) > 3 and status[1] and status[3]:
+            return 'clipped'
         return 'open' if status[2] else 'hand' if status[1] else 'ready'
 
     def take_stop(self, *, not_before=0.0):

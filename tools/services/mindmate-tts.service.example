@@ -3,9 +3,10 @@ Description=MindMate personal voice backend (private loopback)
 After=network-online.target
 
 [Service]
+Environment=MINDMATE_COSY_LAZY=1
 Type=simple
 User=YOUR_WSL_USER
-WorkingDirectory=/mnt/c/Mindmate/tts_experiments/cosyvoice3
+WorkingDirectory=/path/to/mindmate/tts_experiments/cosyvoice3
 Environment=PYTHONUNBUFFERED=1
 Environment=COSYVOICE_MODEL_DIR=/home/YOUR_WSL_USER/.local/share/mindmate/cosyvoice3/finetuned_models/my_voice_10epoch/llm_epoch_9_whole
 Environment=MINDMATE_WETEXT_CACHE=/home/YOUR_WSL_USER/.cache/modelscope/hub/pengzhendong/wetext

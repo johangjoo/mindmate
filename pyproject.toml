@@ -7,7 +7,9 @@ requires-python = "==3.12.10"
 dependencies = [
   "python-dotenv==1.1.1",
   "sounddevice==0.5.5",
-  "sherpa-onnx",
+  "sherpa-onnx==1.13.0",
+  "numpy>=1.26,<3",
+  "tzdata",
   "websockets==15.0.1",
   "fastapi==0.135.3",
   "uvicorn==0.43.0",
@@ -19,13 +21,11 @@ dependencies = [
   "pywebpush==2.5.0",
   "httpx==0.28.1",
   "tiktoken==0.14.0",
+  "Pillow==12.1.1",
+  "PyMuPDF==1.27.2.3",
 ]
 
 [project.optional-dependencies]
-test = [
-  "numpy>=1.26,<3",
-  "Pillow>=10,<13",
-]
 porcupine = [
   "pvporcupine==4.0.2",
 ]

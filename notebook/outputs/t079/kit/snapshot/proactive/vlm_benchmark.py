@@ -1,8 +1,9 @@
-"""Diagnostic inference on the existing PC model; no task or speech writes.
+"""Diagnostic inference on the shared VLM; no task or speech writes.
 
 V1 preserves YSI's single-image rest-evidence schema/policy, with English output.
 V2 uses YSI's focus-aware prompt. J calls the original QwenBackend.infer unchanged.
 V2 legacy pins the historical five-field rest-only prompt and consistency gate.
+V3 and V3.5 use distinct pinned prompts and the same score-candidate contract.
 These are single-observation photo verdicts, not permission to deliver a reminder.
 """
 import copy
@@ -12,7 +13,15 @@ from uuid import uuid4
 
 from proactive.benchmark_protocol import parse_v1, parse_v2_legacy
 from proactive.ysi_intent import FOCUS_INTENT_PROMPT, INTENT_PROMPT, parse_intent
-from proactive.ysi_score import SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF, parse_v3
+from proactive.ysi_score import (
+    SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF,
+    SCORE_35_PROMPT, SCORE_35_PROMPT_SHA256, SCORE_35_YSI_REF, parse_v3,
+)
+
+SCORE_SOURCES = {
+    'v3': (SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF),
+    'v3_5': (SCORE_35_PROMPT, SCORE_35_PROMPT_SHA256, SCORE_35_YSI_REF),
+}
 
 YSI_REF = 'd504e67878e67ac74ea6f2e80072ca96a4aa7e42'
 LEGACY_YSI_REF = '6ef65674de00b138c2968648a9faf32037b694fa'
@@ -50,6 +59,7 @@ CONFIG = {
                verdict_basis='score_candidate_requires_threshold',
                prompt_hash_scope='system_prompt_utf8'),
 }
+CONFIG['v3_5'] = dict(CONFIG['v3'], prompt_id='ysi-v3.5-leisure')
 
 
 class ProcessorProbe:
@@ -142,13 +152,13 @@ class BenchmarkRunner:
                     for label, frame in zip(('T-10', 'T-5', 'T'), frames):
                         content.extend([dict(type='text', text=f'{label}: capture_time={frame["timestamp"]:.3f}s; relative_to_T={frame["timestamp"]-frames[-1]["timestamp"]:+.3f}s'),
                                         dict(type='image')])
-                    prompt = (SCORE_INTENT_PROMPT if variant == 'v3' else
+                    prompt = (SCORE_SOURCES[variant][0] if variant in SCORE_SOURCES else
                               INTENT_PROMPT if variant == 'v2_legacy' else FOCUS_INTENT_PROMPT)
                     messages = [dict(role='system', content=prompt), dict(role='user', content=content)]
                 text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
                 inputs = processor(text=[text], images=[f['image'] for f in frames], return_tensors='pt').to('cuda')
                 options = dict(do_sample=False, max_new_tokens=config['max_new_tokens'])
-                if variant in ('v2', 'v2_legacy', 'v3'):
+                if variant in ('v2', 'v2_legacy') or variant in SCORE_SOURCES:
                     options['repetition_penalty'] = 1.1
                 with torch.inference_mode():
                     output = model.generate(**inputs, **options)
@@ -162,7 +172,7 @@ class BenchmarkRunner:
                 elif variant == 'v2_legacy':
                     prediction, allowed, issues = parse_v2_legacy(raw)
                     observation = prediction['now']
-                elif variant == 'v3':
+                elif variant in SCORE_SOURCES:
                     # This only establishes a scene candidate. The notebook must
                     # compare score against its selected frequency before its
                     # independent presence/task/speech/freshness action gates.
@@ -187,20 +197,21 @@ class BenchmarkRunner:
             if generated_at is not None:
                 metrics['postprocess_s'] = end-generated_at
         extra = {}
+        ysi_ref = YSI_REF
         if variant == 'v2_legacy':
             # Existing variants keep their timestamp-containing message hash.
             # Legacy exposes the historical system prompt's fixed UTF-8 hash;
             # retain the actual request template hash separately for tracing.
             extra = dict(request_prompt_sha256=metrics['prompt_sha256'], issues=issues)
             metrics['prompt_sha256'] = LEGACY_PROMPT_SHA256
-        elif variant == 'v3':
+            ysi_ref = LEGACY_YSI_REF
+        elif variant in SCORE_SOURCES:
             extra = dict(request_prompt_sha256=metrics['prompt_sha256'], issues=issues,
                          raw=raw, score=prediction['score'] if prediction else None,
                          raw_decision=prediction['decision'] if prediction else None)
-            metrics['prompt_sha256'] = SCORE_PROMPT_SHA256
+            _, metrics['prompt_sha256'], ysi_ref = SCORE_SOURCES[variant]
         return dict(valid=error is None, allowed=allowed, now=observation, prediction=prediction, error=error,
                     setup_s=setup_s, model_loaded_for_request=needed_load, **metrics,
                     run_index=self.run_index, server_instance=self.instance_id,
-                    config=config, ysi_ref=(SCORE_YSI_REF if variant == 'v3' else
-                                           LEGACY_YSI_REF if variant == 'v2_legacy' else YSI_REF),
+                    config=config, ysi_ref=ysi_ref,
                     reminder_enabled=False, **extra)

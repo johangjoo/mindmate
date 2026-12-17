@@ -15,11 +15,19 @@ DB 저장은 별도 경로(MemoryServerClient)로 처리하고,
 from __future__ import annotations
 
 import json
+import hashlib
+import copy
+import socket
 from datetime import datetime
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
-from urllib.parse import urlencode
-from urllib.request import Request, urlopen
+from urllib.parse import quote, urlencode, urlsplit
+from urllib.request import HTTPRedirectHandler, Request, build_opener, urlopen
+
+if __package__:
+    from .web_query import is_public_query
+else:
+    from web_query import is_public_query
 
 
 # ---------------------------------------------------------------------------
@@ -39,6 +47,14 @@ def _register(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
 def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """등록된 도구 이름을 찾아 실행하고 결과를 돌려준다."""
     fn = _registry.get(name)
+    if name == "search_web":
+        # Do not print model arguments, upstream results, URLs or exception text.
+        if not isinstance(arguments, dict) or set(arguments) != {"query"} or fn is None:
+            return _web_failure("invalid_query")
+        try:
+            return fn(**arguments)
+        except Exception:
+            return _web_failure("search_failed")
     if fn is None:
         print(f"[TOOL] Unknown tool: {name}")
         return {"ok": False, "message": f"Unknown tool: {name}"}
@@ -122,6 +138,20 @@ def switch_character(
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    {
+        "type": "function",
+        "name": "search_web",
+        "description": (
+            "최신 정보, 불확실한 공개 사실 또는 사용자의 명시적 인터넷 검색 요청을 조회한다. "
+            "검색어는 공개 주제 키워드만 사용한다. 대화 원문·개인 기억·연락처·주소·계정 정보를 보내지 않는다. "
+            "일반 개념 설명은 직접 답하고 개인 경험과 일정은 전용 기억 도구를 사용한다."
+        ),
+        "parameters": {
+            "type": "object", "additionalProperties": False, "required": ["query"],
+            "properties": {"query": {"type": "string", "minLength": 2, "maxLength": 160,
+                                      "description": "개인정보 없는 공개 검색 키워드. 2~160자, 한 줄."}},
+        },
+    },
     {
         "type": "function",
         "name": "get_current_time",
@@ -457,6 +487,144 @@ def _memory_post(path: str, payload: dict[str, Any]) -> Any:
     )
     with urlopen(req, timeout=10) as resp:
         return json.loads(resp.read().decode("utf-8"))
+
+
+_WEB_MESSAGES = {
+    "invalid_query": "개인정보 없는 공개 키워드를 한 줄로 입력하세요.",
+    "privacy_rejected": "개인 정보가 포함될 수 있어 검색하지 않았습니다. 공개 주제만 확인하세요.",
+    "rate_limited": "검색 요청이 많아 이번에는 확인하지 못했습니다. 잠시 후 다시 요청하세요.",
+    "not_configured": "웹 검색 연결이 설정되지 않았습니다.",
+    "unauthorized": "웹 검색 권한을 확인하지 못했습니다.",
+    "forbidden": "현재 계정에서는 웹 검색을 사용할 수 없습니다.",
+    "timeout": "검색 응답을 제시간에 받지 못했습니다. 확인된 정보로 말하지 마세요.",
+    "dns_failed": "검색 서버 주소를 찾지 못했습니다. 인터넷 연결을 확인하세요.",
+    "turn_limit": "이번 질문의 검색 횟수를 사용했습니다. 받은 근거만 사용하고 더 검색하지 마세요.",
+    "search_failed": "웹 정보를 확인하지 못했습니다. 검색한 것처럼 답하지 마세요.",
+}
+
+
+def _web_failure(code: str) -> dict[str, Any]:
+    code = code if isinstance(code, str) and code in _WEB_MESSAGES else "search_failed"
+    return {"ok": False, "code": code, "message": _WEB_MESSAGES[code]}
+
+
+def _public_query(value: Any) -> str | None:
+    if not isinstance(value, str):
+        return None
+    query = value.strip()
+    return query if is_public_query(query) else None
+
+
+class _NoWebRedirect(HTTPRedirectHandler):
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        # Never forward an account API key through an endpoint redirect.
+        return None
+
+
+def _open_search(request):
+    opener = build_opener(_NoWebRedirect())
+    try:
+        return opener.open(request, timeout=14)
+    except URLError as exc:
+        # Retry only a temporary DNS failure, before a POST could have been
+        # transmitted. Never retry timeouts, HTTP failures or dropped responses.
+        if not isinstance(exc.reason, socket.gaierror) or exc.reason.errno != socket.EAI_AGAIN:
+            raise
+        return opener.open(request, timeout=14)
+
+
+@_register("search_web")
+def search_web(query: str) -> dict[str, Any]:
+    clean = _public_query(query)
+    if clean is None:
+        return _web_failure("invalid_query")
+    if not _MEMORY_SERVER_URL or not _MEMORY_USER_ID or not _MEMORY_API_KEY:
+        return _web_failure("not_configured")
+    # This request contains only the validated keywords; never load user history.
+    request = Request(
+        f"{_MEMORY_SERVER_URL}/users/{quote(_MEMORY_USER_ID, safe='')}/web-search",
+        data=json.dumps({"query": clean}, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json", "Accept": "application/json",
+                 "X-API-Key": _MEMORY_API_KEY, "User-Agent": "MindmateRaspberryPi/1.0"},
+        method="POST",
+    )
+    try:
+        with _open_search(request) as response:
+            raw = response.read(65537)
+            if len(raw) > 65536:
+                return _web_failure("search_failed")
+            result = json.loads(raw.decode("utf-8"))
+        if not isinstance(result, dict):
+            return _web_failure("search_failed")
+        if result.get("ok") is not True:
+            # Upstream error text can contain queries or provider details.
+            return _web_failure(result.get("code"))
+        answer, sources = result.get("answer"), result.get("sources")
+        if not isinstance(answer, str) or not 1 <= len(answer.strip()) <= 12000:
+            return _web_failure("search_failed")
+        if not isinstance(sources, list) or not 1 <= len(sources) <= 12:
+            return _web_failure("search_failed")
+        checked = []
+        for source in sources:
+            if not isinstance(source, dict):
+                return _web_failure("search_failed")
+            title, url = source.get("title"), source.get("url")
+            if not isinstance(title, str) or not 1 <= len(title.strip()) <= 500:
+                return _web_failure("search_failed")
+            if not isinstance(url, str) or not 1 <= len(url) <= 2048 or any(ord(c) < 33 for c in url):
+                return _web_failure("search_failed")
+            parsed = urlsplit(url)
+            if parsed.scheme not in {"http", "https"} or not parsed.hostname or parsed.username or parsed.password:
+                return _web_failure("search_failed")
+            checked.append({"title": title.strip(), "url": url})
+        return {"ok": True, "answer": answer.strip(), "sources": checked}
+    except HTTPError as exc:
+        return _web_failure({401: "unauthorized", 403: "forbidden", 429: "rate_limited",
+                             504: "timeout"}.get(exc.code, "search_failed"))
+    except URLError as exc:
+        if isinstance(exc.reason, socket.gaierror):
+            return _web_failure("dns_failed")
+        return _web_failure("timeout" if isinstance(exc.reason, TimeoutError) else "search_failed")
+    except TimeoutError:
+        return _web_failure("timeout")
+    except Exception:
+        return _web_failure("search_failed")
+
+
+class WebSearchSession:
+    """Transient per-conversation cache, including failures. Never shared or logged."""
+
+    def __init__(self):
+        self._scope = None
+        self._results: dict[str, dict] = {}
+        self._turn_calls = 0
+
+    def begin_turn(self):
+        self._turn_calls = 0
+
+    def execute(self, name: str, arguments: dict[str, Any]) -> dict[str, Any]:
+        if name != "search_web":
+            return execute(name, arguments)
+        # A reused object must not hand a previous account's results to another.
+        scope = (_MEMORY_SERVER_URL, _MEMORY_USER_ID, _MEMORY_API_KEY)
+        if self._scope != scope:
+            self._scope = scope
+            self._results.clear()
+            self._turn_calls = 0
+        if not isinstance(arguments, dict) or set(arguments) != {"query"}:
+            return _web_failure("invalid_query")
+        query = _public_query(arguments["query"])
+        if query is None:
+            return _web_failure("invalid_query")
+        key = hashlib.sha256(" ".join(query.casefold().split()).encode("utf-8")).hexdigest()
+        if key in self._results:
+            return copy.deepcopy(self._results[key])
+        if self._turn_calls >= 2 or len(self._results) >= 32:
+            return _web_failure("turn_limit")
+        self._turn_calls += 1
+        result = execute(name, {"query": query})
+        self._results[key] = copy.deepcopy(result)
+        return result
 
 
 @_register("recall_memory")

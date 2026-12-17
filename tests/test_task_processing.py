@@ -71,6 +71,18 @@ class TaskProcessingTests(unittest.TestCase):
         self.process(sid,[create()])
         return self.row()
 
+    def test_korean_title_preserves_multilingual_source_and_raw_transcript(self):
+        quote = '明日午後３時半に佐藤さんと『君の名は。』を観る。'
+        title = '佐藤와 『君の名は。』 관람'
+        self.source('ja1', quote)
+        self.process('ja1',[create(quote,title=title,due_date='2026-12-02',
+                                  due_time='15:30',time_precision='minute')])
+        row = self.row()
+        self.assertEqual((row['title'],row['source_quote'],row['source_session_id']), (title,quote,'ja1'))
+        raw = self.conn.execute("SELECT transcript, raw_text FROM raw_sessions WHERE session_id='ja1'").fetchone()
+        self.assertEqual(raw['raw_text'], quote)
+        self.assertEqual(raw['transcript'],[dict(role='user',text=quote),dict(role='assistant',text='확인했어.')])
+
     def test_registration_is_user_scoped_idempotent_and_never_promotes_raw_only(self):
         self.source('raw',enqueue=False)
         self.assertEqual(tasks.pending_count(self.conn,'u'),0)

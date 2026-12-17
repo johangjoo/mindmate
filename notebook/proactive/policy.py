@@ -108,11 +108,37 @@ def mobile_notice_window(task):
     return start, end
 
 
-def reminder_text(task, now):
+def reminder_text(task, now, *, response_language='ko'):
     day = date.fromisoformat(task['due_date'])
     offset = (day - now.astimezone(ZoneInfo(task['timezone'])).date()).days
-    label = {0: '오늘', 1: '내일', 2: '모레'}.get(offset, f'{day.month}월 {day.day}일')
     clock = task.get('due_time')
+    title = task['title']
+    followup = task.get('kind') == 'followup'
+    if response_language == 'en':
+        label = {-1: 'yesterday', 0: 'today', 1: 'tomorrow', 2: 'the day after tomorrow'}.get(
+            offset, f'on {day.month}/{day.day}')
+        if clock:
+            label += f' at {clock[:5]}'
+        if followup:
+            return f'How did “{title}” go {label}? Did you finish it or change your plans?'
+        question = 'Did you finish it?' if offset == 0 else 'Are you ready for it?'
+        return f'You have “{title}” {label}. {question}'
+    if response_language in ('ja', 'zh'):
+        labels = ('昨日', '今日', '明日', '明後日') if response_language == 'ja' else ('昨天', '今天', '明天', '后天')
+        label = labels[offset+1] if -1 <= offset <= 2 else f'{day.month}月{day.day}日'
+        if clock:
+            label += clock[:5]
+        if response_language == 'ja':
+            if followup:
+                return f'{label}の「{title}」はどうなった？ 終わったか、予定が変わったか教えてね。'
+            question = 'もう終わった？' if offset == 0 else '準備はできてる？'
+            return f'{label}に「{title}」の予定があるよ。{question}'
+        if followup:
+            return f'{label}的“{title}”怎么样了？已经完成了，还是计划有变？'
+        question = '已经完成了吗？' if offset == 0 else '准备好了吗？'
+        return f'{label}有“{title}”的安排。{question}'
+    # Automatic mode has no current user utterance at reminder startup.
+    label = {0: '오늘', 1: '내일', 2: '모레'}.get(offset, f'{day.month}월 {day.day}일')
     if clock:
         label += f' {int(clock[:2])}시 {int(clock[3:5])}분'
     if task.get('kind') == 'followup':

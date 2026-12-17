@@ -114,7 +114,7 @@ class DeskReminders(ProactiveRuntime):
         if not candidates:
             return
         if self.desk.output != 'cosyvoice_tts':
-            self.decision = '자동 알림은 기존 목소리 · CosyVoice 출력에서 사용해요'
+            self.decision = '자동 알림은 개인 음성을 선택하면 사용할 수 있어요'
             return
         cooldown_field = 'next_followup_start' if candidates[0].get('kind', 'reminder') == 'followup' else 'next_start'
         if self.clock() < getattr(self, cooldown_field):

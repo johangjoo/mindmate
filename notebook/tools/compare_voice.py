@@ -45,7 +45,7 @@ def get_json(url: str, headers: dict[str, str] | None = None, timeout: int = 5) 
 
 
 def check_memory(config) -> bool:
-    print(f"[DB] 기존 기억 서버: {config.memory_server_url}", flush=True)
+    print("[DB] 기억 서버 연결 확인 중", flush=True)
     if not (config.memory_server_url and config.memory_user_id and config.memory_api_key):
         print("[DB] .env의 기억 서버 주소·사용자·키 설정이 필요합니다.")
         return False
@@ -113,10 +113,10 @@ def port_is_open(host: str, port: int) -> bool:
 def ensure_tts(config, start: bool) -> bool:
     url = config.tts_server_url
     if tts_ready(url):
-        print(f"[CosyVoice] 준비됨: {url}")
+        print("[CosyVoice] 준비됨")
         return True
     if not start:
-        print(f"[CosyVoice] 아직 준비되지 않음: {url}")
+        print("[CosyVoice] 아직 준비되지 않음")
         return False
     target = urlsplit(url)
     if os.name != "nt" or target.scheme != "http" or target.hostname not in {"localhost", "127.0.0.1"} or target.path not in {"", "/"}:
@@ -141,7 +141,7 @@ def ensure_tts(config, start: bool) -> bool:
     deadline = time.monotonic() + 180
     while time.monotonic() < deadline:
         if tts_ready(url):
-            print(f"[CosyVoice] 준비 완료: {url}", flush=True)
+            print("[CosyVoice] 준비 완료", flush=True)
             print("[CosyVoice] 비교 프로그램을 닫아도 합성 서버는 계속 실행됩니다.")
             return True
         if process is not None and process.poll() is not None:
@@ -161,7 +161,7 @@ def run_mode(mode: str, config) -> bool:
     if port_is_open("127.0.0.1", 8766):
         print("[화면] 기존 음성 프로그램 또는 화면 미리보기가 실행 중입니다. 종료한 뒤 다시 선택해 주세요.")
         return False
-    print("\n'진석아'로 시작한 뒤 같은 질문을 해보세요.")
+    print("\n설정한 호출어로 시작한 뒤 같은 질문을 해보세요.")
     print("대화 중 /exit 입력: 대화 저장 후 비교 메뉴로 돌아갑니다.")
     print("또는 '대화 종료'라고 말하고 저장을 기다린 뒤 Ctrl+C를 누르세요.")
     print("화면: http://127.0.0.1:8766/\n", flush=True)

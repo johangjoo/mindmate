@@ -1,4 +1,4 @@
-"""Pi JHJ opportunities using the established schedule/claim/playback flow."""
+"""Pi scene opportunities using the established schedule/claim/playback flow."""
 import asyncio
 from dataclasses import dataclass
 import os
@@ -22,15 +22,20 @@ class _SceneUI:
     def __init__(self, runtime):
         self.runtime = runtime
         self.auto_request = False
+        self.manual_request = False
 
     @property
     def state(self):
         return self.runtime.ui.state
 
+    @property
+    def studio(self):
+        return getattr(self.runtime.ui, 'studio', False) is True
+
     def take_scene_request(self):
-        manual = self.runtime.ui.take_scene_request()
+        self.manual_request = self.runtime.ui.take_scene_request()
         automatic, self.auto_request = self.auto_request, False
-        return manual or automatic
+        return self.manual_request or automatic
 
     def update(self, **changes):
         settings = (self.runtime.snapshot or {}).get('settings', {})
@@ -55,18 +60,22 @@ class _OpportunityScene(PiSceneAnalysis):
 
 
 class PiProactiveRuntime(ProactiveRuntime):
-    """One camera; one JHJ request; legacy server gates and delivery semantics."""
+    """One camera and one scene request, with the existing delivery gates."""
     ANALYSIS_INTERVAL = 5.0
 
-    def __init__(self, api, camera, ui, config, *, speak=True, clock=time.monotonic, scene_client=None):
+    def __init__(self, api, camera, ui, config, *, speak=True, clock=time.monotonic, scene_client=None,
+                 robot=False):
         super().__init__(api, None, camera, ui, speak=speak, clock=clock)
+        # Laptop windows also use the Pi UI protocol. Only the robot launcher
+        # opts into the protected automatic opening here.
+        self.robot = robot
         self.scene_ui = _SceneUI(self)
         self.scene = _OpportunityScene(config, self.scene_ui, clock=clock, client=scene_client)
         self._context = None
         self._round_context = None
         self._processed = 0
         self.ui.save_server_frequency = self._save_frequency
-        self.ui.update(frequency_settings_version=None)
+        self.ui.update(frequency_settings_version=None, intervention_state='idle')
 
     def _apply_frequency(self, settings):
         frequency = settings.get('proactive_frequency')
@@ -116,24 +125,80 @@ class PiProactiveRuntime(ProactiveRuntime):
         camera.share_frames = True
         api = CompanionClient(config.memory_server_url, config.memory_user_id, config.memory_api_key,
                               os.environ.get('MINDMATE_DEVICE_ID', 'mindmate-pi-prototype'))
-        return cls(api, camera, ui, config,
+        return cls(api, camera, ui, config, robot=True,
                    speak=read_bool_env('MINDMATE_PROACTIVE_SPEAK', False))
 
-    def gate(self, offer=None, *, playing=False):
+    def _host_gate(self, offer=None, *, playing=False):
         if getattr(self.camera, 'error', None):
             return '카메라 확인 필요'
         if isinstance(offer, PiOffer) and offer.frequency != self.ui.state.get('proactive_frequency', 'high'):
             return '판정 빈도 변경'
         return super().gate(offer, playing=playing)
 
+    def _presence_hold(self):
+        # V3.5 has no person-count field. A previous PIR pulse or image score
+        # cannot substitute for a recent, usable camera observation.
+        if self.scene.client.variant != 'v3_5':
+            return None
+        frame = self.camera.latest_frame()
+        presence = frame.get('presence') if frame else None
+        if not isinstance(presence, dict) or presence.get('ok') is not True:
+            return '영상·인원 확인 대기'
+        at, people = presence.get('at'), presence.get('people')
+        now = self.clock()
+        if type(at) not in (float, int) or not now - 2 <= at <= now:
+            return '최신 인원 확인 대기'
+        if type(people) is not int or people != 1:
+            return '한 명 감지 대기'
+        return None
+
+    def gate(self, offer=None, *, playing=False):
+        reason = self._host_gate(offer, playing=playing)
+        if reason or playing:
+            return reason
+        # Recheck after wake/STOP handoff, including just before audio starts.
+        return self._presence_hold()
+
     def _candidate_tasks(self):
         return super()._candidate_tasks()
+
+    def _studio_task(self, task=None):
+        # Mirror only the first pending candidate, never the account's full schedule.
+        if self.scene_ui.studio:
+            task = task or {}
+            self.ui.update(studio_task=task.get('title') or '',
+                           studio_due_date=task.get('due_date') or '',
+                           studio_due_time=task.get('due_time') or '')
 
     async def _reset(self, reason):
         self.offer = None
         self._round_context = None
         self.scene_ui.auto_request = False
         await self.scene.cancel(reason)
+
+    def _show_intervention(self, mode):
+        # The session owns the indicator from handoff through the last audio
+        # sample. The coordinator keeps ticking even while the robot speaks.
+        current = self.ui.state.get('intervention_state')
+        if mode != 'idle':
+            if current in ('collecting', 'judging'):
+                self.ui.update(intervention_state='idle')
+            return
+        if self.offer is not None:
+            state = 'preparing'
+        elif self.scene.collecting:
+            state = 'collecting'
+        elif self.scene.status == 'analyzing':
+            state = 'judging'
+        elif self.scene.status == 'error':
+            state = 'error'
+        elif self.scene.status == 'complete' and self.clock() < self.next_analysis:
+            # A real result without an eligible offer. Stale results, empty
+            # schedules and normal cancellations must not imply a decision.
+            state = 'skipped'
+        else:
+            state = 'idle'
+        self.ui.update(intervention_state=state)
 
     async def step(self):
         """A bounded coordinator tick; inference runs in PiSceneAnalysis's task."""
@@ -149,6 +214,7 @@ class PiProactiveRuntime(ProactiveRuntime):
                 # A fresh schedule alone is insufficient when this device's
                 # registration/heartbeat was not acknowledged.
                 self.snapshot = None
+                self._studio_task()
                 await self._reset('server_unavailable')
                 self.ui.update(proactive='선제 알림 서버 연결 확인 필요', frequency_settings_version=None)
                 raise
@@ -162,7 +228,8 @@ class PiProactiveRuntime(ProactiveRuntime):
             self.camera.set_hand_enabled(mode != 'idle' or bool(self.ui.state.get('gesture_test')))
 
         tasks = self._candidate_tasks()
-        reason = self.gate()
+        self._studio_task(tasks[0] if tasks else None)
+        reason = self._host_gate()
         if reason is None and not tasks:
             reason = '알릴 일정 없음'
         if mode != 'idle':
@@ -179,6 +246,16 @@ class PiProactiveRuntime(ProactiveRuntime):
             await self._reset('context_changed')
         self._context = context
 
+        # Keep the presence gate out of the shared context. Manual tests may
+        # inspect an empty scene but must not create an automatic offer from it.
+        if reason is None and self.speak:
+            reason = self._presence_hold()
+            if reason and self._round_context is not None:
+                if self._round_context['manual']:
+                    self._round_context['task'] = None
+                else:
+                    await self._reset('presence_lost')
+
         # Even a completed task must be consumed before requesting another one.
         if (reason is None and self.speak and self.offer is None and not self.scene.collecting
                 and self.scene.work is None and self.clock() >= self.next_analysis):
@@ -187,7 +264,8 @@ class PiProactiveRuntime(ProactiveRuntime):
         await self.scene.tick(self.camera)
         if self.scene.number != previous_round:
             self._round_context = dict(number=self.scene.number, generation=self.scene.generation,
-                task=dict(tasks[0]) if tasks else None, settings_version=version,
+                manual=self.scene_ui.manual_request,
+                task=dict(tasks[0]) if tasks and reason is None else None, settings_version=version,
                 character_id=self.ui.character_id, epoch=self.scene_epoch,
                 frequency=self.scene.policy.frequency, decision_epoch=self.scene.policy.epoch)
             self.offer = None
@@ -210,6 +288,8 @@ class PiProactiveRuntime(ProactiveRuntime):
 
         if reason:
             self.offer = None
+        self._show_intervention(mode)
+        if reason:
             self.ui.update(proactive=reason)
         elif self.offer is not None:
             self.ui.update(proactive='알림 준비' if self.speak else '사진 조건 충족 · 자동 발화 꺼짐')
@@ -230,17 +310,22 @@ class PiProactiveRuntime(ProactiveRuntime):
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
+                    self._studio_task()
                     await self._reset('runtime_error')
+                    if self.ui.state.get('mode', 'idle') == 'idle':
+                        self.ui.update(intervention_state='error')
                     self.ui.update(proactive='선제 알림 연결 확인 필요')
                     print('[pi-proactive]', type(exc).__name__)
                     await asyncio.sleep(5)
                 await asyncio.sleep(.2)
         finally:
             self.offer = None
+            self._studio_task()
 
     async def close(self):
         if self.task:
             self.task.cancel()
             await asyncio.gather(self.task, return_exceptions=True)
+        self._studio_task()
         await self.scene.close()
         await asyncio.to_thread(self.camera.close)

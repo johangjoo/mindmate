@@ -23,18 +23,18 @@ class UserProfileCreate(BaseModel):
 
     user_name: str = Field(
         description="사용자 실명 또는 닉네임. (`user_name`)",
-        examples=["김민수"],
+        examples=["테스트 사용자"],
     )
     age: int | None = Field(
         default=None,
         ge=0,
         description="사용자 나이. 선택 사항. (`age`)",
-        examples=[23],
+        examples=[26],
     )
     birth_date: date | None = Field(
         default=None,
         description="생년월일. YYYY-MM-DD 형식. 선택 사항. (`birth_date`)",
-        examples=["2002-03-15"],
+        examples=["2000-01-01"],
     )
     persona: str | None = Field(
         default=None,
@@ -42,12 +42,12 @@ class UserProfileCreate(BaseModel):
             "AI 어시스턴트의 말투·성격 지시문. 세션 프롬프트에 그대로 삽입됩니다. "
             "선택 사항. (`persona`)"
         ),
-        examples=["친한 친구처럼 반말로 편하게 대화해줘."],
+        examples=["결론부터 짧게 답해 줘."],
     )
     robot_name: str | None = Field(
         default=None,
         description="사용자가 로봇을 부르는 이름. 세션 프롬프트에 사용됩니다. 선택 사항. (`robot_name`)",
-        examples=["진석"],
+        examples=["하늘"],
     )
     job: str | None = Field(
         default=None,
@@ -57,31 +57,31 @@ class UserProfileCreate(BaseModel):
     living_info: str | None = Field(
         default=None,
         description="거주 환경 요약. 선택 사항. (`living_info`)",
-        examples=["가족과 함께 거주 중인 4학년 대학생."],
+        examples=["기숙사 생활"],
     )
     location: str | None = Field(
         default=None,
         description="주요 거주 지역 또는 도시명. 선택 사항. (`location`)",
-        examples=["경기도 안산시"],
+        examples=["예시 도시"],
     )
     habit: str | None = Field(
         default=None,
         description="평소 취미·생활 습관 요약. 선택 사항. (`habit`)",
-        examples=["주말에 등산하거나 유튜브로 요리 영상 보는 걸 좋아함."],
+        examples=["주말 독서"],
     )
 
     model_config = {
         "json_schema_extra": {
             "example": {
-                "user_name": "김민수",
-                "age": 23,
-                "birth_date": "2002-03-15",
-                "persona": "친한 친구처럼 반말로 편하게 대화해줘.",
-                "robot_name": "진석",
+                "user_name": "테스트 사용자",
+                "age": 26,
+                "birth_date": "2000-01-01",
+                "persona": "결론부터 짧게 답해 줘.",
+                "robot_name": "하늘",
                 "job": "대학생",
-                "living_info": "가족과 함께 거주 중인 4학년 대학생.",
-                "location": "경기도 안산시",
-                "habit": "주말에 등산하거나 유튜브로 요리 영상 보는 걸 좋아함.",
+                "living_info": "기숙사 생활",
+                "location": "예시 도시",
+                "habit": "주말 독서",
             }
         }
     }
@@ -96,7 +96,7 @@ class Turn(BaseModel):
     )
     text: str = Field(
         description="발화 내용. (`text`)",
-        examples=["오늘 강화학습 공부했어."],
+        examples=["오늘은 분수를 공부했어."],
     )
 
 
@@ -136,8 +136,8 @@ class SessionCreate(BaseModel):
                 "session_date": "2026-05-26",
                 "character_id": "study",
                 "turns": [
-                    {"role": "user", "text": "오늘은 TD learning 공부했어. bootstrapping이 핵심이더라"},
-                    {"role": "assistant", "text": "맞아요. 다음 추정값으로 현재 추정값을 업데이트하는 게 TD의 핵심입니다."},
+                    {"role": "user", "text": "분모는 어디에 써?"},
+                    {"role": "assistant", "text": "분수선 아래에 써요."},
                 ],
             }
         }

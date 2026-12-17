@@ -91,7 +91,7 @@ def load_config() -> AppConfig:
     return AppConfig(
         api_key=api_key,
         model=model,
-        reasoning_effort=os.getenv("OPENAI_REALTIME_REASONING_EFFORT", "low").strip(),
+        reasoning_effort=os.getenv("OPENAI_REALTIME_REASONING_EFFORT", "medium").strip(),
         transcribe_model=os.getenv("OPENAI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe").strip(),
         picovoice_access_key=picovoice_access_key,
         memory_server_url=os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/"),

@@ -1,8 +1,11 @@
 from __future__ import annotations
 
 import argparse
+import gc
 import json
+import os
 import threading
+import time
 import traceback
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -41,9 +44,12 @@ class TTSState:
         profiles: dict[str, SpeakerProfile],
         default_character_id: str,
         model_dir: Path | None = None,
+        loader=None,
     ) -> None:
         self.model = model
         self.torch = torch
+        self.loader = loader
+        self.last_used = 0.
         self.profiles = profiles
         self.default_character_id = default_character_id
         self.model_dir = model_dir or Path(MODEL_DIRECTORY_NAME)
@@ -60,7 +66,26 @@ class TTSState:
     def pcm_chunks(self, text: str, character_id: str):
         profile = self.resolve_profile(character_id)
         with self.lock:
-            for item in synthesis_chunks(
+            if self.model is None:
+                self.model, self.torch = self.loader()
+            try:
+                yield from self._synthesize(text, profile)
+            finally:
+                self.last_used = time.monotonic()
+
+    def release_idle(self):
+        if self.loader is None or self.model is None or not self.lock.acquire(False):
+            return
+        try:
+            if time.monotonic() - self.last_used > 300:
+                self.model = None
+                gc.collect()
+                self.torch.cuda.empty_cache()
+        finally:
+            self.lock.release()
+
+    def _synthesize(self, text, profile):
+        for item in synthesis_chunks(
                 self.model,
                 mode=profile.mode,
                 text=text,
@@ -70,19 +95,19 @@ class TTSState:
                 speaker_id=profile.speaker_id,
                 stream=True,
             ):
-                speech = item["tts_speech"].detach().reshape(-1)
-                pcm16 = (
-                    speech.clamp(-1.0, 1.0)
-                    .mul(32767.0)
-                    .round()
-                    .to(self.torch.int16)
-                    .cpu()
-                    .contiguous()
-                    .numpy()
-                    .tobytes()
-                )
-                if pcm16:
-                    yield pcm16
+            speech = item["tts_speech"].detach().reshape(-1)
+            pcm16 = (
+                speech.clamp(-1.0, 1.0)
+                .mul(32767.0)
+                .round()
+                .to(self.torch.int16)
+                .cpu()
+                .contiguous()
+                .numpy()
+                .tobytes()
+            )
+            if pcm16:
+                yield pcm16
 
 
 class TTSServer(ThreadingHTTPServer):
@@ -92,6 +117,9 @@ class TTSServer(ThreadingHTTPServer):
     def __init__(self, address: tuple[str, int], state: TTSState) -> None:
         self.state = state
         super().__init__(address, TTSHandler)
+
+    def service_actions(self):
+        self.state.release_idle()
 
 
 class TTSHandler(BaseHTTPRequestHandler):
@@ -109,7 +137,9 @@ class TTSHandler(BaseHTTPRequestHandler):
                 "model": MODEL_ID,
                 "model_source": self.server.state.model_source,
                 "model_dir": self.server.state.model_dir.name,
-                "sample_rate": int(self.server.state.model.sample_rate),
+                "sample_rate": int(getattr(self.server.state.model, "sample_rate", 24000)),
+                "loaded": self.server.state.model is not None,
+                "busy": self.server.state.lock.locked(),
                 "default_character_id": self.server.state.default_character_id,
                 "characters": sorted(self.server.state.profiles),
                 "speakers": {
@@ -283,6 +313,18 @@ def _resolve_profile_path(
     return path
 
 
+def load_registered_model(paths, profiles):
+    print(f"[tts-server] loading {MODEL_ID}", flush=True)
+    model, torch, _, _ = load_model(paths)
+    for profile in profiles.values():
+        register_speaker(
+            model, mode=profile.mode, speaker_id=profile.speaker_id,
+            prompt_audio=profile.prompt_audio, prompt_text=profile.prompt_text,
+            instruct=profile.instruct,
+        )
+    return model, torch
+
+
 def main() -> None:
     args = parse_args()
     paths = resolve_runtime_paths()
@@ -307,34 +349,22 @@ def main() -> None:
             )
         }
 
-    print(f"[tts-server] loading {MODEL_ID}", flush=True)
-    model, torch, _, load_seconds = load_model(paths)
-    registration_seconds = 0.0
-    for profile in profiles.values():
-        registration_seconds += register_speaker(
-            model,
-            mode=profile.mode,
-            speaker_id=profile.speaker_id,
-            prompt_audio=profile.prompt_audio,
-            prompt_text=profile.prompt_text,
-            instruct=profile.instruct,
-        )
-        print(
-            f"[tts-server] registered {profile.character_id} -> {profile.speaker_id}",
-            flush=True,
-        )
+    lazy = os.getenv("MINDMATE_COSY_LAZY") == "1"
+    def loader():
+        return load_registered_model(paths, profiles)
+    model, torch = (None, None) if lazy else loader()
     state = TTSState(
         model=model,
         torch=torch,
         profiles=profiles,
         default_character_id=default_character_id,
         model_dir=paths.model,
+        loader=loader if lazy else None,
     )
     server = TTSServer((args.host, args.port), state)
     print(
         f"[tts-server] ready http://{args.host}:{args.port} "
-        f"(load={load_seconds:.2f}s, register={registration_seconds:.2f}s, "
-        f"sample_rate={model.sample_rate}, characters={','.join(profiles)})",
+        f"(lazy={lazy}, characters={','.join(profiles)})",
         flush=True,
     )
     try:

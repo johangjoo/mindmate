@@ -12,6 +12,8 @@ except ModuleNotFoundError:
 def create_wakeword_detector(
     config: AppConfig,
     on_recognition: Callable[[str, str], None] | None = None,
+    *,
+    prefer_name: bool = False,
 ):
     if config.profile.wake_engine == "sherpa":
         detector_class = load_sherpa_detector()
@@ -19,9 +21,10 @@ def create_wakeword_detector(
             wake_phrases=config.profile.wake_phrases,
             model_dir=config.profile.wake_model_path,
             threshold=config.profile.wake_sensitivity,
-            debounce_seconds=config.profile.wake_debounce_seconds,
+            debounce_seconds=0.0 if prefer_name else config.profile.wake_debounce_seconds,
             input_device=config.profile.input_device,
             on_recognition=on_recognition,
+            prefer_name=prefer_name,
         )
 
     if config.profile.wake_engine == "porcupine":

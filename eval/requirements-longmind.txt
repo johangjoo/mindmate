@@ -1,0 +1,4 @@
+# In addition to root requirements.txt; native token counting, no model weights.
+tiktoken==0.14.0
+tokenizers==0.23.3
+jinja2==3.1.6

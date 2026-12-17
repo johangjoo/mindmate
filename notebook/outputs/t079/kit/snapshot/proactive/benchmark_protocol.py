@@ -3,7 +3,7 @@ import math
 
 from proactive.intent_protocol import unique_pairs
 
-VARIANTS = ('v1', 'v2', 'j', 'v2_legacy', 'v3')
+VARIANTS = ('v1', 'v2', 'j', 'v2_legacy', 'v3', 'v3_5')
 SCHEMA = 1
 
 

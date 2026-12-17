@@ -9,6 +9,17 @@ import sys
 import time
 
 
+def configure_camera(camera, index):
+    # IMX219's native 640x480 mode reads only the central 1280x960 pixels.
+    # Use full-field binning, then let the ISP scale to the unchanged pipe size.
+    mode = {}
+    if camera.global_camera_info()[index].get('Model', '').lower() == 'imx219':
+        mode['sensor'] = {'output_size': (1640, 1232)}
+    camera.configure(camera.create_video_configuration(
+        main={'size': (640, 480), 'format': 'BGR888'}, buffer_count=2,
+        controls={'FrameRate': 10}, **mode))
+
+
 def main():
     def stop_capture(signum, frame):
         raise KeyboardInterrupt
@@ -19,9 +30,7 @@ def main():
     args = parser.parse_args()
     camera = Picamera2(args.index)
     try:
-        camera.configure(camera.create_video_configuration(
-            main={'size': (640, 480), 'format': 'BGR888'}, buffer_count=2,
-            controls={'FrameRate': 10}))
+        configure_camera(camera, args.index)
         camera.start()
         while True:
             frame = camera.capture_array('main')

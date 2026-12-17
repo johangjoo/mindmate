@@ -10,13 +10,9 @@
 
 ---
 
-## 현재 기본 엔진: sherpa-onnx
+## 콘솔 실행용 sherpa-onnx
 
-### 배경
-
-기존 openWakeWord는 영어 발음 기반 커스텀 모델 학습이 필요해 한국어 호출어("진석아" 등)를
-정확히 감지하기 어려웠습니다. sherpa-onnx의 한국어 스트리밍 ASR 모델로 교체하여
-별도 학습 없이 한국어 호출어를 인식합니다.
+아래 설정은 `src/main.py`에서 사용한다. 시험 앱의 수동 대화는 호출어 설치 없이 시작할 수 있다. 일반·촬영 앱은 각 앱의 모델 설치 안내를 따른다.
 
 ### 동작 방식
 
@@ -30,7 +26,7 @@ sherpa-onnx OnlineRecognizer (한국어 zipformer int8)
 OpenAI Realtime API 세션 시작
 ```
 
-호출어 후보를 여러 개 등록하는 방식으로 연음(진석아 → 진서가 등)을 커버합니다.
+호출어 후보를 여러 개 등록하는 방식으로 연음(로봇아 → 로보사 등)을 커버합니다.
 
 ### 아키텍처 (라즈베리파이 기준)
 
@@ -75,13 +71,15 @@ pip install "https://files.pythonhosted.org/packages/6a/6c/4f15592dde8c32f5f17f4
 pip install sherpa-onnx
 ```
 
-### 프로필 설정 (`settings/assistant_profile.pi.json`)
+### 프로필 설정 (`settings/assistant_profile.pc.json`)
 
 ```json
+{
 "wake_engine": "sherpa",
-"wake_phrases": ["진석", "진석아", "진서가", "진스기", ...],
+"wake_phrases": ["로봇", "로봇아", "로보사"],
 "wake_model_path": "models/sherpa-onnx-streaming-zipformer-korean-2024-06-16",
 "wake_sensitivity": 1.0
+}
 ```
 
 - `wake_phrases`: 텍스트에 포함되면 감지로 판정하는 키워드 목록 (연음 변형 포함)
@@ -94,5 +92,5 @@ pip install sherpa-onnx
 python tools/test_sherpa_wakeword.py
 
 # 키워드 커스텀
-python tools/test_sherpa_wakeword.py --wakeword 진석,진석아,진서가
+python tools/test_sherpa_wakeword.py --wakeword 로봇,로봇아,로보사
 ```

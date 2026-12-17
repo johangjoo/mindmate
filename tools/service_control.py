@@ -18,6 +18,7 @@ STATE = ROOT / 'outputs/public-service'
 STOP_FILE = STATE / 'stop.requested'
 TASK = 'MindMate Public Services'
 DISTRO = 'Ubuntu-22.04'
+TTS_UNIT = 'mindmate-qwen-tts.service'
 DOCKER = ['docker', '--context', 'desktop-linux']
 HIDDEN = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
 
@@ -52,10 +53,11 @@ def health_json(url, headers=None):
 def pc_health():
     api = health_json('http://127.0.0.1:8000/health')
     db = health_json('http://127.0.0.1:8000/health/db') if api else None
-    voice = health_json('http://127.0.0.1:18766/health')
+    voice = health_json('http://127.0.0.1:18786/health')
     return dict(api=bool(api and api.get('status') == 'ok'),
                 db=bool(db and db.get('db') == 'ok'),
-                voice=bool(voice and voice.get('status') == 'ready'))
+                voice=bool(voice and voice.get('status') == 'ready' and
+                           voice.get('loaded_model') == 'qwen-1.7b' and voice.get('warmed') is True))
 
 
 def wait_for_pc_ready(timeout=180):
@@ -110,7 +112,7 @@ def require_matching_host(mode):
 
 
 def print_status(mode, core):
-    print('PC services: API / PostgreSQL / voice. VLM mode: ' + mode)
+    print('PC services: API / PostgreSQL / Qwen3-TTS 1.7B. VLM mode: ' + mode)
     for name in ('api','db','voice'):
         print(name.upper() + ': ' + ('ready' if core[name] else 'unavailable'))
     if mode == 'worker':
@@ -208,6 +210,21 @@ def wsl(*args, timeout=40, required=True):
     return run(['wsl.exe', '-d', DISTRO, '-u', 'root', '--exec', *args], timeout, required)
 
 
+def require_voice_unit_disabled(unit):
+    # VoxCPM2 shares Qwen's port. CosyVoice can pull VoxCPM2 in via WantedBy.
+    result = wsl('systemctl', 'show', unit,
+                 '--property=LoadState,ActiveState,UnitFileState', required=False)
+    fields = dict(line.split('=', 1) for line in result.stdout.splitlines() if '=' in line)
+    if (result.returncode in (0, 4) and fields.get('LoadState') == 'not-found'
+            and fields.get('ActiveState') == 'inactive'):
+        return
+    if result.returncode or not fields.get('ActiveState') or not fields.get('UnitFileState'):
+        raise RuntimeError(f'Could not check {unit} before starting Qwen3-TTS 1.7B.')
+    if (fields['ActiveState'] not in ('inactive', 'failed')
+            or fields['UnitFileState'] not in ('disabled', 'masked')):
+        raise RuntimeError(f'Stop and disable {unit} before starting Qwen3-TTS 1.7B on port 18786.')
+
+
 def stop_docker():
     """Never use a selected remote context or stop another project's container."""
     engine = run(DOCKER + ['info', '--format', '{{.ServerVersion}}'], required=False)
@@ -265,7 +282,7 @@ def stop():
             print('WSL TTS is already stopped; Ubuntu was not started.')
             return
         # Boot recovery resumes only when the PC server launcher enables it again.
-        wsl('systemctl', 'disable', '--now', 'mindmate-tts.service')
+        wsl('systemctl', 'disable', '--now', TTS_UNIT)
         wsl('pkill', '-f', '^mindmate-wsl-keepalive infinity$', required=False)
 
     attempt('[1/4] Stopping automatic recovery, API and VLM...', stop_host)
@@ -300,20 +317,25 @@ def start_postgres():
 def start():
     mode = load_settings_mode()  # Validate before Docker/WSL or service changes.
     require_matching_host(mode)
+    for unit in ('mindmate-voxcpm-tts.service', 'mindmate-tts.service'):
+        require_voice_unit_disabled(unit)
     print('[1/3] Starting Docker and the existing PostgreSQL container...', flush=True)
     start_postgres()
     STATE.mkdir(parents=True, exist_ok=True)
     STOP_FILE.unlink(missing_ok=True)
     try:
-        print('[2/3] Starting WSL TTS (18766)...', flush=True)
-        wsl('systemctl', 'enable', '--now', 'mindmate-tts.service', timeout=60)
+        print('[2/3] Starting Qwen3-TTS 1.7B (18786)...', flush=True)
+        # Older installations use WantedBy=mindmate-tts.service. Link Qwen
+        # to WSL boot directly so it can also start with CosyVoice disabled.
+        wsl('systemctl', 'add-wants', 'multi-user.target', TTS_UNIT)
+        wsl('systemctl', 'start', TTS_UNIT, timeout=60)
         print('[3/3] Starting API (8000)' + (' and local VLM (18767)...' if mode == 'local' else '; VLM runs on the notebook...'), flush=True)
         # Also works if the optional login task is disabled/missing. The host lock
         # prevents duplicate supervisors; no configuration of the task is changed.
         with (STATE / 'host.log').open('ab', buffering=0) as log:
             subprocess.Popen([str(ROOT / '.venv/Scripts/pythonw.exe'), str(ROOT / 'tools/service_host.py')],
                              cwd=ROOT, stdout=log, stderr=log, creationflags=HIDDEN)
-        print('Waiting for PC API, PostgreSQL and voice readiness...', flush=True)
+        print('Waiting for PC API, PostgreSQL and Qwen3-TTS 1.7B warm-up...', flush=True)
         core = wait_for_pc_ready()
     except Exception:
         STOP_FILE.touch()

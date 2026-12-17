@@ -1,6 +1,6 @@
 """One host-owned camera, cached server rules, and bounded VLM opportunities."""
 import asyncio
-from dataclasses import dataclass
+from dataclasses import dataclass, field, replace
 from datetime import datetime, timezone, timedelta
 import json
 import os
@@ -24,6 +24,7 @@ class Offer:
     observed: float
     signature: list
     character_id: str
+    scene_confirmed: bool = field(default=False, kw_only=True)
 
 
 class ProactiveRuntime:
@@ -43,6 +44,7 @@ class ProactiveRuntime:
         self.exhibition_reset_id = None
         self.scene_epoch = 0
         self.last_signature = None
+        self.validation_reason = None
         self._refresh_lock = asyncio.Lock()
 
     @classmethod
@@ -133,10 +135,9 @@ class ProactiveRuntime:
         if offer:
             if self.ui.character_id != offer.character_id:
                 return '캐릭터 변경'
-            # Opportunity freshness matters until the first sample, not forever.
-            # During speech the camera serves STOP; a posture change alone must not
-            # cut a reminder off. Presence/settings/task checks above/below remain.
-            if not playing:
+            # Only the original VLM evidence expires. Pi and Studio check live
+            # frames, presence, settings and the task before the first sample.
+            if not playing and not offer.scene_confirmed:
                 if not 0 <= now-offer.observed <= 20:
                     return '영상 판단 만료'
                 if scene_distance(frame['signature'],offer.signature) > .08:
@@ -159,15 +160,20 @@ class ProactiveRuntime:
     async def validate(self,offer, *, playing=False):
         try:
             await self.refresh()
-            return self.gate(offer,playing=playing) is None
+            self.validation_reason = self.gate(offer,playing=playing)
         except Exception:
-            return False
+            self.validation_reason = '서버 확인 필요'
+        return self.validation_reason is None
 
     def take_offer(self):
         offer,self.offer = self.offer,None
         if (not self.speak or not offer or self.ui.state.get('mode')!='idle'
                 or self.gate(offer) or self.cooling_down(offer.task)):
             return None
+        if getattr(self.ui, 'studio', False) is True or getattr(self, 'robot', False) is True:
+            # The client clears pending immediately. Carry the decision on the
+            # handed-off copy only; future candidates must pass the full gate.
+            offer = replace(offer, scene_confirmed=True)
         self.pending = offer
         if self.kind(offer.task)=='followup':
             self.followup_cooldown_until = self.clock()+300

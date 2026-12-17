@@ -54,13 +54,8 @@ class SherpaWakeWordDetector:
     async def wait_for_wake_phrase(self) -> str:
         """웨이크워드가 감지될 때까지 블록하고, 감지된 phrase 를 반환한다."""
         stream      = self._recognizer.create_stream()
-        last_text   = ""
         _clear_queue(self._queue)
-
-        print(
-            f"[sherpa] 대기 중 | 키워드: {', '.join(self._wake_phrases)} "
-            f"| device={self._input_device or 'default'}"
-        )
+        print("[sherpa] 대기 중")
 
         def _mic_cb(indata, frames, time_info, status):
             try:
@@ -90,13 +85,9 @@ class SherpaWakeWordDetector:
 
                 text = self._recognizer.get_result(stream).strip()
 
-                if text and text != last_text:
-                    last_text = text
-                    print(f"[sherpa] 인식중: {text}")
-
                 matched = self._detect(text)
                 if matched:
-                    print(f"[sherpa] ✅ 감지: '{matched}' ← \"{text}\"")
+                    print("[sherpa] 호출어 감지")
                     if self._on_recognition:
                         self._on_recognition("detect", matched)
                     if self._debounce > 0:
@@ -105,7 +96,6 @@ class SherpaWakeWordDetector:
 
                 if self._recognizer.is_endpoint(stream):
                     stream    = self._recognizer.create_stream()
-                    last_text = ""
 
     def close(self) -> None:
         pass

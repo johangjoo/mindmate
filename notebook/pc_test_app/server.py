@@ -10,6 +10,7 @@ from fastapi import FastAPI, WebSocket, WebSocketDisconnect, Request
 from fastapi.responses import JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 from pc_test_app.backend import Desk
+from pc_test_app.response_language import LanguageError, parse_update
 from pc_test_app.voice_library import VoiceLibraryError, MAX_AUDIO_BYTES
 
 
@@ -52,6 +53,8 @@ def create_app(desk=None, *, port=18768, configure=True):
     async def lifespan(app):
         if configure:
             desk.configure()
+            if desk.languages.client:
+                desk.language_task = asyncio.create_task(desk.languages.poll(lambda: desk.viewers))
             await desk.restore_voice_library(restore_output=True)
             desk.start_reminders()
         try:
@@ -131,6 +134,24 @@ def create_app(desk=None, *, port=18768, configure=True):
         if not isinstance(value, dict):
             raise VoiceLibraryError('invalid_voice_request', 400)
         return value
+
+    @app.post('/api/response-language')
+    async def change_response_language(request: Request):
+        if request.headers.get('origin') not in origins:
+            return JSONResponse({'error': 'origin_rejected'}, status_code=403)
+        if request.headers.get('content-type', '').split(';', 1)[0].lower() != 'application/json':
+            return JSONResponse({'error': 'invalid'}, status_code=400)
+        try:
+            language, version = parse_update(await voice_body(request, 1024))
+        except VoiceLibraryError as exc:
+            return JSONResponse({'error': 'invalid'}, status_code=exc.status)
+        except LanguageError:
+            return JSONResponse({'error': 'invalid'}, status_code=400)
+        try:
+            await desk.languages.save(language, version)
+        except LanguageError as exc:
+            return JSONResponse({'error': exc.code}, status_code=409 if exc.code == 'conflict' else 503)
+        return desk.languages.snapshot()
 
     @app.get('/api/voices')
     async def voice_list(request: Request):

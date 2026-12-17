@@ -32,6 +32,26 @@ def task(**changes):
 
 
 class BatchExtractionTests(unittest.TestCase):
+    def test_foreign_original_turns_and_korean_search_fields_are_independent(self):
+        quote = '明日午後３時半に佐藤さんと『君の名は。』を観る。'
+        rows = [session(transcript=[dict(role='user', text=quote),
+                                    dict(role='assistant', text='楽しんできてね。')])]
+        original = copy.deepcopy(rows)
+        result, req = self.extract(rows, dict(
+            facts=[fact(content='佐藤와 『君の名は。』를 보러 갈 예정이다.',
+                        summary_for_prompt='佐藤와 『君の名は。』 관람 예정', event_time='2026-11-03')],
+            future_tasks=[task(source_quote=quote, title='佐藤와 『君の名は。』 관람',
+                               due_date='2026-11-03', due_time='15:30', time_precision='minute')]))
+        self.assertEqual(rows, original)
+        system, user = req.call_args.args[2]
+        self.assertIn('한국어로 작성', system['content'])
+        self.assertIn('원어 표기', system['content'])
+        self.assertEqual([t['text'] for t in json.loads(user['content'])['dialogue']],
+                         [t['text'] for t in rows[0]['transcript']])
+        self.assertEqual(result[0]['future_tasks'][0]['source_quote'], quote)
+        self.assertEqual(result[0]['future_tasks'][0]['title'], '佐藤와 『君の名は。』 관람')
+        self.assertEqual(result[0]['facts'][0]['summary_for_prompt'], '佐藤와 『君の名は。』 관람 예정')
+
     def extract(self, sessions, data, character="study"):
         with patch.object(memory, "MODEL_EXTRACTION", "gpt-5.4-mini-2026-03-17"), \
                 patch.object(memory, "get_client", return_value=Mock()), \

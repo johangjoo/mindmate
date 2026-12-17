@@ -2,15 +2,37 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
 from typing import Any, Literal
 
 import websockets
 from websockets.client import WebSocketClientProtocol
+from session_prompt import RESPONSE_LANGUAGES, response_language_instruction
 
 
 EventHandler = Callable[[dict[str, Any]], Awaitable[None]]
+
+LANGUAGE_SCOPES = ("persistent", "session", "next_session")
+_LANGUAGE_TOOL = {
+    "type": "function",
+    "name": "set_response_language",
+    "description": (
+        "사용자가 명시적으로 답변 언어 설정을 바꿀 때만 사용한다. "
+        "앞으로 또는 다음부턴 persistent, 이번 대화만 session, 다음 대화부터 next_session. "
+        "한 번 번역하거나 특정 언어로 입력한 것만으로는 호출하지 않는다."
+    ),
+    "parameters": {
+        "type": "object",
+        "properties": {
+            "language": {"type": "string", "enum": list(RESPONSE_LANGUAGES)},
+            "scope": {"type": "string", "enum": list(LANGUAGE_SCOPES)},
+        },
+        "required": ["language", "scope"],
+        "additionalProperties": False,
+    },
+}
 
 
 # Realtime 연결에 필요한 최소 설정 묶음입니다.
@@ -28,9 +50,10 @@ class RealtimeClientOptions:
     vad_silence_duration_ms: int = 350
     transcribe_model: str = "gpt-4o-mini-transcribe"
     # Realtime 추론 강도 (빈 문자열이면 미전송)
-    reasoning_effort: str = "low"
+    reasoning_effort: str = "medium"
     tools: tuple[dict[str, Any], ...] = field(default_factory=tuple)
     output_modality: Literal["audio", "text"] = "audio"
+    response_language: str | None = None
 
 
 class RealtimeClient:
@@ -40,30 +63,46 @@ class RealtimeClient:
         self._options = options
         self._socket: WebSocketClientProtocol | None = None
 
+    def instructions_for_language(self, code: str) -> str:
+        # Retain the exact profile, memory and speech rules. Only our leading
+        # language block can be replaced by a subsequent instructions update.
+        body = self._options.instructions
+        if self._options.response_language is not None:
+            prefix = response_language_instruction(self._options.response_language) + "\n\n"
+            body = body.removeprefix(prefix)
+        return response_language_instruction(code) + "\n\n" + body
+
     # 소켓 연결을 만들고 세션 기본값을 서버에 적용합니다.
     async def connect(self) -> None:
         if self._socket is not None:
             raise RuntimeError("Realtime 클라이언트가 이미 연결되어 있습니다.")
 
         url = f"wss://api.openai.com/v1/realtime?model={self._options.model}"
+        # Never include tool arguments, results or credentials in debug wire logs.
+        transport = {}
+        if any(tool.get("name") == "search_web" for tool in self._options.tools):
+            logger = logging.Logger("mindmate.realtime.transport")
+            logger.disabled = True
+            transport["logger"] = logger
         self._socket = await websockets.connect(
-            url,
+            url, **transport,
             additional_headers={
                 "Authorization": f"Bearer {self._options.api_key}",
             },
         )
 
-        transcription_config: dict[str, Any] = {
-            "model": self._options.transcribe_model,
-            "language": self._options.language,
-        }
+        code = self._options.response_language
+        transcription_config: dict[str, Any] = {"model": self._options.transcribe_model}
+        if code is None and self._options.language:
+            transcription_config["language"] = self._options.language
         if self._options.transcription_prompt:
             transcription_config["prompt"] = self._options.transcription_prompt
 
         session: dict[str, Any] = {
             "type": "realtime",
             "model": self._options.model,
-            "instructions": self._options.instructions,
+            "instructions": (self.instructions_for_language(code) if code is not None
+                             else self._options.instructions),
             "output_modalities": [self._options.output_modality],
             "audio": {
                 "input": {
@@ -97,8 +136,12 @@ class RealtimeClient:
         if self._options.reasoning_effort:
             session["reasoning"] = {"effort": self._options.reasoning_effort}
 
-        if self._options.tools:
-            session["tools"] = list(self._options.tools)
+        tools = list(self._options.tools)
+        if code is not None:
+            tools = [tool for tool in tools if tool.get("name") != _LANGUAGE_TOOL["name"]]
+            tools.append(_LANGUAGE_TOOL)
+        if tools:
+            session["tools"] = tools
             session["tool_choice"] = "auto"
 
         await self.send_event({"type": "session.update", "session": session})

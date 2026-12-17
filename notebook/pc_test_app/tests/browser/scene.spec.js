@@ -9,12 +9,12 @@ const thresholds={frequent:.55,occasional:.70,when_needed:.85};
 const ysiJudgement=(changes={})=>judgement({policy:'ysi',required:1,threshold:thresholds[changes.frequency||'frequent'],...changes});
 const ysiRow=(changes={})=>({judgement_schema:2,policy:'ysi',frequency:'frequent',required:1,policy_epoch:1,policy_round:1,streak:1,condition_met:true,
   score:.55,threshold:thresholds[changes.frequency||'frequent'],effective_allowed:true,run_id:'ysi-1',number:1,ended_at:'2026-12-01T01:02:03+00:00',raw_verdict:'allowed',error:null,...changes});
-const ysiCase=({frequency='frequent',score=.55,effective_allowed=true,rawAllowed=true,rawDecision='WAIT'}={})=>{
+const ysiCase=({variant='v3',frequency='frequent',score=.55,effective_allowed=true,rawAllowed=true,rawDecision='WAIT'}={})=>{
   const row=ysiRow({frequency,score,effective_allowed,streak:effective_allowed?1:0,condition_met:effective_allowed===true,raw_verdict:rawAllowed?'allowed':'disallowed'});
-  return {analysis_variant:'v3',analysis_frame_count:3,analysis_collection:collection(null,0),analysis_phase:'paused',analysis_error:'',analysis_draining:false,analyzing:false,
+  return {analysis_variant:variant,analysis_frame_count:3,analysis_collection:collection(null,0),analysis_phase:'paused',analysis_error:'',analysis_draining:false,analyzing:false,
     analysis_judgement:ysiJudgement({...row,schema:2,recent:[row],action_ready:effective_allowed===true}),
-    analysis_result:{...observation,variant:'v3',allowed:rawAllowed,prediction:{decision:rawDecision,score},now:'  Phone visible.\n원문 그대로  '},
-    analysis_test:finished({...row,variant:'v3'}),analysis_measurements:{v3:{...row,variant:'v3',valid:true,allowed:rawAllowed,total_s:15,roundtrip_s:5}}};
+    analysis_result:{...observation,variant,allowed:rawAllowed,prediction:{decision:rawDecision,score},now:'  Phone visible.\n원문 그대로  '},
+    analysis_test:finished({...row,variant}),analysis_measurements:{[variant]:{...row,variant,valid:true,allowed:rawAllowed,total_s:15,roundtrip_s:5}}};
 };
 
 test('final judgement uses consecutive policy and current freshness below the history',async({page})=>{
@@ -116,8 +116,9 @@ test('policy and frequency changes require matching acknowledgement and compatib
   await expect(page.getByTestId('analysis-status')).toHaveText('측정 모드 확인 중');
   f.update({analysis_variant:'v3'});
   await expect(policy).toBeEnabled();await expect(start).toBeEnabled();
-  await expect(modes.getByRole('button')).toHaveCount(1);
+  await expect(modes.getByRole('button')).toHaveCount(2);
   await expect(modes.getByRole('button',{name:'V3',exact:true})).toHaveAttribute('aria-pressed','true');
+  await expect(modes.getByRole('button',{name:'V3.5',exact:true})).toHaveAttribute('aria-pressed','false');
   await frequency.selectOption('occasional');
   expect(f.commands.at(-1)).toEqual({type:'analysis_judgement',policy:'ysi',frequency:'occasional'});
   f.update({analysis_variant:'v2_legacy',analysis_judgement:judgement({frequency:'occasional',required:2})});
@@ -130,6 +131,69 @@ test('policy and frequency changes require matching acknowledgement and compatib
   await expect(policy).toBeEnabled();await expect(modes.getByRole('button')).toHaveCount(4);
   await expect(modes.getByRole('button',{name:'V2 이전',exact:true})).toHaveAttribute('aria-pressed','true');
   expect(f.commands.every(command=>command.type==='analysis_judgement')).toBeTruthy();
+});
+
+test('YSI V3.5 waits for mode acknowledgement, runs once and keeps separate score rows',async({page})=>{
+  const previous=ysiCase();
+  const f=await fixture(page,previous);
+  const v3=page.getByRole('button',{name:'V3',exact:true}),v35=page.getByRole('button',{name:'V3.5',exact:true});
+  const start=page.getByRole('button',{name:'테스트 1회',exact:true});
+  const frequency=page.getByLabel('빈도',{exact:true}),policy=page.getByLabel('판정 방식',{exact:true});
+  await page.getByLabel('실제 행동',{exact:true}).selectOption('휴식');
+  await v35.click();
+  expect(f.commands).toEqual([{type:'analysis_variant',variant:'v3_5'}]);
+  f.update(previous);
+  for(const control of [start,v3,v35,frequency,policy])await expect(control).toBeDisabled();
+  f.update({analysis_variant:'v3_5',analysis_judgement:ysiJudgement({policy_epoch:2}),analysis_result:null,analysis_test:null});
+  await expect(v35).toHaveAttribute('aria-pressed','true');
+  await expect(start).toBeEnabled();
+  await expect(page.getByTestId('photo-count')).toHaveText('0/3');
+  await expect(page.getByLabel('사진 선택 간격').locator('span')).toHaveText(['0초','5초','10초']);
+  await expect(page.getByTestId('judgement-final')).toHaveText('판정 대기');
+  await expect(page.getByTestId('measurement-v3_5')).toHaveText('V3.5———');
+  await expect(page.getByTestId('measurement-v3')).toContainText('가능');
+  await start.click();
+  expect(f.commands).toEqual([{type:'analysis_variant',variant:'v3_5'},{type:'analyze',scenario:'휴식'}]);
+  const current=ysiCase({variant:'v3_5',score:.5499,effective_allowed:false});
+  current.analysis_test={...current.analysis_test,run_id:'ysi-2',number:2,scenario:'휴식',policy_epoch:2};
+  current.analysis_judgement={...current.analysis_judgement,policy_epoch:2};
+  current.analysis_measurements={...previous.analysis_measurements,...current.analysis_measurements};
+  for(const [phase,status] of [['collecting','collecting'],['server','running'],['draining','cancelled']]){
+    f.update({analysis_phase:phase,analysis_test:{...current.analysis_test,status},analyzing:phase==='server',analysis_draining:phase==='draining'});
+    for(const control of [start,v3,v35,frequency,policy])await expect(control).toBeDisabled();
+  }
+  f.update(current);
+  await expect(page.getByTestId('result-mode')).toHaveText('V3.5 사진 분석 결과');
+  await expect(page.getByTestId('test-summary')).toContainText('2회차 · V3.5 · 휴식 · 완료');
+  await expect(page.getByTestId('ysi-photo-score')).toHaveText('점수 0.5499 · 기준 0.55');
+  await expect(page.getByTestId('scene-verdict')).toHaveText('불가');
+  await expect(page.getByTestId('measurement-v3_5').locator('td').last()).toHaveText('불가자주점수 0.5499기준 0.55');
+  await expect(page.getByTestId('measurement-v3').locator('td').last()).toHaveText('가능자주점수 0.55기준 0.55');
+  for(const width of [1280,390,320]){
+    await page.setViewportSize({width,height:1000});
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBeTruthy();
+    await expect(v35).toBeVisible();
+  }
+  await v3.click();f.reject('모드 전환 거부');
+  await expect(v35).toBeEnabled();await expect(v35).toHaveAttribute('aria-pressed','true');
+  expect(f.commands.filter(c=>c.type==='analyze')).toHaveLength(1);
+});
+
+test('V3.5 cannot use a V3 result, a V3 score record or a JHJ policy',async({page})=>{
+  const current=ysiCase({variant:'v3_5',frequency:'when_needed',score:.85});
+  const old=ysiCase({frequency:'when_needed',score:.85});
+  const f=await fixture(page,current);
+  await expect(page.getByTestId('scene-verdict')).toHaveText('가능');
+  f.update({analysis_test:old.analysis_test,analysis_measurements:{v3_5:old.analysis_measurements.v3}});
+  await expect(page.getByTestId('scene-verdict')).toHaveText('판단불가');
+  await expect(page.getByTestId('measurement-v3_5')).toHaveText('V3.5———');
+  f.update({analysis_result:old.analysis_result});
+  await expect(page.getByTestId('photo-result')).toHaveCount(0);
+  f.update({...current,analysis_judgement:judgement()});
+  await expect(page.getByTestId('analysis-status')).toHaveText('측정 모드 확인 중');
+  await expect(page.getByTestId('judgement-final')).toHaveCount(0);
+  await expect(page.getByRole('button',{name:'테스트 1회',exact:true})).toBeDisabled();
+  expect(f.commands).toEqual([]);
 });
 
 test('YSI uses effective verdict at each score threshold including raw WAIT and preserves observations',async({page})=>{

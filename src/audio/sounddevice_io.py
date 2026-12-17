@@ -4,7 +4,9 @@ import asyncio
 import audioop
 import threading
 import time
+from collections import deque
 from collections.abc import Callable
+from contextlib import ExitStack
 
 import sounddevice as sd
 
@@ -14,6 +16,22 @@ try:
 except ModuleNotFoundError:
     from src.audio.contracts import AudioChunk, AudioFormat
     from src.audio.device_resolver import resolve_compatible_device
+
+
+_INPUT_HISTORY_SECONDS = 6
+
+
+def _device_delay(time_info: object, stream, *, capture: bool) -> float:
+    """PortAudio timestamps share the stream clock, not the system clock."""
+    current = getattr(time_info, "currentTime", None)
+    stamp = getattr(time_info, "inputBufferAdcTime" if capture else "outputBufferDacTime", None)
+    if isinstance(current, (float, int)) and isinstance(stamp, (float, int)) and stamp > 0:
+        delay = current - stamp if capture else stamp - current
+        if 0 < delay <= 2:
+            return delay
+    # Some host APIs leave the ADC/DAC timestamp zero or repeat currentTime.
+    latency = getattr(stream, "latency", 0)
+    return latency if isinstance(latency, (float, int)) and 0 < latency <= 2 else 0.0
 
 
 class SoundDeviceAudioIO:
@@ -47,13 +65,22 @@ class SoundDeviceAudioIO:
         self._input_chunk_frames = max(1, int(self._input_sample_rate * (chunk_ms / 1000)))
         self._output_chunk_frames = max(1, int(self._output_sample_rate * (chunk_ms / 1000)))
         self._loop: asyncio.AbstractEventLoop | None = None
-        self._input_queue: asyncio.Queue[AudioChunk] = asyncio.Queue(maxsize=100)
+        self._input_started = self._output_started = self._closed = False
+        max_chunks = max(1, _INPUT_HISTORY_SECONDS * self._input_sample_rate // self._input_chunk_frames)
+        self._input_queue: asyncio.Queue[AudioChunk] = asyncio.Queue(maxsize=max_chunks)
         self._playback_buffer = bytearray()
         self._playback_lock = threading.Lock()
         self._status_callback: Callable[[str], None] | None = None
         self._input_resample_state: tuple[bytes, int] | None = None
         self._output_resample_state: tuple[bytes, int] | None = None
-        self._played_output_bytes = 0
+        self._output_bytes_per_second = self._output_sample_rate * channels * 2
+        # Scheduled blocks store their first DAC sample time and real PCM byte
+        # count. Silence padding at the end of a block is not assistant speech.
+        self._scheduled: deque[tuple[float, int]] = deque()
+        self._next_dac_at = 0.0
+        self._submitted_bytes = self._tracking_start = 0
+        self._queued_bytes = self._sent_bytes = self._discarded_bytes = 0
+        self._output_underflows = 0
 
         self._input_stream = sd.RawInputStream(
             samplerate=self._input_sample_rate,
@@ -63,30 +90,67 @@ class SoundDeviceAudioIO:
             device=resolved_input_device,
             callback=self._on_input,
         )
-        self._output_stream = sd.RawOutputStream(
-            samplerate=self._output_sample_rate,
-            channels=channels,
-            dtype="int16",
-            blocksize=self._output_chunk_frames,
-            device=resolved_output_device,
-            callback=self._on_output,
-        )
+        try:
+            self._output_stream = sd.RawOutputStream(
+                samplerate=self._output_sample_rate,
+                channels=channels,
+                dtype="int16",
+                blocksize=self._output_chunk_frames,
+                device=resolved_output_device,
+                callback=self._on_output,
+            )
+        except BaseException:
+            self._input_stream.close()
+            raise
 
-    # 오디오 스트림 시작 전에 현재 asyncio 루프를 저장합니다.
-    # input callback은 별도 스레드에서 실행되므로 큐 전달에 이 루프가 필요합니다.
-    async def start(self) -> None:
+    async def start_input(self) -> None:
+        """Begin bounded, in-memory capture while a user-started session connects."""
+        if self._closed:
+            raise RuntimeError("Audio streams already closed")
+        if self._input_started:
+            return
         self._loop = asyncio.get_running_loop()
-        self._input_stream.start()
-        self._output_stream.start()
+        try:
+            self._input_stream.start()
+            self._input_started = True
+        except BaseException:
+            await self.stop()
+            raise
+
+    async def start(self) -> None:
+        await self.start_input()
+        if not self._output_started:
+            try:
+                self._output_stream.start()
+                self._output_started = True
+            except BaseException:
+                await self.stop()
+                raise
 
     async def stop(self) -> None:
-        self._input_stream.stop()
-        self._output_stream.stop()
-        self._input_stream.close()
-        self._output_stream.close()
+        if self._closed:
+            return
+        self._closed = True
+        self._loop = None
+        try:
+            with ExitStack() as cleanup:
+                cleanup.callback(self._output_stream.close)
+                cleanup.callback(self._input_stream.close)
+                if self._output_started:
+                    cleanup.callback(self._output_stream.stop)
+                if self._input_started:
+                    cleanup.callback(self._input_stream.stop)
+        finally:
+            while not self._input_queue.empty():
+                self._input_queue.get_nowait()
+            self._input_resample_state = None
+            self.clear_output_audio()
 
     async def read_input_chunk(self) -> AudioChunk:
-        return await self._input_queue.get()
+        while True:
+            chunk = await self._input_queue.get()
+            if time.time() - chunk.captured_at < _INPUT_HISTORY_SECONDS:
+                return chunk
 
     # Realtime API에서 받은 PCM16 바이트를 재생 버퍼 뒤에 붙입니다.
     def queue_output_audio(self, pcm16: bytes) -> float:
@@ -105,43 +169,79 @@ class SoundDeviceAudioIO:
 
         with self._playback_lock:
             self._playback_buffer.extend(pcm16)
+            self._queued_bytes += len(pcm16)
 
-        bytes_per_second = self._output_sample_rate * self.format.channels * 2
-        return len(pcm16) / bytes_per_second
+        return len(pcm16) / self._output_bytes_per_second
+
+    def output_counts(self) -> dict[str, int]:
+        """Lifetime output frames. Sent means handed to PortAudio, not necessarily heard."""
+        frame_bytes = self.format.channels * 2
+        with self._playback_lock:
+            return {
+                "queued": self._queued_bytes // frame_bytes,
+                "sent": self._sent_bytes // frame_bytes,
+                "discarded": self._discarded_bytes // frame_bytes,
+                "underflows": self._output_underflows,
+                "rate": self._output_sample_rate,
+            }
 
     # 사용자가 다시 말하기 시작하면 아직 재생하지 않은 출력 오디오는 버립니다.
     def clear_output_audio(self) -> None:
         with self._playback_lock:
+            self._discarded_bytes += len(self._playback_buffer)
             self._playback_buffer.clear()
+            # Explicit interruption must not wait for or credit late audio.
+            self._submitted_bytes = self._played_bytes(time.monotonic())
+            self._tracking_start = 0
+            self._scheduled.clear()
         self._output_resample_state = None
 
     def get_buffered_output_duration(self) -> float:
         with self._playback_lock:
-            buffered_bytes = len(self._playback_buffer)
+            now = time.monotonic()
+            if self._playback_buffer:
+                lead = self._next_dac_at - now
+                if lead <= 0:
+                    lead = _device_delay(None, self._output_stream, capture=False)
+                return lead + len(self._playback_buffer) / self._output_bytes_per_second
+            if self._scheduled:
+                start, size = self._scheduled[-1]
+                return max(0.0, start + size / self._output_bytes_per_second - now)
+            return 0.0
 
-        bytes_per_second = self._output_sample_rate * self.format.channels * 2
-        return buffered_bytes / bytes_per_second
+    def _played_bytes(self, now: float) -> int:
+        # Called under the playback lock. Do not count submitted samples that
+        # have not reached the DAC, including partially rendered callbacks.
+        rate = self._output_bytes_per_second
+        pending = sum(min(size, max(0.0, start + size / rate - now) * rate)
+                      for start, size in self._scheduled)
+        return max(0, self._submitted_bytes - self._tracking_start - round(pending))
 
     def get_played_output_duration_ms(self) -> int:
-        bytes_per_second = self._output_sample_rate * self.format.channels * 2
-        if bytes_per_second <= 0:
-            return 0
-        return int((self._played_output_bytes / bytes_per_second) * 1000)
+        with self._playback_lock:
+            return int(1000 * self._played_bytes(time.monotonic()) / self._output_bytes_per_second)
 
     def reset_output_tracking(self) -> None:
-        self._played_output_bytes = 0
+        with self._playback_lock:
+            self._tracking_start = self._submitted_bytes + len(self._playback_buffer)
         self._output_resample_state = None
 
     def set_status_callback(self, callback: Callable[[str], None]) -> None:
         self._status_callback = callback
 
     def _on_input(self, indata: bytes, frames: int, time_info: object, status: sd.CallbackFlags) -> None:
+        now = time.time()
         if status:
             self._notify_status(f"입력 오디오 상태: {status}")
 
-        if self._loop is None:
+        loop = self._loop
+        if loop is None:
             return
 
+        # ADC time marks the first sample. Keep the end of the chunk as the
+        # cutoff so that the first syllable overlapping a gate is preserved.
+        delay = _device_delay(time_info, self._input_stream, capture=True)
+        captured_at = now - max(0.0, delay - frames / self._input_sample_rate)
         pcm16 = bytes(indata)
         if self._input_sample_rate != self.format.sample_rate:
             pcm16, self._input_resample_state = audioop.ratecv(
@@ -153,32 +253,43 @@ class SoundDeviceAudioIO:
                 self._input_resample_state,
             )
 
-        chunk = AudioChunk(
-            pcm16=pcm16,
-            captured_at=time.time(),
-        )
+        chunk = AudioChunk(pcm16=pcm16, captured_at=captured_at)
 
         def put_chunk() -> None:
-            try:
-                self._input_queue.put_nowait(chunk)
-            except asyncio.QueueFull:
-                self._notify_status("입력 오디오 큐가 가득 차서 청크를 버렸습니다.")
+            if self._loop is not loop:
+                return
+            if self._input_queue.full():
+                self._input_queue.get_nowait()
+            self._input_queue.put_nowait(chunk)
 
-        self._loop.call_soon_threadsafe(put_chunk)
+        loop.call_soon_threadsafe(put_chunk)
 
     def _on_output(self, outdata: bytearray, frames: int, time_info: object, status: sd.CallbackFlags) -> None:
+        now = time.monotonic()
         if status:
             self._notify_status(f"출력 오디오 상태: {status}")
 
+        dac_at = now + _device_delay(time_info, self._output_stream, capture=False)
         required_bytes = len(outdata)
         chunk = bytes(required_bytes)
 
         with self._playback_lock:
+            if status and getattr(status, "output_underflow", False):
+                self._output_underflows += 1
+            rate = self._output_bytes_per_second
+            while self._scheduled and self._scheduled[0][0] + self._scheduled[0][1] / rate <= now:
+                self._scheduled.popleft()
+            if self._scheduled:
+                start, size = self._scheduled[-1]
+                dac_at = max(dac_at, start + size / rate)
+            self._next_dac_at = dac_at + frames / self._output_sample_rate
             if self._playback_buffer:
                 take = min(required_bytes, len(self._playback_buffer))
                 chunk = bytes(self._playback_buffer[:take]) + bytes(required_bytes - take)
                 del self._playback_buffer[:take]
-                self._played_output_bytes += take
+                self._scheduled.append((dac_at, take))
+                self._submitted_bytes += take
+                self._sent_bytes += take
 
         outdata[:] = chunk
 

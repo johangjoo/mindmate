@@ -5,7 +5,7 @@
 - test2(조종성)/test3(양희성): 프로필만 생성, raw_sessions 없음.
 
 멱등: 재실행해도 기존 api_key는 보존(ON CONFLICT에서 api_key 미갱신).
-      test1 세션은 매번 비우고 다시 넣는다. johangjoo는 건드리지 않는다.
+      test1 세션은 매번 비우고 다시 넣는다. 다른 계정은 변경하지 않는다.
 """
 
 from __future__ import annotations

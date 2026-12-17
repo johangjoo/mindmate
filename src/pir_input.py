@@ -23,7 +23,12 @@ def prepare_pir_input(pin: int) -> None:
     mode = match.group(1) if match else None
     if mode == "ip":
         return
-    if mode != "none":
+    # The Pi 5 pinctrl build abbreviates the inactive GPIO27 mode to "no".
+    # Require the complete inactive report, including the pin and function.
+    inactive_gpio27 = pin == 27 and re.fullmatch(
+        r"27:\s+no\s+pd\s*\|\s*--\s*//\s*GPIO27\s*=\s*none", result.stdout.strip()
+    )
+    if mode != "none" and not inactive_gpio27:
         raise ValueError("PIR pin is already in use or its mode is unknown")
     subprocess.run(
         ["pinctrl", "set", str(pin), "ip", "pd"], capture_output=True, text=True,

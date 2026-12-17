@@ -28,4 +28,4 @@ else
   bash "$SCRIPT_DIR/install_systemd_service.sh"
   sudo systemctl restart mindmate-pi.service
 fi
-echo "[done] Setup applied. Say 진석아 to begin."
+echo "[done] Setup applied. Use the configured wake phrase to begin."

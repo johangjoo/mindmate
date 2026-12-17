@@ -45,6 +45,6 @@ def migrate(root, server):
 if __name__ == '__main__':
     parser=argparse.ArgumentParser()
     parser.add_argument('--root',type=Path,default=Path(__file__).resolve().parents[1])
-    parser.add_argument('--server',default='https://api.mindmate.cloud')
+    parser.add_argument('--server',required=True)
     args=parser.parse_args()
     migrate(args.root.resolve(),args.server)

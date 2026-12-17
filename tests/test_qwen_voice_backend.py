@@ -9,8 +9,12 @@ from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import Mock, patch
 
+# Load the native extension before patch.dict(sys.modules) restores the import table.
+import numpy
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tts_experiments/cosyvoice3"))
 from qwen_server import FastVoices, Handler, Server, Voices
+from tts_server import TTSState
 from reference_voice import ReferenceVoice, ReferenceVoiceError
 
 
@@ -43,9 +47,82 @@ class QwenBackendTests(unittest.TestCase):
 
     def test_selected_character_model_and_wire_format(self):
         status, h, pcm = self.post()
+        self.assertEqual(h["X-Response-Language"], "ko")
         self.assertEqual((status, h["X-TTS-Model"], h["X-Sample-Rate"], pcm),
                          (200, "qwen-1.7b", "24000", b"\x01\x00" * 8))
         self.state.synthesize.assert_called_once_with("qwen-1.7b", "cooking", "speech")
+
+    def test_warmed_default_survives_switch_and_idle(self):
+        self.state.key, self.state.model = "qwen-1.7b", object()
+        self.state.unload = Mock()
+        self.server.start_resident("study")
+        other = self.server.secondary
+        other.synthesize = Mock(return_value=b"xy")
+        self.assertEqual(self.post(tts_model="qwen-0.6b")[0], 200)
+        other.synthesize.assert_called_once()
+        self.assertIs(self.state.lock, other.lock)
+        with other.lock:
+            other.model = object()
+            other.last_used = time.monotonic() - 301
+            other.unload = Mock()
+            self.server.service_actions()
+            other.unload.assert_not_called()
+        self.server.service_actions()
+        other.unload.assert_called()
+        self.state.unload.assert_not_called()
+        self.assertTrue(self.server.warmed)
+
+    def test_warmup_drains_stream_and_rejects_empty_audio(self):
+        consumed = []
+        def stream(*args):
+            for i in range(3):
+                consumed.append(i)
+                yield b"ok"
+        self.state.engine = "cuda-graph"
+        self.state.stream = stream
+        self.state.key = "qwen-1.7b"
+        with self.state.lock:
+            self.server.start_resident("study")
+            self.assertEqual(consumed, [0, 1, 2])
+            self.state.stream = lambda *a: iter(())
+            with self.assertRaises(RuntimeError):
+                self.server.warmup()
+
+    def test_cosy_loads_only_for_audio_and_releases_after_idle(self):
+        torch = Mock()
+        loader = Mock(return_value=(object(), torch))
+        state = TTSState(model=None, torch=None, profiles={"study": object()},
+                         default_character_id="study", loader=loader)
+        state._synthesize = Mock(return_value=[b"ok"])
+        state.release_idle()
+        loader.assert_not_called()
+        for _ in range(2):
+            self.assertEqual(list(state.pcm_chunks("hello", "study")), [b"ok"])
+        loader.assert_called_once()
+        state.last_used -= 301
+        state.release_idle()
+        self.assertIsNone(state.model)
+        torch.cuda.empty_cache.assert_called_once()
+
+    def test_invalid_language_never_reaches_model(self):
+        for value in ("Japanese", "fr", "ja ", "JA", 1, None, {}, []):
+            self.assertEqual(self.post(response_language=value)[0], 422)
+        self.state.synthesize.assert_not_called()
+
+    def test_language_passed_and_confirmed_for_both_engines(self):
+        reference = dict(owner_key="a" * 64, voice_id="b" * 32, revision=2)
+        for stream in (False, True):
+            if stream:
+                self.use_stream(lambda *args, **kwargs: (chunk for chunk in (b"xy", b"zw")))
+            for code in ("ja", "en", "zh", "auto", "ko"):
+                status, h, pcm = self.post(voice_reference=reference, response_language=code)
+                self.assertEqual(h["X-TTS-Engine"], "qwen-1.7b")
+                self.assertEqual((status, h["X-Response-Language"], h["X-Voice-ID"]),
+                                 (200, code, reference["voice_id"]))
+                self.assertTrue(pcm)
+                called = self.state.stream if stream else self.state.synthesize
+                self.assertEqual(called.call_args.kwargs.get("response_language", "ko"), code)
+                self.assertEqual(called.call_args.kwargs["voice_reference"], reference)
 
     def test_invalid_and_busy_do_not_synthesize(self):
         for data in ({"tts_model": []}, {"tts_model": "cosyvoice"}, {"character_id": "unknown"}, {"text": " "}):
@@ -78,10 +155,7 @@ class QwenBackendTests(unittest.TestCase):
             status, headers, _ = self.post(voice_reference=reference)
             self.assertEqual(status, code)
             self.assertNotIn("X-TTS-Model", headers)
-            # The response may arrive before the server thread runs finally.
-            # Require release within a bound instead of racing that cleanup.
-            self.assertTrue(self.state.lock.acquire(timeout=1))
-            self.state.lock.release()
+            self.assertFalse(self.state.lock.locked())
         self.assertEqual(self.state.synthesize.call_count, 2)
         self.state.unload.assert_not_called()
         self.state.synthesize.side_effect = None
@@ -174,6 +248,35 @@ class QwenBackendTests(unittest.TestCase):
 
 
 class VoicePromptTests(unittest.TestCase):
+    def test_same_korean_reference_is_reused_for_all_output_languages_and_engines(self):
+        ref = SimpleNamespace(prompt_audio=Path("speaker.wav"), prompt_text="한국어 원문")
+        languages = {"ja": "Japanese", "zh": "Chinese", "en": "English", "auto": "Auto", "ko": "Korean"}
+        with patch.dict(sys.modules, torch=SimpleNamespace(inference_mode=nullcontext),
+                        huggingface_hub=SimpleNamespace(snapshot_download=Mock())):
+            for cls in (Voices, FastVoices):
+                state = cls({"study": ref})
+                state.model = Mock()
+                state.key = "qwen-1.7b"
+                backend = state.model if cls is Voices else state.model.model
+                prompt = object()
+                backend.create_voice_clone_prompt.return_value = prompt
+                state.model.generate_voice_clone.return_value = ([[0., .1]], 24000)
+                state.model.generate_voice_clone_streaming.side_effect = (
+                    lambda **kw: (item for item in [([0., .1], 24000, None)]))
+                for code, expected in languages.items():
+                    if cls is Voices:
+                        pcm = state.synthesize(state.key, "study", "こんにちは", response_language=code)
+                        call = state.model.generate_voice_clone.call_args
+                    else:
+                        pcm = b"".join(state.stream(state.key, "study", "こんにちは", response_language=code))
+                        call = state.model.generate_voice_clone_streaming.call_args
+                    self.assertEqual(len(pcm), 4)
+                    self.assertEqual(call.kwargs["language"], expected)
+                    self.assertEqual(call.kwargs["text"], "こんにちは")
+                    self.assertIs(call.kwargs["voice_clone_prompt"], prompt)
+                backend.create_voice_clone_prompt.assert_called_once_with(
+                    ref_audio="speaker.wav", ref_text="한국어 원문", x_vector_only_mode=False)
+
     def test_user_cache_is_bounded_and_owner_revision_specific_and_revalidates(self):
         state = Voices({"study": object()})
         state.key = "qwen-1.7b"

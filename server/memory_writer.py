@@ -11,7 +11,7 @@ from typing import Literal
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from server.future_tasks import ExtractedTask
 
-PROMPT_VERSION = "mini-v4-production-20261201-user-shared"
+PROMPT_VERSION = "mini-v4-production-20261207-multilingual"
 PROMPTS = Path(__file__).parent / "prompts"
 logger = logging.getLogger(__name__)
 

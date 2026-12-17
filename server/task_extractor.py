@@ -1,7 +1,7 @@
 """Task-only inference at session end. No writes, embeddings or memory-pack work."""
 from __future__ import annotations
 
-from datetime import date, datetime, time, timedelta, timezone
+from datetime import date, datetime, time, timezone
 import hashlib
 import json
 import logging
@@ -9,11 +9,12 @@ from pathlib import Path
 import re
 from zoneinfo import ZoneInfo
 
-from server.future_tasks import ExtractedTask, normalize_task, _DATE_CLUE, _WEEK, _SPECIFIC_DAY
+from server.future_tasks import ExtractedTask, normalize_task, _DATE_CLUE, _WEEK, _SPECIFIC_DAY, _SPECIFIC_TIME
 from server.memory_lifecycle import SERVER_TIMEZONE
+from server.task_language import check_date, foreign_clocks
 
 
-PROMPT_VERSION = 'task-changes-v1-20261201'
+PROMPT_VERSION = 'task-changes-v1-20261207-multilingual'
 PROMPT_PATH = Path(__file__).parent / 'prompts/task_changes_v1.txt'
 MAX_OPERATIONS = 50
 MAX_EXISTING_TASKS = 500
@@ -25,19 +26,34 @@ logger = logging.getLogger(__name__)
 _SCHEDULE = {'title', 'due_date', 'due_time', 'time_precision'}
 _SOURCE = {'action', 'source_turn_index', 'source_quote'}
 _TARGET = {'target_task_id', 'expected_revision'}
-_REFERENCE = re.compile(r'그\s*(?:예약|일정|약속|건|거)|아까\s*(?:말한|얘기한|예약|일정|약속)')
+_REFERENCE = re.compile(r'그\s*(?:예약|일정|약속|건|거)|아까\s*(?:말한|얘기한|예약|일정|약속)|'
+                        r'その(?:予約|予定|約束|件)|(?:那|这|這)(?:个|個|次)?(?:预约|預約|安排|约会|約會)|'
+                        r'\bthat (?:appointment|booking|reservation|meeting)\b', re.I)
 _GENERIC_TITLE_WORDS = {'예약', '일정', '약속', '방문', '준비', '변경', '하기', '할일', '알림', '회의', '미팅'}
-_TIME_MENTION = re.compile(r'\d{1,2}\s*시|\d{1,2}:\d{2}|(?:한|두|세|네|다섯|여섯|일곱|여덟|아홉|열|열한|열두)\s*시|정오|자정|오전|오후|새벽|저녁')
+_TITLE_ALIASES = {
+    '병원': ('病院', '医院', '醫院', 'hospital'),
+    '치과': ('歯医者', '歯科', '牙医', '牙醫', '牙科', 'dentist'),
+    '영화': ('映画', '电影', '電影', 'movie'),
+}
+_TIME_MENTION = re.compile(_SPECIFIC_TIME.pattern + r'|오전|오후|새벽|저녁', re.I)
 _CLEAR_TIME = re.compile(r'시간.{0,12}(?:미정|모르|몰라|안\s*정|정하지|없애|지워|빼)|'
-                         r'(?:시각|시간)\s*없이|날짜만|time\s+(?:unknown|unspecified|not\s+set)', re.I)
+                         r'(?:시각|시간)\s*없이|날짜만|time\s+(?:unknown|unspecified|not\s+set)|'
+                         r'時間(?:は|が)?未定|日付だけ|时间未定|只保留日期|date only', re.I)
 _NEGATED_CREATE = re.compile(r'취소\s*(?:됐|되었|했)|없던\s*일|안\s*(?:갈|가기로|가겠|가려고|할|하기로|하겠)|'
-                             r'(?:가지|하지|먹지|받지)\s*않|\bcancel(?:led|ed)?\b|\bwon.t\b', re.I)
+                             r'(?:가지|하지|먹지|받지)\s*않|\bcancel(?:led|ed)?\b|\bwon.t\b|'
+                             r'行かない|行きません|しません|しない|(?:キャンセル|中止)(?:した|になった|しました)|'
+                             r'不去|不参加|不參加|不用提醒|不要提醒|已取消|取消了|\b(?:will not|not going to)\b', re.I)
 _DENIED_CANCEL = re.compile(r'취소(?:하지|시키지|해주지)\s*마|취소\s*안|취소(?:되지|하지)\s*않|'
-                            r'취소.{0,10}(?:아니|말고)|취소할까|don.t\s+cancel', re.I)
+                            r'취소.{0,10}(?:아니|말고)|취소할까|(?:don.t|do not|did not|didn.t)\s+cancel|'
+                            r'(?:キャンセル|取り消し|中止)(?:は)?(?:しない|しません|しなかった)|取り消さない|'
+                            r'(?:不|没|沒|别|別|不要)(?:要|有|再)?取消', re.I)
 _DENIED_COMPLETE = re.compile(r'(?:끝나|끝내|완료하)지\s*않|(?:안|못)\s*(?:끝|완료)|'
-                              r'완료하지\s*마|완료.{0,8}아니|(?:아직|안)\s*했|not\s+(?:done|completed)', re.I)
+                              r'완료하지\s*마|완료.{0,8}아니|(?:아직|안)\s*했|not\s+(?:done|completed|finished)|'
+                              r'まだ.{0,12}(?:ない|ません)|未完了|終わって(?:い)?ない|完了して(?:い)?ない|'
+                              r'(?:未|没|沒|尚未)(?:有)?(?:完成|结束|結束|做完)', re.I)
 _DENIED_UPDATE = re.compile(r'(?:바꾸|변경하|미루|연기하)지\s*마|(?:변경|연기)\s*안|'
-                            r'(?:바꾸|변경하|미루|연기하)지\s*않|don.t\s+(?:change|reschedule)', re.I)
+                            r'(?:바꾸|변경하|미루|연기하)지\s*않|(?:don.t|do not)\s+(?:change|reschedule|move)|'
+                            r'(?:変更|延期)しない|変えない|(?:不|不要|别|別)(?:改|更改|延期|推迟|推遲)', re.I)
 _HOUR_WORDS = {'한':1,'두':2,'세':3,'네':4,'다섯':5,'여섯':6,'일곱':7,'여덟':8,
                '아홉':9,'열':10,'열한':11,'열두':12}
 _CLOCK = re.compile(r'(오전|오후|아침|저녁|새벽|낮|밤)\s*'
@@ -70,7 +86,7 @@ def _parse_time(value):
 
 
 def _clocks(quote):
-    values = set()
+    values, quote = foreign_clocks(quote)
     if '정오' in quote:
         values.add(time(12))
     if '자정' in quote:
@@ -99,15 +115,6 @@ def _clocks(quote):
     for hour, minute in _24_CLOCK.findall(quote):
         values.add(time(int(hour), int(minute or 0)))
     return values
-
-
-def _relative_date_check(quote, due_date, session_day):
-    offsets = {'오늘':0, '내일':1, '모레':2, '글피':3, 'today':0, 'tomorrow':1}
-    found = [delta for word, delta in offsets.items() if word in quote.lower()]
-    # A phrase mentioning two different days needs the model's full-context
-    # interpretation; a single explicit relative day has a deterministic check.
-    if len(found) == 1 and due_date != session_day + timedelta(days=found[0]):
-        raise ValueError('Relative task date does not match the source session')
 
 
 def _input(session, existing_tasks):
@@ -165,8 +172,9 @@ def _evidence(item, turns):
         title = item.get('title')
         if not isinstance(title, str):
             raise ValueError('Supporting evidence requires a task title')
-        anchors = [word for word in re.findall(r'[가-힣A-Za-z0-9]{2,}', title)
+        anchors = [word for word in re.findall(r'[가-힣A-Za-z0-9]{2,}|[一-鿿ぁ-んァ-ヶー]{2,}', title)
                    if word not in _GENERIC_TITLE_WORDS]
+        anchors += [alias for word in anchors for alias in _TITLE_ALIASES.get(word, ())]
         def anchored(text):
             return any(word.casefold() in text.casefold() for word in anchors)
         if not anchors or not anchored(result[0]['source_quote']):
@@ -222,7 +230,7 @@ def normalize_task_change(operation, session, now=None):
             raise ValueError('Do not drop the latest explicit clock')
     elif due_time is not None and not (_WEEK.search(calendar_quote) and due_time == time(23, 59)):
         raise ValueError('An exact alarm requires explicit matching clock evidence')
-    _relative_date_check(calendar_quote, due_date, day)
+    check_date(calendar_quote, due_date, day)
     # Normalize calendar/past/DST metadata with the last calendar statement.
     # An already-proven later clock must prevent a weekly23:59 default from
     # replacing it. The added clock is internal normalized data, never evidence.
@@ -285,7 +293,7 @@ def _schedule(item, *, quote, index, turns, day, target, now, session, evidence)
         precision = parsed.time_precision
     calendar_quote, clock_quote = _latest_date(evidence), _latest_clock(evidence)
     if calendar_quote:
-        _relative_date_check(calendar_quote, due_date, day)
+        check_date(calendar_quote, due_date, day)
     week_default = bool(_WEEK.search(calendar_quote) and not _SPECIFIC_DAY.search(calendar_quote)
                         and due_time == time(23, 59))
     if target is None and due_time is not None and not week_default and due_time not in _clocks(clock_quote):

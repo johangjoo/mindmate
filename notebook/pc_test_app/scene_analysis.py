@@ -3,7 +3,7 @@ import asyncio
 import math
 import time
 from uuid import uuid4
-from pc_test_app.benchmark_client import BenchmarkClient, LocalBenchmarkClient, VARIANTS
+from pc_test_app.benchmark_client import BenchmarkClient, LocalBenchmarkClient, JHJ_VARIANTS, YSI_VARIANTS
 from pc_test_app.photo_round import PhotoRound
 from pc_test_app.test_recording import TestRecorder, utc_now
 from pc_test_app.judgement_policy import JudgementPolicy, FREQUENCIES
@@ -40,6 +40,7 @@ class SceneAnalysis:
         self.manual_pending = False
         self.variant = 'j'
         self.jhj_variant = 'j'
+        self.ysi_variant = 'v3'
         self.server_target = 'pc'
         self.measurements_by_target = {'pc': {}, 'notebook': {}}
         self.test = None
@@ -84,16 +85,22 @@ class SceneAnalysis:
         return self.work is not None and not self.work.done()
 
     def set_variant(self, variant):
-        if variant not in VARIANTS or self.desk.active or self.trial_active or self.busy:
+        if self.desk.active or self.trial_active or self.busy:
             raise ValueError('진행 중인 테스트와 대화를 마친 뒤 측정 모드를 선택해 주세요.')
-        if (self.judgement.policy == 'ysi') != (variant == 'v3'):
-            raise ValueError('YSI는 V3, JHJ는 기존 측정 모드를 사용합니다.')
+        if not self.variant_matches_policy(variant):
+            raise ValueError('YSI는 V3 또는 V3.5, JHJ는 기존 측정 모드를 사용합니다.')
         if variant == self.variant:
             return
         self.invalidate(clear=True, reason='variant_changed')
         self.variant = variant
         if self.judgement.policy == 'jhj':
             self.jhj_variant = variant
+        else:
+            self.ysi_variant = variant
+
+    def variant_matches_policy(self, variant):
+        return ((self.judgement.policy == 'ysi' and variant in YSI_VARIANTS)
+                or (self.judgement.policy == 'jhj' and variant in JHJ_VARIANTS))
 
     def set_judgement(self, policy, frequency):
         if (not getattr(self.desk, 'diagnostic', False) or policy not in ('jhj', 'ysi')
@@ -106,9 +113,9 @@ class SceneAnalysis:
         if policy != self.judgement.policy:
             if policy == 'ysi':
                 self.jhj_variant = self.variant
-                self.variant = 'v3'
+                self.variant = self.ysi_variant if self.ysi_variant in YSI_VARIANTS else 'v3'
             else:
-                self.variant = self.jhj_variant if self.jhj_variant in ('v1', 'v2', 'j', 'v2_legacy') else 'j'
+                self.variant = self.jhj_variant if self.jhj_variant in JHJ_VARIANTS else 'j'
         self.judgement.policy, self.judgement.frequency = policy, frequency
 
     def start(self):
@@ -172,7 +179,7 @@ class SceneAnalysis:
             raise ValueError('실제 행동을 200자 이내로 입력해 주세요.')
         if not self.eligible():
             raise ValueError('카메라를 켜고 대기 상태에서 테스트해 주세요.')
-        if self.judgement.policy not in ('jhj', 'ysi') or (self.judgement.policy == 'ysi') != (self.variant == 'v3'):
+        if not self.variant_matches_policy(self.variant):
             raise ValueError('판정 방식과 측정 모드를 다시 선택해 주세요.')
         if self.busy or self.trial_active:
             raise ValueError('이전 테스트와 전송이 끝난 뒤 다시 시작해 주세요.')
@@ -273,7 +280,7 @@ class SceneAnalysis:
                 self.measurements_by_target[server_target][variant].update(
                     {key: self.test[key] for key in ('judgement_schema', 'policy', 'frequency', 'policy_epoch',
                                                     'effective_allowed', 'score', 'threshold')})
-                label = 'V2 이전' if variant == 'v2_legacy' else variant.upper()
+                label = {'v2_legacy': 'V2 이전', 'v3_5': 'V3.5'}.get(variant, variant.upper())
                 self.desk.record('VLM', f'{label} 테스트 {self.test["number"]} 종료')
         except asyncio.CancelledError:
             if generation == self.generation:
@@ -330,8 +337,8 @@ class SceneAnalysis:
         if not self.result or self.result.get('allowed') is not True:
             return '사진 판정 조건 미충족'
         if self.judgement.policy == 'ysi':
-            if self.variant != 'v3' or self.result.get('variant') != 'v3':
-                return 'YSI V3 관측 필요'
+            if self.variant not in YSI_VARIANTS or self.result.get('variant') != self.variant:
+                return '선택한 YSI 버전의 관측 필요'
             if self.judgement.effective_allowed is not True:
                 return 'YSI 점수 조건 미충족'
         if not self.judgement.metadata()['condition_met']:

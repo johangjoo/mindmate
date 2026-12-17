@@ -3,7 +3,7 @@ import asyncio
 
 
 async def play_reminder(runtime, offer, tts, audio, character_id, on_started, on_completed, *,
-                        make_text=None, should_cancel=None):
+                        make_text=None, should_cancel=None, response_language='ko'):
     delivery_id = None
     claim_task = None
     started = False
@@ -12,14 +12,23 @@ async def play_reminder(runtime, offer, tts, audio, character_id, on_started, on
     try:
         if cancelled() or tts is None or not await runtime.validate(offer):
             return
-        text = runtime.text(offer)
+        text = (runtime.text(offer, response_language=response_language)
+                if response_language in ('ja', 'en', 'zh') else runtime.text(offer))
         if make_text is not None:
             text = await make_text(offer.task, text)
             if not await runtime.validate(offer):
                 return
+        # The transcript and delivery receipt use the original, not normalized speech.
+        spoken = text
+        if hasattr(tts, 'for_utterance'):
+            tts = tts.for_utterance()
+        if hasattr(tts, 'with_response_language'):
+            from spoken_response import prepare_spoken_tts_text
+            tts = tts.with_response_language(response_language)
+            spoken = prepare_spoken_tts_text(text, response_language=response_language)
         pcm = bytearray()
         async with asyncio.timeout(60):
-            async for chunk in tts.stream_pcm(text,character_id=character_id):
+            async for chunk in tts.stream_pcm(spoken,character_id=character_id):
                 pcm.extend(chunk)
                 # At 24 kHz PCM16 mono, maximum 30 seconds.
                 if len(pcm) > 24000*2*30:

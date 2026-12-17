@@ -27,8 +27,10 @@ class ModelClientTests(unittest.IsolatedAsyncioTestCase):
         with patch('tts_client.urlopen', return_value=response) as open_request:
             chunks = [chunk async for chunk in client.stream_pcm('test speech', 'cooking')]
         request = open_request.call_args.args[0]
-        self.assertEqual(json.loads(request.data),
-                         dict(text='test speech', character_id='cooking', tts_model=model))
+        expected = dict(text='test speech', character_id='cooking', tts_model=model)
+        if model != 'cosyvoice':
+            expected['response_language'] = 'ko'
+        self.assertEqual(json.loads(request.data), expected)
         self.assertEqual(request.get_header('X-api-key'), 'fake-test-key')
         self.assertEqual(request.full_url, 'https://example.test/users/test/inference/tts/v1/tts')
         self.assertTrue(response.closed)

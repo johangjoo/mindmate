@@ -57,7 +57,7 @@ class RealtimeOutputModeTests(unittest.IsolatedAsyncioTestCase):
         connect.assert_awaited_once_with("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1",
                                          additional_headers={"Authorization": "Bearer test-key"})
         self.assertEqual(session["model"], "gpt-realtime-2.1")
-        self.assertEqual(session["reasoning"], {"effort": "low"})
+        self.assertEqual(session["reasoning"], {"effort": "medium"})
         self.assertEqual(session["audio"]["input"]["turn_detection"], {
             "type": "server_vad", "threshold": 0.5, "create_response": False,
             "interrupt_response": False, "prefix_padding_ms": 300, "silence_duration_ms": 350})
@@ -78,7 +78,7 @@ class RealtimeOutputModeTests(unittest.IsolatedAsyncioTestCase):
         connect.assert_awaited_once_with("wss://api.openai.com/v1/realtime?model=gpt-realtime-2.1",
                                          additional_headers={"Authorization": "Bearer test-key"})
         self.assertEqual(session["model"], "gpt-realtime-2.1")
-        self.assertEqual(session["reasoning"], {"effort": "low"})
+        self.assertEqual(session["reasoning"], {"effort": "medium"})
         self.assertEqual(session["output_modalities"], ["text"])
         self.assertNotIn("output", session["audio"])
         self.assertIn("input", session["audio"])

@@ -93,7 +93,7 @@ MINDMATE_GESTURE_CAMERA_PYTHON=/usr/bin/python3
 원본 파일 저장/네트워크 전송은 없으며 종료 시 카메라 보조 프로세스도 정리한다.
 2026-11-10 Pi5/Trixie에서 MediaPipe 1.2.2 및 1.0.0은 모델 초기화 중 SIGKILL로 종료되어
 사용하지 않았다. RAM 부족 로그는 없었고 정확한 라이브러리 내부 원인은 미확정이다.
-실기기 설치/검증 결과는 collab/LOG.md의 T-039를 따른다.
+현재 Pi 설치 방법은 [Pi 전용 앱 안내](../../raspberry_pi/README.md)를 참고한다.
 
 ## 검증과 한계
 

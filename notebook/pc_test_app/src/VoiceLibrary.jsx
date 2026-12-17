@@ -33,9 +33,10 @@ async function api(path='',{method='GET',body,raw,type,signal,mode}={}) {
   } finally {clearTimeout(timer);signal?.removeEventListener('abort',abort);}
 }
 
-function VoiceItem({voice,selected,disabled,onAction}) {
+function VoiceItem({voice,selected,disabled,onAction,fixedModel}) {
   const [draft,setDraft]=useState(voice.transcript||'');
-  const [model,setModel]=useState(selected?.tts_model||'qwen-0.6b');
+  const [chosen,setModel]=useState(selected?.tts_model||'qwen-1.7b');
+  const model=fixedModel||chosen;
   const [editing,setEditing]=useState(false),[confirmDelete,setConfirmDelete]=useState(false);
   const editorOpen=voice.status==='review'||editing;
   const language=typeof voice.detected_language==='string'&&voice.detected_language.trim()===voice.detected_language&&/^[a-z]{2,3}$/.test(voice.detected_language)
@@ -57,8 +58,8 @@ function VoiceItem({voice,selected,disabled,onAction}) {
       {voice.status==='ready'&&<button className="text-button" disabled={disabled} onClick={()=>{setDraft(voice.transcript);setEditing(false);}}>수정 취소</button>}
     </div>}
     {voice.status==='ready'&&<div className="voice-library-apply">
-      <label>재생 모델<select aria-label={voice.name+' 재생 모델'} value={model} disabled={disabled} onChange={e=>setModel(e.target.value)}>
-        <option value="qwen-0.6b">Qwen3-TTS 0.6B</option><option value="qwen-1.7b">Qwen3-TTS 1.7B</option>
+      <label>재생 모델<select aria-label={voice.name+' 재생 모델'} value={model} disabled={disabled||!!fixedModel} onChange={e=>setModel(e.target.value)}>
+        {!fixedModel&&<option value="qwen-0.6b">Qwen3-TTS 0.6B</option>}<option value="qwen-1.7b">Qwen3-TTS 1.7B</option>
       </select></label>
       <button className="primary" disabled={disabled||draft.trim()!==voice.transcript||current}
         onClick={()=>onAction('select',voice,model)}>{current?'선택됨':'이 목소리로 재생'}</button>
@@ -87,6 +88,7 @@ export default function VoiceLibrary({s,disabled,mode,onBusyChange}) {
   const captureEpoch=useRef(0),mounted=useRef(true),live=useRef({});
   const operationRef=useRef(false),readEpoch=useRef(0),pollCount=useRef(0),pollFailures=useRef(0);
   const available=s.voice_library_available===true;
+  const fixedModel=s.tts_model_choices?.length===1&&s.tts_model_choices[0]==='qwen-1.7b'?'qwen-1.7b':null;
   const locked=disabled||s.active||s.stopping||s.checking||busy||loading||micPending||recording;
   live.current={disabled:disabled||s.active||s.stopping||s.checking||!open||!newOpen||!available};
   const voiceApi=(path='',options={})=>api(path,{...options,mode});
@@ -233,10 +235,10 @@ export default function VoiceLibrary({s,disabled,mode,onBusyChange}) {
       <section aria-label="저장된 목소리">
         <div className="voice-library-heading"><h3>저장된 목소리</h3><button className="text-button" disabled={locked} onClick={()=>action('refresh')}>목록 새로고침</button></div>
         {loaded&&!voices.some(v=>v.status==='ready')&&<p className="subtle">저장된 목소리 없음</p>}
-        {voices.filter(v=>v.status==='ready').map(voice=><VoiceItem key={voice.voice_id} voice={voice} selected={selection?.voice_id===voice.voice_id?selection:null} disabled={locked} onAction={action}/>)}
+        {voices.filter(v=>v.status==='ready').map(voice=><VoiceItem key={voice.voice_id} voice={voice} fixedModel={fixedModel} selected={selection?.voice_id===voice.voice_id?selection:null} disabled={locked} onAction={action}/>)}
         {loaded&&<p className="subtle">{selection?'등록 목소리 선택 중':'기본 목소리 선택 중'}</p>}
         <button className="text-button" disabled={locked||!selection} onClick={()=>action('default')}>기본 목소리로 복귀</button>
-        <p className="subtle">선택한 목소리는 현재 대화 모델의 개인 음성에 적용<br/>기본 음성·CosyVoice에는 등록 목소리를 사용하지 않음</p>
+        <p className="subtle">선택한 목소리는 현재 대화 모델의 개인 음성에 적용<br/>기본 음성에는 등록 목소리를 사용하지 않음</p>
       </section>
       {voices.some(v=>v.status!=='ready')&&<section aria-label="등록 진행">
         <h3>등록 진행</h3>

@@ -68,6 +68,7 @@ class LiveClientOptions:
     instructions: str = field(repr=False)
     backend_instructions: str = field(repr=False)
     voice: str | dict[str, str] = "noeul"
+    reasoning_effort: str = "medium"
 
 
 def relay_url(base_url: str, user_id: str) -> str:
@@ -209,6 +210,7 @@ class LiveClient:
         self._url = relay_url(options.base_url, options.user_id)
         if (not isinstance(options.api_key, str) or not options.api_key
                 or any(ord(c) < 33 or ord(c) > 126 for c in options.api_key)
+                or options.reasoning_effort not in ("low", "medium")
                 or type(options.instructions) is not str
                 or type(options.backend_instructions) is not str):
             raise LiveClientError("invalid_options")
@@ -260,7 +262,7 @@ class LiveClient:
                     "audio": {"format": {"type": "audio/pcm", "rate": 24000},
                               "output": {"voice": self._voice}},
                     "delegation": {"type": "responses", "responses": {
-                        "model": "gpt-6-luna", "reasoning": {"effort": "low"},
+                        "model": "gpt-6-luna", "reasoning": {"effort": self._options.reasoning_effort},
                         "instructions": self._options.backend_instructions,
                     }},
                 },

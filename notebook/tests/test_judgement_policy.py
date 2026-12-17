@@ -293,10 +293,10 @@ class YSISceneTests(AutomaticSceneTests):
             await desk.analysis.work
         self.assertEqual(infer.await_count, 1)
         frames, variant = infer.call_args.args
-        self.assertEqual(variant, 'v3')
+        self.assertEqual(variant, response['variant'])
         self.assertEqual([round(f['captured_at']-frames[0]['captured_at'], 3) for f in frames], [0, 5, 10])
 
-    async def test_ysi_forces_v3_and_restores_each_previous_jhj_mode_without_request(self):
+    async def test_ysi_defaults_to_v3_and_restores_each_previous_jhj_mode_without_request(self):
         for variant in ['j', 'v1', 'v2', 'v2_legacy']:
             desk = self.make_desk()
             desk.analysis.set_variant(variant)
@@ -310,6 +310,36 @@ class YSISceneTests(AutomaticSceneTests):
             self.assertEqual(desk.analysis.variant, variant)
             with self.assertRaises(ValueError):
                 desk.analysis.set_variant('v3')
+            with self.assertRaises(ValueError):
+                desk.analysis.set_variant('v3_5')
+
+    async def test_ysi_version_change_invalidates_the_gate_and_keeps_separate_measurements(self):
+        desk = self.make_desk()
+        desk.analysis.set_variant('v2_legacy')
+        desk.analysis.set_judgement('ysi', 'frequent')
+        await self.score_result(desk, score_response(.55))
+        first = deepcopy(desk.analysis.measurements['v3'])
+        self.assertIsNone(desk.analysis.action_gate())
+        await desk.command(dict(type='analysis_variant', variant='v3_5'))
+        self.assertIsNone(desk.analysis.result)
+        self.assertFalse(desk.snapshot()['analysis_judgement']['action_ready'])
+        self.assertEqual(desk.snapshot()['analysis_judgement']['recent'], [])
+        desk.analysis.set_judgement('ysi', 'when_needed')
+        self.assertEqual(desk.analysis.variant, 'v3_5')
+        await self.score_result(desk, dict(score_response(.85), variant='v3_5'))
+        self.assertEqual(desk.analysis.measurements['v3'], first)
+        self.assertEqual(desk.analysis.measurements['v3_5']['threshold'], .85)
+        self.assertIsNone(desk.analysis.action_gate())
+        self.capture(desk, self.now+20)
+        self.assertIsNone(desk.analysis.action_gate())
+        self.capture(desk, self.now+.01)
+        self.assertEqual(desk.analysis.action_gate(), '최신 관측 필요')
+        desk.analysis.set_judgement('jhj', 'occasional')
+        self.assertEqual(desk.analysis.variant, 'v2_legacy')
+        desk.analysis.set_judgement('ysi', 'occasional')
+        self.assertEqual(desk.analysis.variant, 'v3_5')
+        self.assertEqual([r['variant'] for r in self.records(desk) if r['event'] == 'result'],
+                         ['v3', 'v3_5'])
 
     async def test_score_final_gate_journal_and_measurement_preserve_raw_wait(self):
         for frequency, expected in [('frequent', True), ('occasional', False), ('when_needed', False)]:
@@ -366,9 +396,15 @@ class YSISceneTests(AutomaticSceneTests):
         with patch('pc_test_app.scene_analysis.BenchmarkClient.infer', side_effect=infer):
             desk.analysis.request_now('synthetic action')
             with self.assertRaises(ValueError):
+                desk.analysis.set_variant('v3_5')
+            with self.assertRaises(ValueError):
                 desk.analysis.set_judgement('jhj', 'frequent')
             await self.fill_round(desk)
+            with self.assertRaises(ValueError):
+                desk.analysis.set_variant('v3_5')
             await desk.command(dict(type='cancel_analysis'))
+            with self.assertRaises(ValueError):
+                desk.analysis.set_variant('v3_5')
             with self.assertRaises(ValueError):
                 desk.analysis.set_judgement('ysi', 'when_needed')
             release.set()

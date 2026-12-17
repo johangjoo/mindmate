@@ -6,6 +6,11 @@ set -u
 INDEX="http://127.0.0.1:8766/"
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ROOT="$(cd "$SCRIPT_DIR/../.." && pwd)"
+# A previous kiosk login entry can remain after setup.sh --headless.
+check_enabled() {
+  "$ROOT/.venv-pi/bin/python" -B "$SCRIPT_DIR/prepare_display.py" --check-enabled || exit 0
+}
+check_enabled
 # Repeated setup/login must not create duplicate kiosk windows.
 exec 9>"${XDG_RUNTIME_DIR:-/tmp}/mindmate-kiosk-$(id -u).lock"
 flock -n 9 || exit 0
@@ -24,6 +29,7 @@ sleep 5
 "$ROOT/.venv-pi/bin/python" "$SCRIPT_DIR/prepare_display.py"
 until curl --fail --silent --max-time 2 "$INDEX" >/dev/null; do
   sleep 2
+  check_enabled
 done
 
 "$CHROME" \

@@ -52,7 +52,8 @@ class PendingApiTests(unittest.TestCase):
         api.app.dependency_overrides[api.require_api_key] = auth
         self.addCleanup(lambda: (api.app.dependency_overrides.clear(),
                                 api.app.dependency_overrides.update(self.old_overrides)))
-        for name, value in [('get_conn',connection),('require_user_profile',lambda u: {})]:
+        for name, value in [('get_conn',connection),('require_user_profile',lambda u: {}),
+                            ('active_documents', lambda conn, user_id: None)]:
             patcher = patch.object(api, name, value)
             patcher.start(); self.addCleanup(patcher.stop)
         self.task_extractor=Mock(return_value=[])

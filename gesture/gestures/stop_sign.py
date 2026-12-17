@@ -133,7 +133,8 @@ def classify_stop_pose(landmarks: Sequence[Any], handedness: str, *, image_size:
         return shape
     for index in FINGERTIP_INDICES:
         if any(not FINGERTIP_FRAME_MARGIN < v < 1-FINGERTIP_FRAME_MARGIN for v in _xy(landmarks[index])):
-            return StopSignResult(False, shape.confidence, "손끝이 화면 경계 밖에 있습니다.", shape.measurements)
+            return StopSignResult(False, shape.confidence, "손끝이 화면 경계 밖에 있습니다.",
+                                  dict(shape.measurements, clipped=True))
     score = palm_facing_score(landmarks, handedness, image_size[0]/image_size[1])
     measurements = dict(shape.measurements)
     if score is not None:

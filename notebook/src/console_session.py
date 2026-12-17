@@ -6,11 +6,13 @@ import json
 import time
 from collections.abc import Callable
 from typing import Any, Literal
+from uuid import uuid4
 
 from audio.sounddevice_io import SoundDeviceAudioIO
 from memory_server_client import MemoryServerClient
-from realtime_client import RealtimeClient
-from spoken_response import prepare_spoken_tts_text, split_spoken_tts_text
+from realtime_client import LANGUAGE_SCOPES, RealtimeClient
+from session_prompt import RESPONSE_LANGUAGES
+from spoken_response import prepare_spoken_tts_text, split_spoken_tts_text, spoken_language
 from tts_client import CosyVoiceTTSClient, TTSModelMismatchError
 from console_input import poll_console_command
 from ui_bridge import KioskBridge
@@ -21,6 +23,100 @@ import tools as local_tools
 SessionExitReason = Literal["sleep", "exit", "switch", "error"]
 _TTS_ERROR_NOTICE = "음성을 재생하지 못했습니다. 음성 서버 연결을 확인해 주세요."
 _TTS_MODEL_ERROR_NOTICE = "선택한 음성 모델과 서버 응답이 다릅니다. 합성을 중단했으니 서버 설정을 확인해 주세요."
+_LANGUAGE_TIMEOUT = 8.0
+
+
+class _LanguageSync:
+    """One session.update in flight. The receive loop must stay free to read its ACK."""
+
+    def __init__(self, client, control):
+        self.client = client
+        self.control = control
+        self.pending = None
+        self.deadline = 0.0
+        self.receipt = None
+        self.seen_calls = set()
+        self.seen_inputs = set()
+        self.may_change = False
+
+    def user_turn(self, item_id=None):
+        # A follow-up can contain a fresh call_id after a failed write. Only a
+        # new user input authorizes another attempt with the refreshed version.
+        if item_id:
+            if item_id in self.seen_inputs:
+                return
+            self.seen_inputs.add(item_id)
+        self.may_change = True
+
+    async def tool(self, call, *, valid_response):
+        call_id = call.get("call_id")
+        if not isinstance(call_id, str) or not call_id or call_id in self.seen_calls:
+            return None
+        self.seen_calls.add(call_id)
+        if not self.may_change:
+            return {"ok": False, "error": "new_user_request_required"}
+        self.may_change = False
+        try:
+            # Reject repeated keys rather than letting a second scope override the first.
+            pairs = json.loads(call.get("arguments", ""), object_pairs_hook=lambda pairs: pairs)
+            args = dict(pairs)
+            valid = (call["arguments"].lstrip().startswith("{") and len(pairs) == 2
+                     and set(args) == {"language", "scope"}
+                     and isinstance(args["language"], str) and args["language"] in RESPONSE_LANGUAGES
+                     and args["scope"] in LANGUAGE_SCOPES)
+        except (KeyError, ValueError, TypeError, AttributeError):
+            valid = False
+        if not valid_response or not valid or call.get("status", "completed") != "completed":
+            return {"ok": False, "error": "invalid"}
+        try:
+            result = await self.control.request(args["language"], args["scope"])
+        except Exception:
+            return {"ok": False, "error": "failed"}
+        if result.get("ok") is True and args["scope"] != "next_session":
+            self.receipt = (call_id, result)
+            return None  # Send the success receipt only after the matching acknowledgement.
+        return result
+
+    async def ready(self):
+        if self.pending is not None:
+            return False
+        code = self.control.desired
+        self.control.changed.clear()
+        if code == self.control.language and self.receipt is None:
+            return True
+        instructions = self.client.instructions_for_language(code)
+        event_id = uuid4().hex
+        self.pending = (event_id, code, instructions)
+        self.deadline = time.monotonic() + _LANGUAGE_TIMEOUT
+        await self.client.send_event({
+            "type": "session.update", "event_id": event_id,
+            "session": {"type": "realtime", "instructions": instructions},
+        })
+        return False
+
+    async def acknowledge(self, event):
+        if self.pending is None:
+            return False
+        event_id, code, instructions = self.pending
+        if event.get("type") == "error" and (event.get("error") or {}).get("event_id") == event_id:
+            self.deadline = 0.0
+            return False
+        if (event.get("type") != "session.updated" or time.monotonic() >= self.deadline
+                or (event.get("session") or {}).get("instructions") != instructions):
+            return False
+        self.control.confirm(code)
+        if self.receipt is not None:
+            call_id, result = self.receipt
+            self.receipt = None
+            if result["language"] != code or self.control.desired != code:
+                result = {"ok": False, "error": "conflict"}
+            await self.client.send_event({
+                "type": "conversation.item.create",
+                "item": {"type": "function_call_output", "call_id": call_id,
+                         "output": json.dumps(result, ensure_ascii=False)},
+            })
+        self.pending = None
+        return True
 
 
 async def run_console_session(
@@ -40,6 +136,7 @@ async def run_console_session(
     notification=None,
     session_control: asyncio.Queue | None = None,
     response_latency=None,
+    response_language=None,
 ) -> tuple[SessionExitReason, list[dict[str, str]], str | None, str | None]:
     print("Connecting to OpenAI Realtime API...")
     try:
@@ -54,11 +151,16 @@ async def run_console_session(
         raise
 
     print("Connected. Microphone audio is streaming in real time.")
-    print("User transcripts and assistant transcripts will be printed here.")
+    # The desktop UI already displays speech. Keep queries and quoted web data out of stdout.
+    def print_transcript(*args, **kwargs):
+        if ui is None:
+            print(*args, **kwargs)
+
+    print_transcript("User transcripts and assistant transcripts will be printed here.")
     if tts_client is None:
         print("Assistant audio will play directly from the Realtime API.")
     else:
-        print("Realtime text responses will play through the CosyVoice TTS server.")
+        print("Realtime text responses will play through the external TTS server.")
     print("Type /sleep to return to wakeword standby mode.")
     print("Type /exit to close the program.")
 
@@ -72,6 +174,7 @@ async def run_console_session(
     response_requested_for_transcript = ""
     last_activity_at = time.monotonic()
     session_turns: list[dict[str, str]] = []
+    web_calls: set[str] = set()
     end_session_event = asyncio.Event()
     should_end_session = False
     requested_character_id: str | None = None
@@ -93,18 +196,27 @@ async def run_console_session(
     notification_playback_started = False
     notification_preempted = False
     from proactive.opener import ReminderOpener
-    reminder_opener = ReminderOpener(client) if notification is not None else None
+    language_sync = _LanguageSync(client, response_language) if response_language is not None else None
+    opener_options = ({"response_language": response_language.language} if language_sync else {})
+    reminder_opener = ReminderOpener(client, **opener_options) if notification is not None else None
+    answer_language = response_language.language if language_sync else "ko"
+    response_requested = False
+    handling_tools = False
     microphone_not_before = 0.0  # AudioChunk uses wall time, unlike playback timers.
     deferred_latency_turn = None
     if response_latency is not None:
         audio_io.set_playback_callback(response_latency.played)
 
     async def request_response(turn=None) -> None:
-        nonlocal deferred_response, deferred_latency_turn
-        if active_response_id in interrupted_responses:
+        nonlocal deferred_response, deferred_latency_turn, response_requested
+        if (active_response_id in interrupted_responses or
+                (language_sync and (handling_tools or response_requested or active_response_id
+                                    or not await language_sync.ready()))):
             deferred_response = True
             deferred_latency_turn = turn
         else:
+            deferred_response = False
+            response_requested = True
             kwargs = ({'metadata': response_latency.metadata(turn)}
                       if response_latency is not None else {})
             if response_latency is not None:
@@ -187,12 +299,14 @@ async def run_console_session(
         last_user_text = response_requested_for_transcript = text
         last_activity_at = time.monotonic()
         session_turns.append({'role':'user','text':text})
-        print(f'\nuser> {text}')
+        if language_sync:
+            language_sync.user_turn()
+        print_transcript(f'\nuser> {text}')
         await client.send_event({'type':'conversation.item.create','item':{
             'type':'message','role':'user','content':[{'type':'input_text','text':text}]}})
         await request_response()
 
-    async def play_tts(text: str, epoch: int, response_id: str | None) -> None:
+    async def play_tts(text: str, epoch: int, response_id: str | None, language: str) -> None:
         nonlocal assistant_block_until
         nonlocal last_activity_at
 
@@ -205,6 +319,8 @@ async def run_console_session(
                 # Keep every chunk of this utterance on one model, even after a UI switch.
                 snapshot = getattr(tts_client, 'for_utterance', None)
                 utterance_tts = snapshot() if callable(snapshot) else tts_client
+                if language_sync and hasattr(utterance_tts, "with_response_language"):
+                    utterance_tts = utterance_tts.with_response_language(language)
                 tag = (response_latency.tag(response_id, 'cosyvoice_tts',
                        getattr(utterance_tts, 'tts_model', 'unknown'))
                        if response_latency is not None else None)
@@ -232,7 +348,7 @@ async def run_console_session(
         except Exception as exc:
             if response_latency is not None:
                 response_latency.fail_response(response_id)
-            print(f"\n[tts error] {exc}")
+            print("\n[tts error]", type(exc).__name__)
             if ui is not None:
                 ui.update(notice=_TTS_ERROR_NOTICE)
         finally:
@@ -244,11 +360,11 @@ async def run_console_session(
                     + playback_cooldown_seconds,
                 )
 
-    def schedule_tts(text: str, response_id: str | None) -> None:
+    def schedule_tts(text: str, response_id: str | None, language: str) -> None:
         nonlocal speech_started_at
         if not tts_is_active():
             speech_started_at = time.monotonic()
-        task = asyncio.create_task(play_tts(text, playback_epoch, response_id))
+        task = asyncio.create_task(play_tts(text, playback_epoch, response_id, language))
         tts_tasks.add(task)
         task.add_done_callback(tts_tasks.discard)
 
@@ -339,9 +455,14 @@ async def run_console_session(
         nonlocal tts_interrupted_by_user
         nonlocal pending_response_texts
         nonlocal active_response_id, output_response_id, deferred_response, speech_started_at
+        nonlocal answer_language, response_requested, handling_tools
 
         event_type = str(event.get("type", ""))
         received_at = time.monotonic()
+        if language_sync and await language_sync.acknowledge(event):
+            if deferred_response:
+                await request_response(deferred_latency_turn)
+            return
         if reminder_opener is not None and await reminder_opener.handle(event):
             return
         # With interruption disabled, protect only actual speaker output from
@@ -366,6 +487,9 @@ async def run_console_session(
             return
 
         if event_type == "response.created":
+            response_requested = False
+            if language_sync:
+                answer_language = response_language.language
             if response_latency is not None:
                 response_latency.created(response_id, event.get('response', {}).get('metadata'))
             active_response_id = response_id
@@ -419,7 +543,7 @@ async def run_console_session(
                     response_latency.invalidate('ignored')
                 last_user_text = ""
                 response_requested_for_transcript = ""
-                print(f"\n[ignored transcript] {transcript}")
+                print_transcript(f"\n[ignored transcript] {transcript}")
                 set_phase("listening")
                 return
 
@@ -429,7 +553,7 @@ async def run_console_session(
             if transcript and transcript != last_user_text:
                 last_user_text = transcript
                 last_activity_at = time.monotonic()
-                print(f"\nuser> {transcript}")
+                print_transcript(f"\nuser> {transcript}")
                 if tts_interrupted_by_user and _is_interrupt_only(transcript):
                     if latency_turn is not None:
                         response_latency.invalidate('ignored')
@@ -444,6 +568,8 @@ async def run_console_session(
                     should_end_session = True
                     print("[session end requested] 종료 명령을 인식했습니다.")
             if transcript and transcript != response_requested_for_transcript:
+                if language_sync:
+                    language_sync.user_turn(event.get("item_id"))
                 set_phase("thinking")
                 await request_response(latency_turn)
                 response_requested_for_transcript = transcript
@@ -452,7 +578,7 @@ async def run_console_session(
         if event_type == "conversation.item.input_audio_transcription.failed":
             if response_latency is not None and response_latency.transcript_turn(event.get('item_id')):
                 response_latency.invalidate('error')
-            print(f"\n[user transcription failed] {event}")
+            print("\n[user transcription failed]")
             set_phase("listening")
             return
 
@@ -483,15 +609,15 @@ async def run_console_session(
             if delta:
                 last_activity_at = time.monotonic()
                 if not assistant_audio_line_open:
-                    print("\nassistant> ", end="", flush=True)
+                    print_transcript("\nassistant> ", end="", flush=True)
                     assistant_audio_line_open = True
-                print(delta, end="", flush=True)
+                print_transcript(delta, end="", flush=True)
             return
 
         if event_type == "response.output_audio_transcript.done":
             transcript = str(event.get("transcript", "")).strip()
             if transcript and not assistant_audio_line_open:
-                print(f"\nassistant> {transcript}")
+                print_transcript(f"\nassistant> {transcript}")
             elif assistant_audio_line_open:
                 print("", flush=True)
             if transcript:
@@ -505,15 +631,15 @@ async def run_console_session(
             if delta:
                 last_activity_at = time.monotonic()
                 if not assistant_text_line_open and not assistant_audio_line_open:
-                    print("\nassistant> ", end="", flush=True)
+                    print_transcript("\nassistant> ", end="", flush=True)
                     assistant_text_line_open = True
-                print(delta, end="", flush=True)
+                print_transcript(delta, end="", flush=True)
             return
 
         if event_type == "response.output_text.done":
             text = str(event.get("text", "")).strip()
             if text and not assistant_text_line_open and not assistant_audio_line_open:
-                print(f"\nassistant> {text}")
+                print_transcript(f"\nassistant> {text}")
             elif assistant_text_line_open:
                 print("", flush=True)
             if text:
@@ -523,6 +649,7 @@ async def run_console_session(
             return
 
         if event_type == "response.done":
+            response_requested = False
             if active_response_id == response_id:
                 active_response_id = None
             if assistant_audio_line_open or assistant_text_line_open:
@@ -549,19 +676,36 @@ async def run_console_session(
                 response_latency.response_done(response_id, continuing=bool(function_calls),
                     failed=event.get('response', {}).get('status') in ('cancelled', 'failed', 'incomplete'))
             if function_calls:
+                handling_tools = True
+                language_calls = [fc for fc in function_calls if fc.get("name") == "set_response_language"]
                 if pending_response_texts:
                     print("[voice] 도구 호출 전 안내 문구는 재생하지 않습니다.")
                 pending_response_texts = []
                 set_phase("thinking")
                 should_create_followup_response = True
+                web_skipped = 0
                 for fc in function_calls:
                     tool_name = str(fc.get("name", ""))
                     call_id = str(fc.get("call_id", ""))
-                    try:
-                        arguments = json.loads(fc.get("arguments", "{}"))
-                    except json.JSONDecodeError:
-                        arguments = {}
-                    result = await asyncio.to_thread(local_tools.execute, tool_name, arguments)
+                    if tool_name == "search_web":
+                        if (not isinstance(fc.get("call_id"), str) or not call_id or call_id in web_calls
+                                or event["response"].get("status") != "completed"
+                                or fc.get("status", "completed") != "completed"):
+                            web_skipped += 1
+                            continue
+                        web_calls.add(call_id)
+                    if tool_name == "set_response_language" and language_sync:
+                        result = await language_sync.tool(
+                            fc, valid_response=(len(language_calls) == 1
+                                                and event["response"].get("status") == "completed"))
+                        if result is None:
+                            continue
+                    else:
+                        try:
+                            arguments = json.loads(fc.get("arguments", "{}"))
+                        except (ValueError, TypeError, RecursionError):
+                            arguments = {}
+                        result = await asyncio.to_thread(local_tools.execute, tool_name, arguments)
                     if result.get("action") == "end_session":
                         should_end_session = True
                     elif result.get("action") == "switch_character":
@@ -580,7 +724,10 @@ async def run_console_session(
                         },
                     })
                 last_activity_at = time.monotonic()
-                if should_create_followup_response:
+                handling_tools = False
+                if web_skipped == len(function_calls):
+                    set_phase("listening")
+                elif should_create_followup_response:
                     await request_response(response_latency.response_turn(response_id)
                                            if response_latency is not None else None)
             else:
@@ -588,26 +735,30 @@ async def run_console_session(
                     record_assistant(text, response_id)
                     if tts_client is not None:
                         output_response_id = response_id
-                        spoken_text = prepare_spoken_tts_text(text)
+                        language = spoken_language(text, answer_language) if language_sync else "ko"
+                        spoken_text = prepare_spoken_tts_text(text, response_language=language)
                         if spoken_text != text:
                             print(
                                 f"[tts] 음성용 응답을 {len(text)}자에서 "
                                 f"{len(spoken_text)}자로 정리했습니다."
                             )
-                        schedule_tts(spoken_text, response_id)
+                        schedule_tts(spoken_text, response_id, language)
                 pending_response_texts = []
                 set_phase("listening")
                 if should_end_session:
                     # The tool follow-up contains the farewell. Queue it before
                     # asking the main loop to close after playback has drained.
                     end_session_event.set()
+                elif language_sync and deferred_response:
+                    await request_response(deferred_latency_turn)
             return
 
         if event_type == "error":
+            response_requested = False
             if response_latency is not None:
                 response_latency.fail_response(response_id)
                 response_latency.request_failed(event.get('error', {}).get('event_id'))
-            print(f"\n[server error] {event}")
+            print("\n[server error]")
             if ui is not None:
                 ui.update(notice="음성 응답에 오류가 발생했습니다. 다시 말씀해 주세요.")
             set_phase("listening")
@@ -655,7 +806,8 @@ async def run_console_session(
                     await play_reminder(proactive,notification,tts_client,audio_io,character_id,
                                         notification_started,notification_completed,
                                         make_text=reminder_opener.generate,
-                                        should_cancel=lambda: notification_preempted)
+                                        should_cancel=lambda: notification_preempted,
+                                        **opener_options)
                 except asyncio.CancelledError:
                     raise
                 except Exception as exc:
@@ -698,13 +850,25 @@ async def run_console_session(
             for task in (receiver_task, uplink_task, *([gesture_task] if gesture_task else [])):
                 if task.done():
                     error = task.exception() if not task.cancelled() else None
-                    print(f"\n[voice connection ended] {error or 'connection closed'}")
+                    print("\n[voice connection ended]")
                     if ui is not None:
                         ui.update(mode="error", notice="음성 연결이 끊겼습니다. 호출어로 다시 시작해 주세요.")
                     exit_reason = "error"
                     break
             if exit_reason == "error":
                 break
+            if language_sync:
+                if language_sync.pending and time.monotonic() >= language_sync.deadline:
+                    # A missing ACK leaves the actual model instructions unknown.
+                    # Do not confirm the change or generate a possibly wrong-language reply.
+                    if ui is not None:
+                        ui.update(notice="답변 언어 적용을 확인하지 못했습니다. 대화를 다시 시작해 주세요.")
+                    exit_reason = "error"
+                    break
+                if (response_language.changed.is_set() and not handling_tools and not response_requested
+                        and active_response_id is None and not end_session_event.is_set()
+                        and not tts_is_active() and audio_io.get_buffered_output_duration() <= 0):
+                    await language_sync.ready()
             if end_session_event.is_set():
                 if requested_character_id:
                     print(f"\n[character switch] {requested_character_id} 캐릭터로 세션을 다시 시작합니다.")
@@ -845,7 +1009,6 @@ def should_ignore_transcript(transcript: str) -> bool:
         "시그널음성",
         "인사하세요",
         "인사하십쇼",
-        "인사",
         "배경 소음",
         "기계음",
         "사용자 발화로 만들지",
@@ -853,4 +1016,4 @@ def should_ignore_transcript(transcript: str) -> bool:
     if any(keyword in normalized for keyword in leaked_prompt_keywords):
         return True
 
-    return len(normalized) == 1
+    return normalized == "인사" or len(normalized) == 1

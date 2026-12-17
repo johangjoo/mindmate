@@ -4,14 +4,12 @@ import json
 import os
 from pathlib import Path
 import subprocess
-import sys
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import call, patch
 
-# The voice runtime also has src/tools.py; use the executable modules directly
-# so discovery order cannot select that unrelated module named "tools".
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'tools'))
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools"))
 import service_control as ctl
 import service_host as host
 
@@ -27,17 +25,17 @@ def result(output='', code=0):
 class ServiceControlTests(unittest.TestCase):
     def test_only_this_checkout_services_and_their_children_are_selected(self):
         rows = [
-            process(1, 0, r'"C:\Mindmate\.venv\Scripts\pythonw.exe" C:\Mindmate\tools\service_host.py'),
-            process(2, 1, r'C:\Python\pythonw.exe C:\Mindmate\tools\service_host.py'),
+            process(1, 0, r'"C:\FixtureRepo\.venv\Scripts\pythonw.exe" C:\FixtureRepo\tools\service_host.py'),
+            process(2, 1, r'C:\Python\pythonw.exe C:\FixtureRepo\tools\service_host.py'),
             process(3, 2, 'wsl.exe -d Ubuntu-22.04 --exec /bin/sleep infinity'),
-            process(4, 0, r'"C:\Mindmate\outputs\vlm-env\Scripts\python.exe" -u -m proactive.vlm_server --preload'),
+            process(4, 0, r'"C:\FixtureRepo\outputs\vlm-env\Scripts\python.exe" -u -m proactive.vlm_server --preload'),
             process(5, 4, r'C:\Python\python.exe -u -m proactive.vlm_server'),
             process(6, 0, r'"C:\Other\.venv\Scripts\python.exe" -m uvicorn server.main:app'),
-            process(7, 0, r'C:\Mindmate\.venv\Scripts\python.exe -m pc_test_app.server'),
-            process(8, 0, r'C:\Mindmate\.venv\Scripts\python.exe -m uvicorn server.main:application'),
+            process(7, 0, r'C:\FixtureRepo\.venv\Scripts\python.exe -m pc_test_app.server'),
+            process(8, 0, r'C:\FixtureRepo\.venv\Scripts\python.exe -m uvicorn server.main:application'),
             process(9, 0, None),
         ]
-        self.assertEqual({p['ProcessId'] for p in ctl.owned_processes(rows, Path('C:/Mindmate'))}, {1, 2, 3, 4, 5})
+        self.assertEqual({p['ProcessId'] for p in ctl.owned_processes(rows, Path('C:/FixtureRepo'))}, {1, 2, 3, 4, 5})
 
     def test_reused_pid_is_not_killed(self):
         old = process(12, 0, 'old')
@@ -106,7 +104,74 @@ class ServiceControlTests(unittest.TestCase):
                 docker.assert_called_once()
                 release.assert_called_once()
 
-    def test_start_clears_latch_and_reenables_tts(self):
+    def test_stop_disables_only_qwen_when_ubuntu_running(self):
+        with tempfile.TemporaryDirectory() as directory:
+            with patch.multiple(ctl, STATE=Path(directory), STOP_FILE=Path(directory) / 'stop'), \
+                 patch.object(ctl, 'processes', return_value=[]), patch.object(ctl, 'powershell'), \
+                 patch.object(ctl, 'running_distros', return_value={'Ubuntu-22.04'}), \
+                 patch.object(ctl, 'wsl') as wsl, \
+                 patch.object(ctl, 'stop_docker'), patch.object(ctl, 'release_wsl'):
+                self.assertEqual(ctl.stop(), 0)
+                self.assertEqual(wsl.call_args_list, [
+                    call('systemctl', 'disable', '--now', 'mindmate-qwen-tts.service'),
+                    call('pkill', '-f', '^mindmate-wsl-keepalive infinity$', required=False),
+                ])
+
+    def test_voice_readiness_requires_the_warmed_default(self):
+        for status, model, warmed, expected in [
+            ('ready', None, False, False), ('ready', 'qwen-0.6b', True, False),
+            ('ready', 'voxcpm2', True, False), ('warming', 'qwen-1.7b', True, False),
+            ('ready', 'qwen-1.7b', False, False), ('ready', 'qwen-1.7b', True, True),
+        ]:
+            health = dict(status=status, loaded_model=model, warmed=warmed)
+            with patch.object(ctl, 'health_json', side_effect=[{'status':'ok'}, {'db':'ok'}, health]) as get:
+                self.assertEqual(ctl.pc_health()['voice'], expected)
+                self.assertEqual(get.call_args.args[0], 'http://127.0.0.1:18786/health')
+
+    def test_voxcpm_conflict_or_failed_check_preserves_latch_and_starts_nothing(self):
+        for probe in (
+            result('LoadState=loaded\nActiveState=inactive\nUnitFileState=enabled'),
+            result('LoadState=loaded\nActiveState=active\nUnitFileState=disabled'),
+            result('LoadState=loaded\nActiveState=activating\nUnitFileState=disabled'),
+            result(code=1),
+        ):
+            with self.subTest(output=probe.stdout), tempfile.TemporaryDirectory() as directory:
+                flag = Path(directory) / 'stop'
+                flag.touch()
+                with patch.multiple(ctl, STATE=Path(directory), STOP_FILE=flag), \
+                     patch.object(ctl, 'load_settings_mode', return_value='local'), \
+                     patch.object(ctl, 'require_matching_host'), patch.object(ctl, 'start_postgres') as db, \
+                     patch.object(ctl, 'wsl', return_value=probe) as wsl, patch.object(ctl.subprocess, 'Popen') as launch:
+                    with self.assertRaisesRegex(RuntimeError, 'Qwen3-TTS 1.7B'):
+                        ctl.start()
+                    self.assertTrue(flag.exists())
+                    db.assert_not_called()
+                    launch.assert_not_called()
+                    wsl.assert_called_once_with('systemctl', 'show', 'mindmate-voxcpm-tts.service',
+                                                '--property=LoadState,ActiveState,UnitFileState', required=False)
+
+    def test_cosyvoice_running_or_enabled_prevents_qwen_start(self):
+        for probe in (
+            result('LoadState=loaded\nActiveState=inactive\nUnitFileState=enabled'),
+            result('LoadState=loaded\nActiveState=active\nUnitFileState=disabled'),
+            result(code=1),
+        ):
+            with self.subTest(output=probe.stdout), \
+                 patch.object(ctl, 'load_settings_mode', return_value='worker'), \
+                 patch.object(ctl, 'require_matching_host'), patch.object(ctl, 'start_postgres') as db, \
+                 patch.object(ctl, 'wsl', side_effect=[
+                     result('LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled'), probe]) as wsl:
+                with self.assertRaisesRegex(RuntimeError, 'mindmate-tts.service'):
+                    ctl.start()
+                db.assert_not_called()
+                self.assertEqual(wsl.call_args.args[:3], ('systemctl', 'show', 'mindmate-tts.service'))
+
+    def test_qwen_unit_has_no_cosyvoice_dependency(self):
+        unit = (ctl.ROOT / 'tools/services/mindmate-qwen-tts.service.example').read_text(encoding='utf-8')
+        self.assertNotIn('mindmate-tts.service', unit)
+        self.assertIn('WantedBy=multi-user.target', unit)
+
+    def test_start_clears_latch_and_reenables_only_qwen(self):
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
             flag = state / 'stop.requested'
@@ -115,10 +180,18 @@ class ServiceControlTests(unittest.TestCase):
                  patch.object(ctl, 'load_settings_mode', return_value='local'), \
                  patch.object(ctl, 'require_matching_host'), patch.object(ctl, 'start_postgres'), \
                  patch.object(ctl, 'wait_for_pc_ready', return_value=dict(api=True, db=True, voice=True)), \
-                 patch.object(ctl, 'wsl') as wsl, patch.object(ctl.subprocess, 'Popen') as launch:
+                 patch.object(ctl, 'wsl', return_value=result('LoadState=loaded\nActiveState=inactive\nUnitFileState=disabled')) as wsl, \
+                 patch.object(ctl.subprocess, 'Popen') as launch:
                 self.assertEqual(ctl.start(), 0)
                 self.assertFalse(flag.exists())
-                wsl.assert_called_once_with('systemctl', 'enable', '--now', 'mindmate-tts.service', timeout=60)
+                self.assertEqual(wsl.call_args_list, [
+                    call('systemctl', 'show', 'mindmate-voxcpm-tts.service',
+                         '--property=LoadState,ActiveState,UnitFileState', required=False),
+                    call('systemctl', 'show', 'mindmate-tts.service',
+                         '--property=LoadState,ActiveState,UnitFileState', required=False),
+                    call('systemctl', 'add-wants', 'multi-user.target', 'mindmate-qwen-tts.service'),
+                    call('systemctl', 'start', 'mindmate-qwen-tts.service', timeout=60),
+                ])
                 self.assertIn('service_host.py', launch.call_args.args[0][1])
 
     def test_worker_start_succeeds_when_pc_ready_but_notebook_disconnected(self):
@@ -128,7 +201,8 @@ class ServiceControlTests(unittest.TestCase):
             with patch.multiple(ctl, STATE=state, STOP_FILE=state/'stop'), \
                  patch.object(ctl, 'load_settings_mode', return_value='worker'), \
                  patch.object(ctl, 'require_matching_host'), patch.object(ctl, 'start_postgres'), \
-                 patch.object(ctl, 'wsl'), patch.object(ctl.subprocess, 'Popen') as launch, \
+                 patch.object(ctl, 'wsl', return_value=result('LoadState=not-found\nActiveState=inactive', 4)), \
+                 patch.object(ctl.subprocess, 'Popen') as launch, \
                  patch.object(ctl, 'wait_for_pc_ready', return_value=dict(api=True, db=True, voice=True)), \
                  patch.object(ctl, 'worker_health', return_value=dict(status='unavailable', connected=False, busy=False)), \
                  contextlib.redirect_stdout(stdout):
@@ -136,6 +210,9 @@ class ServiceControlTests(unittest.TestCase):
             self.assertEqual(launch.call_count, 1)
             self.assertIn('service_host.py', launch.call_args.args[0][1])
             self.assertIn('disconnected', stdout.getvalue())
+            self.assertIn('Qwen3-TTS 1.7B', stdout.getvalue())
+            self.assertNotIn('VoxCPM2', stdout.getvalue())
+            self.assertNotIn('CosyVoice', stdout.getvalue())
             self.assertIn('will not start a local VLM fallback', stdout.getvalue())
 
     def test_invalid_mode_fails_before_starting_or_clearing_latch(self):
@@ -218,12 +295,12 @@ class ServiceControlTests(unittest.TestCase):
             load.assert_called_once_with(ctl.ROOT/'.env', override=True)
 
     def test_runtime_mode_requires_matching_owned_host_pid(self):
-        root = ctl.ROOT
-        command = f'"{root / ".venv/Scripts/pythonw.exe"}" "{root / "tools/service_host.py"}"'
-        rows = [process(9, 0, command)]
+        executable = ctl.ROOT / '.venv/Scripts/pythonw.exe'
+        script = ctl.ROOT / 'tools/service_host.py'
+        rows = [process(9, 0, f'"{executable}" "{script}"')]
         with tempfile.TemporaryDirectory() as directory:
             state = Path(directory)
-            with patch.multiple(ctl, ROOT=root, STATE=state), patch.object(ctl, 'processes', return_value=rows):
+            with patch.object(ctl, 'STATE', state), patch.object(ctl, 'processes', return_value=rows):
                 self.assertEqual(ctl.host_runtime_mode(), 'unknown')
                 (state/'host.state.json').write_text(json.dumps(dict(pid=10, vlm_mode='worker')))
                 self.assertEqual(ctl.host_runtime_mode(), 'unknown')

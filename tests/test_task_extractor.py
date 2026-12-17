@@ -49,6 +49,81 @@ def client(content, finish='stop', refusal=None):
 
 
 class TaskChangeValidationTests(unittest.TestCase):
+    def test_foreign_times_and_original_evidence(self):
+        for text, clock in (
+            ('明日午後３時半に佐藤さんと打ち合わせ', '15:30'),
+            ('明日の午後三時三十分、佐藤さんと打ち合わせ', '15:30'),
+            ('１２月２日午前９時に病院の予約', '09:00'),
+            ('明日午前10:15に病院の予約', '10:15'),
+            ('明日１５時４５分に病院の予約', '15:45'),
+            ('明天下午三点半和佐藤开会', '15:30'),
+            ('明天上午九點零五分和佐藤開會', '09:05'),
+            ('明天下午3：30和佐藤开会', '15:30'),
+            ('Meeting with 佐藤 tomorrow at 3:30 p.m.', '15:30'),
+            ('Meeting tomorrow at 12 pm', '12:00'),
+            ('Meeting tomorrow at 12 a.m.', '00:00'),
+            ('Meeting tomorrow at noon', '12:00'),
+            ('Meeting on December 2nd, 2026 at 9 am', '09:00'),
+            ('Meeting on 2 December at 9 am', '09:00'),
+        ):
+            with self.subTest(text=text):
+                op = create(text, title='佐藤와 회의' if '佐藤' in text else '예약 확인',
+                            due_time=clock, time_precision='minute' if clock[-2:] != '00' else 'hour')
+                result = validate([op], session(text))[0]
+                self.assertEqual(result, op)
+                self.assertEqual(extractor.normalize_task_change(result,session(text),NOW)['source_quote'], text)
+
+    def test_unverified_calendar_or_clock_cannot_be_invented_or_translated(self):
+        for text in (
+            '午後九時に病院の予約', '下午九点预约了医院', 'Appointment at 9 a.m.',
+            '明後日午前9時に病院の予約', '后天上午九点去医院', 'Appointment the day after tomorrow at 9 am',
+            '明日9時に会う', '明天九点去医院', '明日午後9:00に会う', '明天下午9:00见面',
+            'Meeting tomorrow at 9:00 p.m.', '明日9時間働く', '12月3日午前9時に病院の予約',
+            '木曜日午前9時に病院の予約', '星期四上午九点去医院', 'Thursday at 9:00 am',
+            '来週の水曜日午前9時に病院の予約', 'Meeting on December 3rd at 9 am',
+            '明日午前9時に病院に行かない', '明天上午九点不去医院', '明日の午前９時に行く？',
+        ):
+            with self.subTest(text=text), self.assertRaises(ValueError):
+                validate([create(text)], session(text))
+        with self.assertRaises(ValueError):
+            validate([create()], session('明日午前9時に病院の予約'))
+
+    def test_relative_foreign_dates_without_a_time_stay_unresolved(self):
+        for text in ('明後日に病院へ行く', '后天去医院', 'Hospital visit the day after tomorrow'):
+            op = create(text, due_date='2026-12-03', due_time=None, time_precision='date')
+            self.assertEqual(validate([op], session(text)), [op])
+            self.assertTrue(extractor.normalize_task_change(op, session(text), NOW)['needs_clarification'])
+
+    def test_foreign_week_deadlines_do_not_overwrite_explicit_days(self):
+        for text in ('来週までに提出する', '下周提交报告', 'Submit report next week'):
+            result = validate([create(text, due_date='2026-12-13', due_time=None, time_precision='date')],
+                              session(text))[0]
+            self.assertEqual((result['due_date'], result['due_time']), ('2026-12-13', '23:59'))
+        for text in ('来週の水曜日午前9時に病院の予約', '下周三上午9点去医院', 'Next week Wednesday at 9am'):
+            self.assertEqual(validate([create(text, due_date='2026-12-09')], session(text))[0]['due_time'],'09:00')
+
+    def test_foreign_denied_changes_cannot_mutate(self):
+        for action, text in (
+            ('cancel','その予約はキャンセルしないで'), ('cancel','不要取消预约'), ('cancel','Do not cancel'),
+            ('complete','まだ終わっていない'), ('complete','还没有完成'), ('complete','Not finished'),
+            ('update','時間を変更しないで'), ('update','不要改时间'), ('update','Do not reschedule'),
+        ):
+            with self.subTest(action=action,text=text), self.assertRaises(ValueError):
+                validate([edit(text, action)], session(text), [existing()])
+
+    def test_foreign_reference_preserves_original_quotes_and_requires_anchor(self):
+        for first, final in (
+            ('明日午前９時に病院の予約', 'その予約は午前10時に変更'),
+            ('明天上午九点去医院', '那个预约改到上午十点'),
+            ('Hospital appointment tomorrow at 9 am', 'Move that appointment to 10 am'),
+        ):
+            s, op = self.correction(first, final)
+            self.assertEqual(validate([op], s), [op])
+            with self.assertRaises(ValueError):
+                validate([op | {'title':'영화 예약'}], s)
+            with self.assertRaises(ValueError):
+                validate([op | {'due_time':'09:00'}], s)
+
     def correction(self, first='내일 오전 9시에 병원 예약이 있어', final='그 예약 오전 10시로 바뀌었어'):
         s=session(transcript=[dict(role='user',text=first), dict(role='assistant',text='알겠어.'),
                               dict(role='user',text=final)])

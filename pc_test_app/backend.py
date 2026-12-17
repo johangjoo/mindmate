@@ -10,12 +10,14 @@ import queue
 import os
 import sys
 import time
+from urllib.parse import quote
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT / 'src') not in sys.path:
     sys.path.insert(0, str(ROOT / 'src'))
 
 from ui_bridge import KioskBridge
+from pc_test_app.scene_trial import SceneTrial
 from pc_test_app.save_status import empty_status, memory_receipt, task_receipt, task_status_receipt
 
 
@@ -86,6 +88,7 @@ class Desk:
         self.camera_source = 'simulated'
         self.camera_index = 0
         self.camera_changing = False
+        self.scene_trial = SceneTrial(self)
         self.present = False
         self.scene = 'rest'
         self.output = 'cosyvoice_tts'
@@ -112,6 +115,7 @@ class Desk:
         self.first_audio_seen = False
         self.session_started = None
         self._config = None
+        self.languages = None
         self.viewers = 0
         self.reminders = None
         self.notification = None
@@ -121,11 +125,16 @@ class Desk:
         try:
             from config import load_config, load_assistant_profile
             c = load_config()
-            if not c.memory_user_id:
-                raise ValueError('account missing')
-            self._config = replace(c, profile_name='pc',
+            if not c.memory_user_id.strip():
+                raise ValueError('account required')
+            # This test app uses the account relay even on hosts whose console
+            # still points directly to a local, non-personalized voice server.
+            endpoint = (c.memory_server_url.rstrip('/') + '/users/' +
+                        quote(c.memory_user_id, safe='') + '/inference/tts')
+            self._config = replace(c, profile_name='pc', tts_server_url=endpoint, tts_model='qwen-1.7b',
                 profile=load_assistant_profile(ROOT/'settings/assistant_profile.pc.json'))
-            self.output = c.output_mode
+            # With no explicit app override, follow the account's voice.
+            self.output = c.output_mode if os.getenv('MINDMATE_OUTPUT_MODE', '').strip() else 'cosyvoice_tts'
             self.config_ready = bool(c.memory_api_key and c.memory_server_url)
             if not self.config_ready:
                 self.config_error = '기존 계정의 서버 주소·키 설정을 확인해 주세요.'
@@ -136,12 +145,15 @@ class Desk:
     def start_reminders(self):
         if self.config_ready and self.reminders is None:
             from pc_test_app.reminders import configured
+            from reply_language import LanguageSettings
+            self.languages = LanguageSettings.configure(self._config, self.ui)
             self.reminders = configured(self)
             self.reminders.start()
 
     def start_session(self, notification=None):
         if self.camera_changing or self.active:
             raise ValueError('카메라 전환 또는 대화 종료를 기다려 주세요.')
+        self.scene_trial.reset()
         self.notification = notification
         self.gesture.clear()
         if self.camera_source == 'real':
@@ -177,6 +189,7 @@ class Desk:
             config_error=self.config_error,mode=self.ui.state['mode'],active=active,stopping=self.stopping,
             camera_mode='hand' if active else 'scene',pir=self.present,scene=self.scene,
             camera_source=self.camera_source,camera_index=self.camera_index,
+            scene_trial=self.scene_trial.snapshot(),
             camera_changing=self.camera_changing,camera_preview=self.preview_frame() is not None,
             camera_error='카메라 연결 또는 감지 환경 확인 필요' if self.camera_source=='real' and self.gesture.error else '',
             gesture_state=self.gesture.display_state() if self.camera_source=='real' and active else 'off',
@@ -187,6 +200,7 @@ class Desk:
             deliveries=self.reminders.deliveries if self.reminders else [],
             server_time=self.reminders.now().isoformat() if self.reminders and self.reminders.server_at else None,
             output=self.output,save_raw=self.save_raw,
+            **{k:self.ui.state.get(k) for k in ("response_language","active_language","language_version","language_ready","language_notice")},
             conversation_save=dict(self.conversation_save),
             character=self.ui.character_id,input_device=self.input_device,output_device=self.output_device,
             devices=self.devices,device_error=self.device_error,devices_loaded=self.devices_loaded,
@@ -199,8 +213,17 @@ class Desk:
         if not isinstance(message,dict):
             raise ValueError('잘못된 명령이에요.')
         kind = message.get('type')
+        if kind == 'set_response_language':
+            if not self.languages:
+                raise ValueError('언어 설정 연결 필요')
+            await self.languages.save(message.get('language'), message.get('version'))
+            return
         if kind == 'camera':
             await self.set_camera_source(message.get('source'), message.get('index',0))
+        elif kind == 'scene_trial':
+            self.scene_trial.start()
+        elif kind == 'scene_cancel':
+            self.scene_trial.reset()
         elif kind == 'pir' and type(message.get('present')) is bool:
             self.present = message['present']
             self.ui.update(pir='motion' if self.present else 'clear')
@@ -302,11 +325,10 @@ class Desk:
         self.metric('account_ms',started)
         self.tts_status = '확인 중'
         try:
-            await self.tts().verify()
-            self.tts_status = '준비됨'
+            await self._select_output()
         except Exception:
             self.tts_status = '연결 안 됨'
-        self.record('연결',f'계정 {self.account_status} · CosyVoice {self.tts_status}')
+        self.record('연결',f'계정 {self.account_status} · 서버 TTS {self.tts_status}')
 
     def memory(self):
         from memory_server_client import MemoryServerClient
@@ -314,9 +336,19 @@ class Desk:
         return MemoryServerClient(c.memory_server_url,c.memory_user_id,c.memory_api_key,
                                   self.ui.character_id,timeout_seconds=10)
 
-    def tts(self):
+    async def _select_output(self):
+        if self.output == 'realtime_audio':
+            self.tts_status = 'Realtime 기본 음성'
+            return self._config.profile.voice, None
         from tts_client import CosyVoiceTTSClient
-        return CosyVoiceTTSClient.from_config(self._config,timeout_seconds=90)
+        client = CosyVoiceTTSClient.from_config(self._config, timeout_seconds=90)
+        selected = await client.with_account_voice()
+        if isinstance(selected, str):
+            self.tts_status = 'Realtime · ' + selected
+            return selected, None
+        await selected.verify()
+        self.tts_status = 'Qwen3-TTS 1.7B 준비됨'
+        return self._config.profile.voice, ObservedTTS(selected, self)
 
     async def _session(self):
         from memory_server_client import MemoryContextUnavailable
@@ -346,9 +378,11 @@ class Desk:
             self.ui.update(mode='idle')
 
     async def _real_session(self):
+        from document_search import tools_for_scope, with_document_rules
         from realtime_client import RealtimeClientOptions
         from console_session import run_console_session
         from session_prompt import build_instructions
+        from reply_language import TOOL as LANGUAGE_TOOL, instructions_for
         from spoken_response import add_spoken_tts_instructions
         from tools import TOOL_DEFINITIONS, set_memory_server_config, set_default_location
         c = self._config
@@ -359,11 +393,7 @@ class Desk:
             self.account_status = '인증 실패'
             raise RuntimeError('account verification failed')
         self.account_status = '인증 확인'
-        tts = None
-        if self.output == 'cosyvoice_tts':
-            tts = ObservedTTS(self.tts(),self)
-            await tts.verify()
-            self.tts_status = '준비됨'
+        voice, tts = await self._select_output()
         started = time.monotonic()
         from memory_server_client import MemoryContextUnavailable
         try:
@@ -374,29 +404,35 @@ class Desk:
             context = None
             self.ui.update(notice='기억을 가져오지 못해 기본 대화로 시작해요.')
         self.metric('memory_ms',started)
+        document_scope = ((context or {}).get("user") or {}).get("document_search")
         instructions,location = build_instructions(context,fallback_instructions=p.instructions)
         if tts:
             instructions = add_spoken_tts_instructions(instructions)
+        instructions = with_document_rules(instructions, document_scope)
+        session_tools = tools_for_scope(TOOL_DEFINITIONS, document_scope)
+        languages = self.languages
+        language_session = await languages.begin(instructions) if languages else None
+        instructions = language_session.instructions if language_session else instructions_for(instructions,"ko")
         set_memory_server_config(base_url=c.memory_server_url,user_id=c.memory_user_id,
                                  api_key=c.memory_api_key,character_id=self.ui.character_id)
         if location:
             set_default_location(location)
         barge_in = (p.aec_enabled and p.barge_in_enabled) or (tts is not None and c.tts_barge_in_enabled)
-        client = ObservedClient(RealtimeClientOptions(api_key=c.api_key,model=c.model,voice=p.voice,
-            language=p.language,transcription_prompt=p.transcription_prompt,instructions=instructions,
+        client = ObservedClient(RealtimeClientOptions(api_key=c.api_key,model=c.model,voice=voice,
+            language="",transcription_prompt="",instructions=instructions,
             barge_in_enabled=bool(barge_in),vad_threshold=p.vad_threshold,
             vad_prefix_padding_ms=p.vad_prefix_padding_ms,vad_silence_duration_ms=p.vad_silence_duration_ms,
             transcribe_model=c.transcribe_model,reasoning_effort=c.reasoning_effort,
-            tools=tuple(TOOL_DEFINITIONS),output_modality='text' if tts else 'audio'),self)
+            tools=session_tools+((LANGUAGE_TOOL,) if language_session else ()),output_modality='text' if tts else 'audio'),self)
         audio = ObservedAudio(self,sample_rate=p.sample_rate,chunk_ms=p.chunk_ms,
             input_device=self.input_device if self.input_device is not None else p.input_device,
             output_device=self.output_device if self.output_device is not None else p.output_device)
         self.audio = audio
         reason,turns,char,_ = await run_console_session(client,audio,p.awake_idle_seconds,bool(barge_in),
             character_id=self.ui.character_id,memory_server_client=memory,tts_client=tts,
-            tts_max_chars=c.tts_max_chars,ui=self.ui,gesture_input=self.gesture,
-            shared_gesture=True,session_control=self.control,
-            notification=self.notification,proactive=self.reminders)
+            tts_max_chars=c.tts_max_chars,ease_qwen_ending=tts is not None,ui=self.ui,gesture_input=self.gesture,
+            shared_gesture=True,session_control=self.control,language_session=language_session,
+            notification=self.notification,proactive=self.reminders,document_scope=document_scope)
         await self.save_conversation(memory,turns,enabled=save_enabled)
         if reason == 'switch' and char:
             self.ui.activate_character(char)
@@ -477,12 +513,15 @@ class Desk:
         task_status_receipt(state,receipt,session_id)
 
     async def close(self):
+        await self.scene_trial.close()
         if self.reminders:
             await self.reminders.close()
         for task in (self.check_task,self.session_task):
             if task and not task.done():
                 task.cancel()
         await asyncio.gather(*(t for t in (self.check_task,self.session_task) if t),return_exceptions=True)
+        if self.languages:
+            await self.languages.close()
         await self.close_camera()
 
     def preview_frame(self):
@@ -494,6 +533,7 @@ class Desk:
     async def set_camera_source(self, source, index=0):
         if self.active or self.camera_changing or source not in ('real','simulated') or type(index) is not int or not 0 <= index <= 9:
             raise ValueError('대화 종료 후 카메라를 선택해 주세요.')
+        self.scene_trial.reset()
         self.camera_changing = True
         try:
             if source == 'real':
@@ -618,8 +658,13 @@ class ObservedAudio(SoundDeviceAudioIO):
 
 
 class ObservedTTS:
+    def with_response_language(self, code):
+        return ObservedTTS(self.inner.with_response_language(code),self.desk)
+
     def __init__(self,inner,desk):
         self.inner,self.desk = inner,desk
+        self.tts_model = inner.tts_model
+        self.expected_sample_rate = inner.expected_sample_rate
 
     async def verify(self):
         return await self.inner.verify()

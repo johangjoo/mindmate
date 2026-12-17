@@ -22,6 +22,50 @@ async def until(condition):
 
 
 class DeskTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pc_account_qwen_voice_for_normal_and_proactive_and_native_overrides(self):
+        from tts_client import CosyVoiceTTSClient
+        with patch.dict('os.environ', {
+                'OPENAI_API_KEY': 'test', 'MINDMATE_USER_ID': 'fixture_user',
+                'MINDMATE_PROFILE': 'pc', 'MINDMATE_API_KEY': 'test',
+                'MINDMATE_SERVER_URL': 'https://example.invalid',
+                'MINDMATE_TTS_SERVER_URL': 'http://localhost:18766',
+                'MINDMATE_OUTPUT_MODE': 'cosyvoice_tts'}, clear=True):
+            d = Desk()
+            d.configure()
+        self.assertTrue(d.config_ready)
+        self.assertEqual(d._config.tts_model, 'qwen-1.7b')
+        self.assertTrue(d._config.tts_server_url.endswith('/users/fixture_user/inference/tts'))
+        saved = dict(mode='custom', tts_model='qwen-0.6b', revision=3, voice_id='a'*32)
+        health = dict(status='ready', loaded_model='qwen-1.7b')
+        native = dict(selection=None, preference=dict(mode='realtime', voice='cedar'),
+                      realtime_voices=['cedar'])
+        d.memory = lambda: Mock(verify=AsyncMock(return_value=True), get_memory_pack=AsyncMock(return_value=None))
+        with patch.object(CosyVoiceTTSClient, '_read_json', side_effect=[
+                dict(selection=saved), health, dict(selection=None), health, native]) as read, \
+                patch('pc_test_app.backend.ObservedClient') as realtime, patch('pc_test_app.backend.ObservedAudio'), \
+                patch('tools.set_memory_server_config'), patch('tools.set_default_location'), \
+                patch('console_session.run_console_session', new=AsyncMock(return_value=('sleep', [], None, None))) as session:
+            for reminder in (False, True):
+                d.notification = object() if reminder else None
+                await d._real_session()
+                options = realtime.call_args.args[0]
+                self.assertEqual(options.reasoning_effort, 'medium')
+                self.assertIn('search_web', {tool['name'] for tool in options.tools})
+                self.assertIs(session.call_args.kwargs['notification'], d.notification)
+                self.assertTrue(session.call_args.kwargs['ease_qwen_ending'])
+                tts = session.call_args.kwargs['tts_client'].with_response_language('ja')
+                self.assertEqual((tts.tts_model, tts.expected_sample_rate), ('qwen-1.7b', 24000))
+                self.assertEqual(tts.inner.custom_voice_revision, None if reminder else 3)
+                self.assertIn('tts_model=qwen-1.7b', read.call_args.args[0])
+            d.notification = None
+            await d._real_session()
+            self.assertEqual(realtime.call_args.args[0].voice, 'cedar')
+            self.assertIsNone(session.call_args.kwargs['tts_client'])
+            d.output = 'realtime_audio'
+            await d._real_session()
+            self.assertEqual(realtime.call_args.args[0].voice, d._config.profile.voice)
+            self.assertEqual(read.call_count, 5)
+
     async def test_sensor_controls_are_simulations_not_notifications(self):
         d=Desk()
         self.assertFalse(d.snapshot()['sensor_pass'])
@@ -92,9 +136,29 @@ class DeskTests(unittest.IsolatedAsyncioTestCase):
             finally:
                 await d.close()
 
+    async def test_document_only_excludes_web_from_test_app(self):
+        from config import load_config
+        scope = dict(preset_id="sample", use_memory=False, documents=[dict(name="test.pdf", pages=1)])
+        d = Desk()
+        with patch.dict('os.environ', dict(OPENAI_API_KEY='test', MINDMATE_PROFILE='pc',
+                                         MINDMATE_USER_ID='test', MINDMATE_API_KEY='test',
+                                         MINDMATE_SERVER_URL='https://example.invalid'), clear=True):
+            d._config = load_config()
+        pack = dict(user=dict(document_search=scope))
+        d.memory = lambda: Mock(verify=AsyncMock(return_value=True), get_memory_pack=AsyncMock(return_value=pack))
+        with patch.object(d, '_select_output', new=AsyncMock(return_value=('cedar', None))), \
+                patch('pc_test_app.backend.ObservedClient') as client, patch('pc_test_app.backend.ObservedAudio'), \
+                patch('tools.set_memory_server_config'), patch('tools.set_default_location'), \
+                patch('console_session.run_console_session', new=AsyncMock(return_value=('sleep', [], None, None))) as session:
+            await d._real_session()
+        names = {item['name'] for item in client.call_args.args[0].tools}
+        self.assertIn('search_documents', names)
+        self.assertFalse(names & {'search_web', 'recall_memory', 'list_tasks'})
+        self.assertEqual(session.call_args.kwargs['document_scope'], scope)
+
     async def test_save_opt_in_is_frozen_before_conversation_and_enqueues_p5(self):
         from config import load_config
-        with patch.dict('os.environ',{'OPENAI_API_KEY':'test','MINDMATE_USER_ID':'example-user',
+        with patch.dict('os.environ',{'OPENAI_API_KEY':'test','MINDMATE_USER_ID':'fixture_user',
                                      'MINDMATE_PROFILE':'pc','MINDMATE_OUTPUT_MODE':'realtime_audio'}):
             c=replace(load_config(),memory_api_key='test',memory_server_url='http://test.invalid')
         for save in (False,True):

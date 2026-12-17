@@ -257,8 +257,8 @@ def main() -> None:
     )
     parser.add_argument(
         "--wakeword", "-w",
-        default="진석,진서가,진석아,진스기,진스가,진소가,진석이,윤진석,진수기,진숙이,진수가,진숙아",
-        help="감지할 웨이크워드. 쉼표로 여러 개 지정 가능 (기본: 진석,진서가)",
+        default="마인드메이트",
+        help="감지할 웨이크워드. 쉼표로 여러 개 지정 가능 (기본값 마인드메이트)",
     )
     parser.add_argument(
         "--threshold", "-t",

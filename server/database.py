@@ -10,11 +10,9 @@ from psycopg.rows import dict_row
 from psycopg_pool import ConnectionPool
 
 
-load_dotenv()
+load_dotenv(Path(__file__).resolve().parents[1] / ".env")
 
-DATABASE_URL = os.getenv(
-    "DATABASE_URL", "postgresql://mindmate:mindmate@localhost:5432/mindmate"
-)
+DATABASE_URL = os.getenv("DATABASE_URL", "").strip() or "postgresql://localhost:5432/mindmate"
 
 SCHEMA_PATH = Path(__file__).resolve().parent / "schema.sql"
 

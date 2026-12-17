@@ -32,11 +32,11 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(kwargs['timeout'], 90)
             return actual_client(transport=httpx.MockTransport(handler), **kwargs)
         frames = [dict(timestamp=1000+i*5, jpeg='fake', captured_at=i) for i in range(3)]
-        for variant in ('v2_legacy', 'v3'):
+        for variant in ('v2_legacy', 'v3', 'v3_5'):
             with patch('pc_test_app.benchmark_client.httpx.Client', side_effect=client_factory):
                 result = await LocalBenchmarkClient(TOKEN).infer(frames, variant)
             self.assertEqual(result, response(calls[-1]))
-        self.assertEqual(len(calls), 2)
+        self.assertEqual(len(calls), 3)
 
     async def test_v3_loopback_uses_same_strict_score_validation(self):
         calls = []
@@ -51,10 +51,10 @@ class LocalTransportTests(unittest.IsolatedAsyncioTestCase):
             return actual_client(transport=httpx.MockTransport(handler), **kwargs)
         frames = [dict(timestamp=1000+i*5, jpeg='fake') for i in range(3)]
         with patch('pc_test_app.benchmark_client.httpx.Client', side_effect=client_factory):
-            with self.assertRaises(ValueError):
-                await LocalBenchmarkClient(TOKEN).infer(frames, 'v3')
-        self.assertEqual(len(calls), 1)
-        self.assertEqual(calls[0]['variant'], 'v3')
+            for variant in ('v3', 'v3_5'):
+                with self.subTest(variant=variant), self.assertRaises(ValueError):
+                    await LocalBenchmarkClient(TOKEN).infer(frames, variant)
+        self.assertEqual([body['variant'] for body in calls], ['v3', 'v3_5'])
 
     def test_invalid_local_credentials_and_public_http_stay_rejected(self):
         for token in (None, '', 'short', 'x'*513, 'x'*24+'\n', 'x'*24+' ', 'x'*24+'한'):

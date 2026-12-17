@@ -165,6 +165,8 @@ vlm_worker = WorkerBroker()
 voice_service = VoiceService()
 app.include_router(create_worker_router(vlm_worker))
 app.include_router(create_voice_router(require_api_key, service=voice_service))
+from server.avatar_api import create_router as create_avatar_router
+app.include_router(create_avatar_router(require_api_key))
 app.include_router(create_inference_router(require_api_key, worker=vlm_worker, voice_service=voice_service))
 from server.usage_api import create_router as create_usage_router
 app.include_router(create_usage_router(get_conn, require_api_key))
@@ -176,8 +178,22 @@ live_voice_service = LiveVoiceService()
 app.include_router(create_live_voice_router(require_api_key, service=live_voice_service,
     authorize_create=lambda user_id: authorize_voice_creation(get_conn, user_id)))
 app.include_router(create_live_router(get_conn, require_api_key, voice_service=live_voice_service))
+from server.wake_api import WakeProfiles
+from server.wake_generator import generate_wake_aliases
 from server.profile_api import create_router as create_profile_router
-app.include_router(create_profile_router(get_conn, require_api_key))
+wake_profiles = WakeProfiles(get_conn, generate_wake_aliases)
+app.include_router(wake_profiles.router(require_api_key))
+app.include_router(create_profile_router(get_conn, require_api_key, on_rename=wake_profiles.warm))
+from server.instruction_api import active_documents, create_router as create_instruction_router
+from server.web_search import create_router as create_web_search_router
+app.include_router(create_web_search_router(get_conn, require_api_key, active_documents))
+from server.instruction_documents import create_search_router, index_documents
+from server.instruction_writer import generate_instructions
+app.include_router(create_instruction_router(get_conn, require_api_key, generate_instructions, index_documents,
+                                             on_rename=wake_profiles.warm))
+app.include_router(create_search_router(get_conn, require_api_key, active_documents))
+from server.response_language import create_router as create_response_language_router
+app.include_router(create_response_language_router(get_conn, require_api_key))
 from server.edit_api import create_router as create_edit_router
 app.include_router(create_edit_router(get_conn, require_api_key,
     lambda row: serialize_fact(row),
@@ -280,7 +296,7 @@ def create_user_profile(profile: UserProfileCreate) -> dict[str, Any]:
 )
 def import_test_user_file() -> dict[str, Any]:
     if not TEST_USER_FILE.exists():
-        raise HTTPException(status_code=404, detail=f"Test user file not found: {TEST_USER_FILE}")
+        raise HTTPException(status_code=404, detail="Test user file is not installed")
 
     try:
         raw = json.loads(TEST_USER_FILE.read_text(encoding="utf-8"))
@@ -809,6 +825,9 @@ def recall_detail(
 ) -> dict[str, Any]:
     require_user_profile(user_id)
     with get_conn() as conn:
+        scope = active_documents(conn, user_id)
+        if scope and not scope["use_memory"]:
+            raise HTTPException(403, "Personal recall disabled for current document preset")
         # Legacy clients may still send a mode; it no longer restricts memory.
         character = None
         try:
@@ -973,6 +992,17 @@ def get_character_memory_pack(
         with get_conn() as conn:
             # Pack and pending originals must describe the same committed memory state.
             conn.execute('SET TRANSACTION ISOLATION LEVEL REPEATABLE READ')
+            scope = active_documents(conn, user_id)
+            if scope and not scope["use_memory"]:
+                # Do not read personal facts, schedules, pending transcripts or
+                # private profile fields when practising with documents alone.
+                user = dict(conn.execute(
+                    "SELECT user_id,user_name,robot_name,persona FROM users WHERE user_id=%s",
+                    (user_id,)).fetchone())
+                user["document_search"] = scope
+                return dict(text="[문서 연습] 과거 개인 기억과 일정은 불러오지 않았습니다.",
+                            user=user, character={"character_id": "shared", "name": user["robot_name"]},
+                            counts={}, included_memory_ids=[], blocked_memory_ids=[])
             task_context = build_task_context(conn, user_id,
                 max_chars=min(2000, max(400, max_prompt_chars // 4)))
             pack = get_or_build_character_memory_pack(
@@ -986,6 +1016,8 @@ def get_character_memory_pack(
                 refresh_cache=refresh_cache,
                 log_decisions=log_decisions,
             )
+            if scope:
+                pack = dict(pack, user=dict(pack["user"], document_search=scope))
             pack = dict(pack, text=pack['text'] + '\n\n' + task_context)
             return memory_pending.attach_pending(conn, pack, user_id, character_id)
     except MemoryPackTooLarge as exc:

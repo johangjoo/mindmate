@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from server.memory_lifecycle import SERVER_TIMEZONE
+from server.task_language import EN_DATE
 
 
 FUTURE_TASK_RULES = """
@@ -44,22 +45,36 @@ facts 규칙은 그대로 유지하고, 장기기억에서는 제외한 일회�
  "source_quote":"내일 오후 3시 30분에 발표 준비할 거야"}
 """
 
-# Evidence gate for Korean/English calendar expressions, not a general date parser.
+# Calendar evidence only. All matching is against the source, never a model translation.
 # A parsed due_date alone must not turn an undated wish into an invented schedule.
+_WEEKDAY = (
+    r"[월화수목금토일]요일|[月火水木金土日]曜(?:日)?|(?:星期|礼拜|禮拜|周|週)[一二三四五六日天]|"
+    r"\b(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b"
+)
+_CJK_DATE = r"今日|明日|明後日|あした|あさって|きょう|今天|明天|后天|後天|\d{1,2}\s*月\s*\d{1,2}\s*[日号號]"
 _DATE_CLUE = re.compile(
     r"오늘|내일|모레|글피|그날|당일|익일|"
     r"(?:이번|다음|다다음)\s*(?:주|달|월)|주말|월말|연말|연초|"
-    r"[월화수목금토일]요일|\d{1,2}\s*월|\d{1,2}\s*일(?:까지|에|부터|\b)|"
+    rf"{_WEEKDAY}|{_CJK_DATE}|{EN_DATE}|今週|来週|(?:本|这|這|下)(?:周|週|星期)|"
+    r"\d{1,2}\s*월|\d{1,2}\s*일(?:까지|에|부터|\b)|"
     r"\d{4}[-./]\d{1,2}[-./]\d{1,2}|\d{1,2}[/.-]\d{1,2}|"
     r"(?:\d+|한|두|세|네|일|이|삼)\s*(?:일|주|달|개월)\s*(?:뒤|후)|"
-    r"\b(?:today|tomorrow|(?:this|next)\s+week|monday|tuesday|wednesday|thursday|friday|saturday|sunday)\b",
+    r"\b(?:today|tomorrow|(?:this|next)\s+week)\b",
     re.IGNORECASE,
 )
-_WEEK = re.compile(r"(?<!다)(이번|다음)\s*주(?!말)")
-_SPECIFIC_DAY = re.compile(r"[월화수목금토일]요일|\d{1,2}\s*[월일]|\d{1,2}[-./]\d{1,2}")
+_WEEK = re.compile(r"(?<!다)(?:이번|다음)\s*주(?!말)|今週|(?<!再)来週|"
+                   r"(?<!下)(?:本|这|這|下)(?:周|週|星期)|\b(?:this|next)\s+week\b", re.I)
+_SPECIFIC_DAY = re.compile(rf"{_WEEKDAY}|{_CJK_DATE}|{EN_DATE}|\b(?:today|tomorrow)\b|"
+                           r"오늘|내일|모레|글피|\d{1,2}\s*[월일]|\d{1,2}[-./]\d{1,2}", re.I)
+_FOREIGN_TIME = (
+    r"[\d零〇一二两兩三四五六七八九十]{1,3}\s*[時时点點](?!間|长|長)|"
+    r"午前|午後|上午|下午|晚上|早上|正午|中午|午夜|凌晨|朝|夕方|"
+    r"\b(?:noon|midnight)\b|\d\s*[ap]\.?m\.?(?![a-z])"
+)
 _SPECIFIC_TIME = re.compile(
-    r"\d{1,2}\s*시|\d{1,2}:\d{2}|자정|정오|"
-    r"(?:열\s*한|열\s*두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*시"
+    r"\d{1,2}\s*시|\d{1,2}[:：]\d{2}|자정|정오|"
+    r"(?:열\s*한|열\s*두|한|두|세|네|다섯|여섯|일곱|여덟|아홉|열)\s*시|"
+    + _FOREIGN_TIME, re.I
 )
 
 
@@ -120,7 +135,8 @@ def normalize_task(candidate: Any, turns: list[dict], *, now: datetime | None = 
         if session_date is None or len(weeks) != 1:
             raise ValueError("Week deadline requires an unambiguous original session date")
         # Resolve against the original conversation, never the extraction/retry day.
-        deadline = session_date + timedelta(days=6 - session_date.weekday() + (7 if weeks[0] == "다음" else 0))
+        following = weeks[0].lower().startswith(('다음', '来', '下', 'next'))
+        deadline = session_date + timedelta(days=6 - session_date.weekday() + (7 if following else 0))
         if _SPECIFIC_TIME.search(task.source_quote):
             if task.due_time is None:
                 raise ValueError("Explicit time must be resolved before storage")

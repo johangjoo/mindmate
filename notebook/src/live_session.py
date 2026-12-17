@@ -132,7 +132,7 @@ class _LiveSession:
         self.groups = {}
         self.calls = set()
         self.wire_lock = asyncio.Lock()
-        self.allowed_tools = {tool['name'] for tool in local_tools.TOOL_DEFINITIONS}
+        self.allowed_tools = {tool['name'] for tool in local_tools.session_tools()}
         self.tts = (LiveTTSQueue(tts_client, audio, character_id=character_id, max_chars=tts_max_chars)
                     if tts_client is not None else None)
         self.natural_draining = False
@@ -265,7 +265,13 @@ class _LiveSession:
             group['valid'] = False
         elif event_type == 'response.completed':
             if isinstance(response, dict) and response.get('status', 'completed') == 'completed':
+                if group['completed']:
+                    return
                 group['completed'] = True
+                # Search can leave the machine. Wait for the full backend turn.
+                for call_id, item in group['calls'].items():
+                    if item.get('name') == 'search_web':
+                        self.schedule(self.execute_tool(key, call_id, self.epoch))
                 self.schedule(self.flush_group(key, self.epoch))
         elif event_type == 'response.output_item.done':
             item = nested.get('item')
@@ -280,7 +286,8 @@ class _LiveSession:
             self.calls.add(call_id)
             group['calls'][call_id] = dict(item)
             self.last_activity = time.monotonic()
-            self.schedule(self.execute_tool(key, call_id, self.epoch))
+            if item.get('name') != 'search_web' or group['completed']:
+                self.schedule(self.execute_tool(key, call_id, self.epoch))
 
     def schedule(self, coroutine):
         task = asyncio.create_task(coroutine)
@@ -299,7 +306,7 @@ class _LiveSession:
         item = self.groups[key]['calls'][call_id]
         name = item.get('name')
         try:
-            if name not in self.allowed_tools:
+            if name not in self.allowed_tools or (name == 'search_web' and item.get('status', 'completed') != 'completed'):
                 raise ValueError('unsupported_tool')
             arguments = _arguments(item.get('arguments'))
         except (ValueError, TypeError, RecursionError):

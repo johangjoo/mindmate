@@ -4,6 +4,8 @@ from __future__ import annotations
 import asyncio
 import json
 import mimetypes
+import re
+import subprocess
 import time
 from pathlib import Path
 from urllib.parse import unquote, urlsplit
@@ -19,6 +21,21 @@ CHARACTERS = frozenset({"study", "cooking"})
 DISPLAY_DIR = Path(__file__).resolve().parents[1] / "raspberry_pi/kiosk/display"
 
 
+def _poweroff_pi() -> bool:
+    """Request an orderly OS shutdown without prompting or cutting power."""
+    try:
+        if not Path("/proc/device-tree/model").read_bytes().startswith(b"Raspberry Pi "):
+            return False
+        result = subprocess.run(
+            ["/usr/bin/sudo", "-n", "/usr/bin/systemctl", "poweroff"],
+            stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL, timeout=6, check=False,
+        )
+        return result.returncode == 0
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+
+
 class KioskBridge:
     def __init__(self, character_id: str = "study", *, pi_mode=False, settings_path=None) -> None:
         if character_id not in CHARACTERS:
@@ -29,10 +46,14 @@ class KioskBridge:
             "gesture": "off", "gesture_test": False,
             "pir": "off",
             "proactive": "꺼짐",
+            "avatar": None, "avatar_scope": None, "avatar_selection_version": None,
+            "avatar_status": "default", "avatar_notice": "",
         }
+        self._avatar_assets: dict[str, bytes] = {}
         self.pi_mode = pi_mode
         self.settings = None
         self.save_server_frequency = None
+        self.languages = None
         self._scene_requested = False
         if pi_mode:
             from config import read_bool_env
@@ -45,15 +66,16 @@ class KioskBridge:
                 # An unreadable OFF setting must never silently enable saving.
                 settings = dict(memory_enabled=False, proactive_frequency='high')
                 settings_error = '설정을 읽지 못해 대화 저장을 껐습니다. 저장 설정을 다시 선택해 주세요.'
-            self.state.update(settings, pi_mode=True, tts_model='qwen-1.7b', tts_status='checking',
-                              proactive_method='jhj', memory_status='idle', memory_pending_count=None,
-                              scene_status='idle', scene_notice='', scene_judgement=None,
+            self.state.update(settings, pi_mode=True, wake_seq=0, tts_model='qwen-1.7b', tts_status='checking',
+                              proactive_method=None, memory_status='idle', memory_pending_count=None,
+                              scene_status='idle', scene_notice='', scene_judgement=None, intervention_state='idle',
                               scene_auto=(read_bool_env('MINDMATE_PROACTIVE_ENABLED', False)
                                           and read_bool_env('MINDMATE_PROACTIVE_SPEAK', False)),
                               camera_preview=None, notice=settings_error)
         self._requested_character: str | None = None
         self._server: Server | None = None
         self._clients: set[ServerConnection] = set()
+        self._shutdown_pending = False
         self.port = UI_PORT
 
     @property
@@ -74,6 +96,16 @@ class KioskBridge:
             changes["pending_character_id"] = None
         self.update(**changes)
 
+    def set_avatar_assets(self, scope: str, assets: dict[str, bytes]) -> None:
+        """Serve only this account's verified bytes, never URL-derived files."""
+        if not re.fullmatch(r"[0-9a-f]{64}", scope):
+            raise ValueError("Invalid avatar scope")
+        pattern = rf"/avatar/{scope}/[0-9a-f]{{32}}/(?:idle|talk_1|talk_2)\.png\?v=[0-9a-f]{{64}}"
+        if len(assets) > 3 or any(not re.fullmatch(pattern, path) or not isinstance(data, bytes)
+                                  or len(data) > 8 * 1024 * 1024 for path, data in assets.items()):
+            raise ValueError("Invalid avatar assets")
+        self._avatar_assets = dict(assets)
+
     def take_character_request(self) -> str | None:
         requested = self._requested_character
         self._requested_character = None
@@ -85,6 +117,9 @@ class KioskBridge:
 
     async def _pi_command(self, message):
         kind = message.get('type')
+        if kind == "set_response_language" and self.pi_mode and self.languages:
+            await self.languages.save(message.get("language"), message.get("version"))
+            return True
         if kind not in {'set_memory_enabled', 'set_proactive_frequency', 'request_scene_analysis'}:
             return False
         if not self.pi_mode or self.state['mode'] != 'idle':
@@ -139,6 +174,17 @@ class KioskBridge:
             if request.headers.get("Origin") not in {f"http://{host}" for host in hosts}:
                 return connection.respond(403, "Invalid kiosk origin\n")
             return None
+        if path.startswith("/avatar/"):
+            if request.headers.get("Sec-Fetch-Site") == "cross-site":
+                return connection.respond(403, "Local kiosk only\n")
+            body = self._avatar_assets.get(request.path)
+            if body is None:
+                return connection.respond(404, "Not found\n")
+            return Response(200, "OK", Headers({
+                "Content-Type": "image/png", "Content-Length": str(len(body)),
+                "Connection": "close", "Cache-Control": "no-store",
+                "X-Content-Type-Options": "nosniff", "Referrer-Policy": "no-referrer",
+            }), body)
         relative = path.lstrip("/") or "index.html"
         target = (DISPLAY_DIR / relative).resolve()
         # Serve only UI assets, never project files, configuration or scripts.
@@ -154,7 +200,20 @@ class KioskBridge:
             # Chromium must not reuse it as an HTTP keep-alive connection.
             "Connection": "close",
             "Cache-Control": "no-store", "X-Content-Type-Options": "nosniff",
+            "X-Frame-Options": "DENY",
         }), body)
+
+    async def _request_poweroff(self, message: dict) -> bool:
+        if (not self.pi_mode or self._shutdown_pending
+                or message != {"type": "robot_poweroff", "confirm": "poweroff"}):
+            return False
+        self._shutdown_pending = True
+        accepted = False
+        try:
+            accepted = await asyncio.to_thread(_poweroff_pi)
+            return accepted
+        finally:
+            self._shutdown_pending = accepted
 
     async def _handle_client(self, socket: ServerConnection) -> None:
         self._clients.add(socket)
@@ -163,6 +222,10 @@ class KioskBridge:
             async for raw in socket:
                 try:
                     message = json.loads(raw)
+                    if isinstance(message, dict) and message.get("type") == "robot_poweroff":
+                        ok = await self._request_poweroff(message)
+                        await socket.send(json.dumps({"type": "robot_poweroff_result", "ok": ok}))
+                        continue
                     if isinstance(message, dict) and await self._pi_command(message):
                         continue
                     if isinstance(message, dict) and message.get('type') == 'set_gesture_test':
@@ -236,7 +299,11 @@ async def wait_for_wake(wake_detector: object, ui: KioskBridge, gesture_factory=
             await asyncio.wait({task}, timeout=0.1)
         if requested := ui.take_character_request():
             ui.activate_character(requested)
-        return await task
+        phrase = await task
+        if ui.pi_mode and phrase and phrase != '__proactive__':
+            # Signal a new detection without sending the phrase to the kiosk.
+            ui.update(wake_seq=ui.state['wake_seq'] + 1)
+        return phrase
     finally:
         if scene is not None:
             await scene.cancel('conversation_started')

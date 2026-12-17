@@ -5,6 +5,8 @@ import json
 import re
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
+from http.client import IncompleteRead
+from inspect import getattr_static
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, build_opener, HTTPRedirectHandler
 from urllib.parse import quote, urlencode
@@ -17,7 +19,9 @@ class NoRedirect(HTTPRedirectHandler):
 
 urlopen = build_opener(NoRedirect()).open
 
-TTS_MODELS = ("cosyvoice", "qwen-0.6b", "qwen-1.7b")
+REFERENCE_TTS_MODELS = ("qwen-0.6b", "qwen-1.7b", "voxcpm2")
+TTS_MODELS = ("cosyvoice", *REFERENCE_TTS_MODELS)
+TTS_LANGUAGES = ("ko", "ja", "en", "zh", "auto")
 
 
 class TTSModelMismatchError(RuntimeError):
@@ -33,14 +37,17 @@ class CosyVoiceTTSClient:
     tts_model: str = 'cosyvoice'
     custom_voice_id: str | None = None
     custom_voice_revision: int | None = None
+    response_language: str = "ko"
 
     def __post_init__(self):
         if self.tts_model not in TTS_MODELS:
             raise ValueError('Unsupported TTS model')
+        if self.response_language not in TTS_LANGUAGES:
+            raise ValueError('Unsupported response language')
         if self.custom_voice_id is not None or self.custom_voice_revision is not None:
             if (not isinstance(self.custom_voice_id, str) or not re.fullmatch('[0-9a-f]{32}', self.custom_voice_id)
                     or type(self.custom_voice_revision) is not int or self.custom_voice_revision < 1
-                    or self.tts_model not in ('qwen-0.6b', 'qwen-1.7b') or not self.api_key):
+                    or self.tts_model not in REFERENCE_TTS_MODELS or not self.api_key):
                 raise ValueError('Invalid custom voice selection')
 
     @classmethod
@@ -51,7 +58,16 @@ class CosyVoiceTTSClient:
             raise ValueError('Public inference requires HTTPS')
         return cls(config.tts_server_url, expected_sample_rate=config.profile.sample_rate,
                    timeout_seconds=kwargs.get('timeout_seconds', config.tts_timeout_seconds), api_key=key,
-                   tts_model=kwargs.get('tts_model', getattr(config, 'tts_model', 'cosyvoice')))
+                   tts_model=kwargs.get('tts_model', getattr(config, 'tts_model', 'cosyvoice')),
+                   response_language=kwargs.get('response_language', 'ko'))
+
+    def with_response_language(self, code: str) -> CosyVoiceTTSClient:
+        """Pin this utterance's language without changing the reference or other callers."""
+        if code not in TTS_LANGUAGES:
+            raise ValueError('Unsupported response language')
+        if self.tts_model == 'cosyvoice' or code == self.response_language:
+            return self
+        return replace(self, response_language=code)
 
     def auth_headers(self):
         return {'X-API-Key': self.api_key} if self.api_key else {}
@@ -86,10 +102,11 @@ class CosyVoiceTTSClient:
             selection = library['selection']
         if selection is None:
             return replace(self, custom_voice_id=None, custom_voice_revision=None)
-        if (not isinstance(selection, dict) or selection.get('tts_model') not in ('qwen-0.6b', 'qwen-1.7b')
+        if (not isinstance(selection, dict) or selection.get('tts_model') not in REFERENCE_TTS_MODELS
                 or not selection.get('voice_id') or 'revision' not in selection):
             raise ValueError('Invalid account voice selection')
-        # The stored reference works with either Qwen size. The Pi keeps its configured engine.
+        # An older selection may name a different engine. Pin the clip and revision to
+        # this client's current engine, leaving the account preference intact.
         return replace(self, custom_voice_id=selection['voice_id'], custom_voice_revision=selection['revision'])
 
     def _voice_parameters(self):
@@ -97,12 +114,22 @@ class CosyVoiceTTSClient:
             return {}
         return {'custom_voice_id': self.custom_voice_id, 'custom_voice_revision': self.custom_voice_revision}
 
+    def _check_engine(self, engine: str | None) -> None:
+        # Older Qwen endpoints did not advertise the active engine.
+        if self.tts_model == 'voxcpm2' or (self.tts_model == 'qwen-1.7b' and engine is not None):
+            if engine != self.tts_model:
+                raise TTSModelMismatchError('Unexpected speech synthesis engine')
+
     async def verify(self) -> dict[str, object]:
         return await asyncio.to_thread(self._get_health)
 
     async def stream_pcm(self, text: str, character_id: str = "study") -> AsyncIterator[bytes]:
+        options = self._voice_parameters()
+        # Omission preserves the old Korean request shape, including on unpatched clients.
+        if self.tts_model != 'cosyvoice' and self.response_language != 'ko':
+            options['response_language'] = self.response_language
         payload = json.dumps(
-            {"text": text, "character_id": character_id, "tts_model": self.tts_model, **self._voice_parameters()},
+            {"text": text, "character_id": character_id, "tts_model": self.tts_model, **options},
             ensure_ascii=False,
         ).encode("utf-8")
         request = Request(
@@ -127,10 +154,14 @@ class CosyVoiceTTSClient:
 
         try:
             actual_model = response.headers.get('X-TTS-Model')
-            # Older CosyVoice endpoints omit this header. A selected Qwen model
-            # must never silently play a different backend's response.
+            # The wire ID may be a compatibility alias. Check the actual engine too.
             if actual_model != self.tts_model and not (actual_model is None and self.tts_model == 'cosyvoice'):
                 raise TTSModelMismatchError('TTS response model does not match the selected model')
+            self._check_engine(response.headers.get('X-TTS-Engine'))
+            default_language = None if self.tts_model == 'voxcpm2' else 'ko'
+            if (self.tts_model != 'cosyvoice'
+                    and response.headers.get('X-Response-Language', default_language) != self.response_language):
+                raise TTSModelMismatchError('TTS response language does not match the selected language')
             actual_voice = response.headers.get('X-Voice-ID')
             actual_revision = response.headers.get('X-Voice-Revision')
             if self.custom_voice_id is not None:
@@ -144,11 +175,31 @@ class CosyVoiceTTSClient:
                     f"TTS sample rate mismatch: expected {self.expected_sample_rate}, got {sample_rate}"
                 )
 
+            # read() can wait for the next HTTP chunk and lose the bytes it
+            # already gathered if the connection breaks before the terminator.
+            # Keep read-only adapters and CosyVoice on their legacy path.
+            incremental = (self.tts_model != 'cosyvoice'
+                           and callable(getattr_static(response, 'read1', None)))
+            read = response.read1 if incremental else response.read
+            length = response.headers.get('Content-Length') if incremental else None
+            expected = int(length) if length is not None and not getattr(response, 'chunked', False) else None
+            carry = b''
+            received = 0
             while True:
-                chunk = await asyncio.to_thread(response.read, 8192)
+                chunk = await asyncio.to_thread(read, 8192)
                 if not chunk:
                     break
-                yield chunk
+                if incremental:
+                    received += len(chunk)
+                    chunk = carry + chunk
+                    end = len(chunk) & ~1
+                    chunk, carry = chunk[:end], chunk[end:]
+                if chunk:
+                    yield chunk
+            if expected is not None and received < expected:
+                raise IncompleteRead(b'', expected - received)
+            if carry:
+                raise ValueError("Incomplete PCM16 sample")
         finally:
             response.close()
 
@@ -172,8 +223,9 @@ class CosyVoiceTTSClient:
 
     def _get_health(self) -> dict[str, object]:
         params = {'tts_model': self.tts_model, **self._voice_parameters()}
-        query = '?' + urlencode(params) if self.tts_model != 'cosyvoice' else ''
+        query = '?' + urlencode(params) if self.api_key or self.tts_model != 'cosyvoice' else ''
         result = self._read_json(f'{self.base_url}/health{query}', 65536)
         if not isinstance(result, dict) or result.get("status") != "ready":
             raise RuntimeError('Unexpected TTS health response')
+        self._check_engine(result.get('loaded_model'))
         return result

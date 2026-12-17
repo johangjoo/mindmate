@@ -11,7 +11,9 @@ import httpx
 from proactive.intent_protocol import unique_pairs
 
 
-VARIANTS = ('v1', 'v2', 'j', 'v2_legacy', 'v3')
+JHJ_VARIANTS = ('v1', 'v2', 'j', 'v2_legacy')
+YSI_VARIANTS = ('v3', 'v3_5')
+VARIANTS = JHJ_VARIANTS + YSI_VARIANTS
 ERRORS = ('invalid_model_output', 'output_limit', 'inference_error')
 OPTIONAL_TIMES = ('generation_s', 'preprocess_s', 'postprocess_s')
 REQUIRED_TIMES = ('setup_s', 'decode_s', 'server_s')
@@ -58,13 +60,18 @@ def finite_json(value):
 
 def validate_v3_response(data):
     # Use the exact PC parser instead of maintaining a second enum/length contract.
-    from proactive.ysi_score import SCORE_PROMPT_SHA256, SCORE_YSI_REF, parse_v3, valid_score
+    from proactive.ysi_score import (SCORE_PROMPT_SHA256, SCORE_YSI_REF, SCORE_35_PROMPT_SHA256,
+                                    SCORE_35_YSI_REF, parse_v3, valid_score)
 
-    expected_config = dict(prompt_id='ysi-v3-score-original', language='en', min_pixels=4096,
+    prompt_id, digest, ref = {
+        'v3': ('ysi-v3-score-original', SCORE_PROMPT_SHA256, SCORE_YSI_REF),
+        'v3_5': ('ysi-v3.5-leisure', SCORE_35_PROMPT_SHA256, SCORE_35_YSI_REF),
+    }[data['variant']]
+    expected_config = dict(prompt_id=prompt_id, language='en', min_pixels=4096,
                            max_pixels=262144, max_new_tokens=160,
                            verdict_basis='score_candidate_requires_threshold',
                            prompt_hash_scope='system_prompt_utf8')
-    if (data['prompt_sha256'] != SCORE_PROMPT_SHA256 or data['ysi_ref'] != SCORE_YSI_REF
+    if (data['prompt_sha256'] != digest or data['ysi_ref'] != ref
             or not integer(data['config'].get('min_pixels'), minimum=1)
             or any(data['config'].get(key) != value for key, value in expected_config.items())):
         raise ValueError('Invalid V3 source metadata')
@@ -89,7 +96,7 @@ def validate_response(data, request_id, variant, frames):
                 'output_tokens', 'run_index', 'server_instance', 'model_loaded_for_request',
                 'config', 'ysi_ref', 'reminder_enabled', 'prompt_sha256',
                 *OPTIONAL_TIMES, *REQUIRED_TIMES}
-    if variant == 'v3':
+    if variant in YSI_VARIANTS:
         required.update(('raw', 'score', 'raw_decision', 'issues', 'request_prompt_sha256'))
     if not required.issubset(data):
         raise ValueError('Incomplete benchmark response')
@@ -148,7 +155,7 @@ def validate_response(data, request_id, variant, frames):
         for k in ('prompt_id', 'language', 'verdict_basis')
     ) or any(not integer(config.get(k), minimum=1) for k in ('max_pixels', 'max_new_tokens')):
         raise ValueError('Invalid benchmark configuration')
-    if variant == 'v3':
+    if variant in YSI_VARIANTS:
         validate_v3_response(data)
     return {key: data[key] for key in required | optional}
 

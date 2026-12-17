@@ -19,7 +19,7 @@ def response(body):
                 config=dict(prompt_id='mock-v1', language='en', max_pixels=250000,
                             max_new_tokens=512, verdict_basis='single-shot'),
                 ysi_ref='mock-ref', reminder_enabled=False, prompt_sha256='a'*64)
-    return v3_response(body, base=value) if body['variant'] == 'v3' else value
+    return v3_response(body, base=value) if body['variant'] in ('v3', 'v3_5') else value
 
 
 def v3_prediction(**changes):
@@ -31,7 +31,7 @@ def v3_response(body, *, prediction=None, base=None):
     from proactive.ysi_score import SCORE_PROMPT_SHA256, SCORE_YSI_REF, parse_v3
     if base is None:
         base = response(dict(body, variant='v2_legacy'))
-        base['variant'] = 'v3'
+        base['variant'] = body['variant']
     prediction = v3_prediction() if prediction is None else prediction
     raw = json.dumps(prediction, ensure_ascii=False, indent=2)
     _, candidate, issues = parse_v3(raw)
@@ -43,6 +43,10 @@ def v3_response(body, *, prediction=None, base=None):
                             max_pixels=262144, max_new_tokens=160,
                             verdict_basis='score_candidate_requires_threshold',
                             prompt_hash_scope='system_prompt_utf8'))
+    if body['variant'] == 'v3_5':
+        base['config']['prompt_id'] = 'ysi-v3.5-leisure'
+        base['ysi_ref'] = '6454347d84674feaa2f226652a961eee27f11bb3'
+        base['prompt_sha256'] = '08cfac49dae3250d3bf82004093c3be70a3f34a8d3d22c033ad2105d4d07bcac'
     return base
 
 
@@ -86,8 +90,8 @@ class BenchmarkClientTests(unittest.IsolatedAsyncioTestCase):
     def client(self):
         return BenchmarkClient('https://example.test/api', 'user/name', 'test-key')
 
-    async def test_exact_request_contract_and_five_variants(self):
-        for variant in ('v1', 'v2', 'v2_legacy', 'j', 'v3'):
+    async def test_exact_request_contract_and_six_variants(self):
+        for variant in ('v1', 'v2', 'v2_legacy', 'j', 'v3', 'v3_5'):
             frames = [dict(timestamp=1000+i*5, jpeg='base64', captured_at=i, signature=[1])
                       for i in range(1 if variant == 'v1' else 3)]
             def transport(url, headers, method, body, timeout):
@@ -104,12 +108,34 @@ class BenchmarkClientTests(unittest.IsolatedAsyncioTestCase):
                 result = await self.client().infer(frames, variant)
             self.assertEqual(result['variant'], variant)
             self.assertEqual(result['generation_s'], 1.2)
-            if variant == 'v3':
+            if variant in ('v3', 'v3_5'):
                 self.assertEqual(result['score'], .72)
                 self.assertEqual(result['raw_decision'], 'WAIT')
             else:
                 self.assertNotIn('request_prompt_sha256', result)
                 self.assertNotIn('issues', result)
+
+    def test_ysi_versions_reject_each_others_prompt_identity_and_require_raw_score_fields(self):
+        frames = [dict(timestamp=1000+i*5, jpeg='x') for i in range(3)]
+        for variant, other in [('v3', 'v3_5'), ('v3_5', 'v3')]:
+            body = dict(request_id='correlation', variant=variant, frames=frames)
+            original = v3_response(body)
+            different = v3_response(dict(body, variant=other))
+            for field in ('variant', 'ysi_ref', 'prompt_sha256', 'config'):
+                with self.subTest(variant=variant, field=field), self.assertRaises(ValueError):
+                    validate_response(dict(original, **{field: different[field]}), 'correlation', variant, frames)
+            for field in ('raw', 'raw_decision', 'score', 'issues', 'request_prompt_sha256'):
+                incomplete = original.copy()
+                del incomplete[field]
+                with self.subTest(variant=variant, missing=field), self.assertRaises(ValueError):
+                    validate_response(incomplete, 'correlation', variant, frames)
+            invalid = dict(original, valid=False, allowed=None, error='invalid_model_output',
+                           now='', prediction=None, score=None, raw_decision=None, raw='{',
+                           issues=[], request_prompt_sha256=None)
+            self.assertEqual(validate_response(invalid, 'correlation', variant, frames), invalid)
+            with self.assertRaises(ValueError):
+                validate_response(dict(invalid, prompt_sha256=different['prompt_sha256']),
+                                  'correlation', variant, frames)
 
     def test_v3_exact_original_prediction_raw_and_candidate_are_preserved(self):
         frames = [dict(timestamp=1000+i*5, jpeg='x') for i in range(3)]
@@ -304,6 +330,8 @@ class BenchmarkClientTests(unittest.IsolatedAsyncioTestCase):
                     ('v2_legacy', [dict(timestamp=t, jpeg='x') for t in (1, 6, 11.26)]),
                     ('v3', []), ('v3', [dict(timestamp=1, jpeg='x')]),
                     ('v3', [dict(timestamp=t, jpeg='x') for t in (1, 6, 11.26)]),
+                    ('v3_5', [dict(timestamp=1, jpeg='x')]),
+                    ('v3_5', [dict(timestamp=t, jpeg='x') for t in (1, 6, 11.26)]),
                     ('x', [dict(timestamp=1, jpeg='x')]), ('v1', [dict(timestamp=True, jpeg='x')]),
                     ('v1', [dict(timestamp=float('inf'), jpeg='x')]),
                     ('v2', [dict(timestamp=t, jpeg='x') for t in (1, 6, 11.26)])]:

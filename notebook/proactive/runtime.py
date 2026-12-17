@@ -243,5 +243,5 @@ class ProactiveRuntime:
             await asyncio.gather(self.task,return_exceptions=True)
         await asyncio.to_thread(self.camera.close)
 
-    def text(self,offer):
-        return reminder_text(offer.task,self.now())
+    def text(self, offer, *, response_language='ko'):
+        return reminder_text(offer.task, self.now(), response_language=response_language)

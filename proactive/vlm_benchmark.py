@@ -12,7 +12,8 @@ from uuid import uuid4
 
 from proactive.benchmark_protocol import parse_v1, parse_v2_legacy
 from proactive.ysi_intent import FOCUS_INTENT_PROMPT, INTENT_PROMPT, parse_intent
-from proactive.ysi_score import SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF, parse_v3
+from proactive.ysi_score import (SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF,
+                                 V35_INTENT_PROMPT, V35_PROMPT_ID, V35_PROMPT_SHA256, V35_YSI_REF, parse_v3)
 
 YSI_REF = 'd504e67878e67ac74ea6f2e80072ca96a4aa7e42'
 LEGACY_YSI_REF = '6ef65674de00b138c2968648a9faf32037b694fa'
@@ -49,6 +50,11 @@ CONFIG = {
                max_pixels=262144, max_new_tokens=160,
                verdict_basis='score_candidate_requires_threshold',
                prompt_hash_scope='system_prompt_utf8'),
+}
+CONFIG['v3_5'] = dict(CONFIG['v3'], prompt_id=V35_PROMPT_ID)
+SCORE_VARIANTS = {
+    'v3': (SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF),
+    'v3_5': (V35_INTENT_PROMPT, V35_PROMPT_SHA256, V35_YSI_REF),
 }
 
 
@@ -142,13 +148,13 @@ class BenchmarkRunner:
                     for label, frame in zip(('T-10', 'T-5', 'T'), frames):
                         content.extend([dict(type='text', text=f'{label}: capture_time={frame["timestamp"]:.3f}s; relative_to_T={frame["timestamp"]-frames[-1]["timestamp"]:+.3f}s'),
                                         dict(type='image')])
-                    prompt = (SCORE_INTENT_PROMPT if variant == 'v3' else
+                    prompt = (SCORE_VARIANTS[variant][0] if variant in SCORE_VARIANTS else
                               INTENT_PROMPT if variant == 'v2_legacy' else FOCUS_INTENT_PROMPT)
                     messages = [dict(role='system', content=prompt), dict(role='user', content=content)]
                 text = processor.apply_chat_template(messages, tokenize=False, add_generation_prompt=True)
                 inputs = processor(text=[text], images=[f['image'] for f in frames], return_tensors='pt').to('cuda')
                 options = dict(do_sample=False, max_new_tokens=config['max_new_tokens'])
-                if variant in ('v2', 'v2_legacy', 'v3'):
+                if variant in ('v2', 'v2_legacy') or variant in SCORE_VARIANTS:
                     options['repetition_penalty'] = 1.1
                 with torch.inference_mode():
                     output = model.generate(**inputs, **options)
@@ -162,7 +168,7 @@ class BenchmarkRunner:
                 elif variant == 'v2_legacy':
                     prediction, allowed, issues = parse_v2_legacy(raw)
                     observation = prediction['now']
-                elif variant == 'v3':
+                elif variant in SCORE_VARIANTS:
                     # This only establishes a scene candidate. The notebook must
                     # compare score against its selected frequency before its
                     # independent presence/task/speech/freshness action gates.
@@ -193,14 +199,14 @@ class BenchmarkRunner:
             # retain the actual request template hash separately for tracing.
             extra = dict(request_prompt_sha256=metrics['prompt_sha256'], issues=issues)
             metrics['prompt_sha256'] = LEGACY_PROMPT_SHA256
-        elif variant == 'v3':
+        elif variant in SCORE_VARIANTS:
             extra = dict(request_prompt_sha256=metrics['prompt_sha256'], issues=issues,
                          raw=raw, score=prediction['score'] if prediction else None,
                          raw_decision=prediction['decision'] if prediction else None)
-            metrics['prompt_sha256'] = SCORE_PROMPT_SHA256
+            metrics['prompt_sha256'] = SCORE_VARIANTS[variant][1]
         return dict(valid=error is None, allowed=allowed, now=observation, prediction=prediction, error=error,
                     setup_s=setup_s, model_loaded_for_request=needed_load, **metrics,
                     run_index=self.run_index, server_instance=self.instance_id,
-                    config=config, ysi_ref=(SCORE_YSI_REF if variant == 'v3' else
+                    config=config, ysi_ref=(SCORE_VARIANTS[variant][2] if variant in SCORE_VARIANTS else
                                            LEGACY_YSI_REF if variant == 'v2_legacy' else YSI_REF),
                     reminder_enabled=False, **extra)

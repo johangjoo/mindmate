@@ -9,10 +9,11 @@ from test_benchmark_client import v3_prediction, v3_response
 
 
 class YSIRoundtripTests(AutomaticSceneTests):
-    async def assert_frequency_roundtrip(self, frequency, threshold, expected):
+    async def assert_frequency_roundtrip(self, frequency, threshold, expected, variant='v3'):
         desk = self.make_desk()
         await desk.command(dict(type='analysis_judgement', policy='ysi', frequency=frequency))
         self.assertEqual(desk.analysis.variant, 'v3')
+        await desk.command(dict(type='analysis_variant', variant=variant))
         scenario = 'synthetic label kept only in the local journal'
         sent, replies, originals = [], [], []
         prediction = v3_prediction(score=.60, decision='WAIT', now='  resting on sofa\n  ')
@@ -22,7 +23,7 @@ class YSIRoundtripTests(AutomaticSceneTests):
             self.assertEqual(url, 'https://example.test/users/test/inference/vlm/v1/benchmark')
             self.assertEqual((method, timeout), ('POST', 90))
             self.assertEqual(set(body), {'request_id', 'variant', 'frames'})
-            self.assertEqual(body['variant'], 'v3')
+            self.assertEqual(body['variant'], variant)
             self.assertEqual(len(body['frames']), 3)
             self.assertTrue(all(set(frame) == {'timestamp', 'jpeg'} for frame in body['frames']))
             self.assertNotIn(scenario, json.dumps(body))
@@ -73,7 +74,7 @@ class YSIRoundtripTests(AutomaticSceneTests):
         self.assertEqual(trial['collection_s'], 10.1)
         self.assertEqual(trial['roundtrip_s'], 0)
         self.assertEqual(trial['total_s'], 10.1)
-        measurement = state['analysis_measurements']['v3']
+        measurement = state['analysis_measurements'][variant]
         self.assertIs(measurement['allowed'], True)
         self.assertEqual(measurement['server_target'], 'pc')
         self.assertEqual(measurement['execution_backend'], 'notebook')
@@ -83,6 +84,8 @@ class YSIRoundtripTests(AutomaticSceneTests):
         records = self.records(desk)
         self.assertEqual([row['event'] for row in records], ['start', 'result'])
         start, result = records
+        for value in (trial, measurement, start, result, result['response']):
+            self.assertEqual(value['variant'], variant)
         self.assertEqual(start['run_id'], trial['run_id'])
         self.assertEqual(result['run_id'], trial['run_id'])
         self.assertEqual(start['frequency'], frequency)
@@ -116,6 +119,12 @@ class YSIRoundtripTests(AutomaticSceneTests):
 
     async def test_when_needed_blocks_same_wait_candidate_at_score_point_six(self):
         await self.assert_frequency_roundtrip('when_needed', .85, False)
+
+    async def test_v3_5_uses_the_same_frequency_gate_and_preserves_its_own_record(self):
+        for frequency, threshold, expected in [('frequent', .55, True), ('occasional', .70, False),
+                                               ('when_needed', .85, False)]:
+            with self.subTest(frequency=frequency):
+                await self.assert_frequency_roundtrip(frequency, threshold, expected, 'v3_5')
 
 
 def load_tests(loader, tests, pattern):

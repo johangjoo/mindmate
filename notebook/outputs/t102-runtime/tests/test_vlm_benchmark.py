@@ -5,6 +5,8 @@ from contextlib import nullcontext
 import io
 import json
 import math
+from pathlib import Path
+import sys
 import threading
 import time
 from types import SimpleNamespace
@@ -14,11 +16,20 @@ from unittest.mock import patch
 from fastapi.testclient import TestClient
 from PIL import Image
 
+# Keep the application and the GPU server's proactive packages separate.
+T079 = Path(__file__).resolve().parents[2]/'t079'
+sys.path.insert(0, str(T079/'code'))
+from local_server import verified_snapshot
+
+verified_snapshot(T079/'kit/snapshot')
 from proactive.benchmark_protocol import parse_v1, parse_v2_legacy, validate_benchmark_request
 from proactive.vlm_benchmark import BenchmarkRunner, GenerateProbe, LEGACY_YSI_REF
 from proactive.vlm_server import QwenBackend, create_app
 from proactive.ysi_intent import INTENT_PROMPT
-from proactive.ysi_score import SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF
+from proactive.ysi_score import (
+    SCORE_INTENT_PROMPT, SCORE_PROMPT_SHA256, SCORE_YSI_REF,
+    SCORE_35_PROMPT, SCORE_35_PROMPT_SHA256, SCORE_35_YSI_REF,
+)
 
 
 def v1_prediction(**changes):
@@ -51,7 +62,7 @@ def frame_payload(variant='j'):
 
 class ContractTests(unittest.TestCase):
     def test_triplet_tolerance_matches_notebook_first_capture_anchor(self):
-        for variant in ('v2', 'j', 'v2_legacy', 'v3'):
+        for variant in ('v2', 'j', 'v2_legacy', 'v3', 'v3_5'):
             p = frame_payload(variant)
             first = p['frames'][0]['timestamp']
             p['frames'][1]['timestamp'] = first + 4.8
@@ -62,7 +73,7 @@ class ContractTests(unittest.TestCase):
                 validate_benchmark_request(p)
 
     def test_exact_counts_timestamps_and_no_extra_endpoint_controls(self):
-        for variant in ('v1', 'v2', 'j', 'v2_legacy', 'v3'):
+        for variant in ('v1', 'v2', 'j', 'v2_legacy', 'v3', 'v3_5'):
             p = frame_payload(variant)
             self.assertEqual(validate_benchmark_request(p)[0], variant)
             p['frames'].append(dict(p['frames'][-1]))
@@ -336,6 +347,63 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(shifted['prompt_sha256'], result['prompt_sha256'])
         self.assertNotEqual(shifted['request_prompt_sha256'], digest)
 
+    def test_v35_switch_keeps_v3_contract_but_changes_prompt_and_provenance(self):
+        prediction = dict(focus_prediction(), score=.55, decision='WAIT')
+        backend = self.backend(prediction)
+        runner = BenchmarkRunner(backend)
+        frames = [dict(image=object(), timestamp=t) for t in (1, 6, 11)]
+        v3 = runner.infer('v3', frames)
+        user_message = backend.processor.messages[1]
+        v35 = runner.infer('v3_5', frames)
+        self.assertEqual(backend.processor.messages[0], dict(role='system', content=SCORE_35_PROMPT))
+        self.assertEqual(backend.processor.messages[1], user_message)
+        self.assertEqual(backend.processor.images, [frame['image'] for frame in frames])
+        self.assertEqual(len(backend.model.calls), 2)
+        self.assertEqual(backend.model.calls[0], backend.model.calls[1])
+        self.assertEqual(v35['config'], dict(v3['config'], prompt_id='ysi-v3.5-leisure'))
+        self.assertEqual(v35['ysi_ref'], '6454347d84674feaa2f226652a961eee27f11bb3')
+        self.assertEqual(v35['ysi_ref'], SCORE_35_YSI_REF)
+        self.assertEqual(v35['prompt_sha256'], hashlib.sha256(SCORE_35_PROMPT.encode('utf-8')).hexdigest())
+        self.assertEqual(v35['prompt_sha256'], '08cfac49dae3250d3bf82004093c3be70a3f34a8d3d22c033ad2105d4d07bcac')
+        self.assertEqual(v35['prompt_sha256'], SCORE_35_PROMPT_SHA256)
+        self.assertNotEqual(v35['prompt_sha256'], v3['prompt_sha256'])
+        self.assertNotEqual(v35['request_prompt_sha256'], v3['request_prompt_sha256'])
+        self.assertTrue(v35['allowed'])  # Candidate only. A server .70 gate would be wrong.
+        self.assertEqual(v35['prediction'], prediction)
+        for key in ('valid', 'allowed', 'raw', 'raw_decision', 'score', 'issues', 'reminder_enabled'):
+            self.assertEqual(v35[key], v3[key])
+        again = runner.infer('v3', frames)
+        self.assertEqual(backend.processor.messages[0]['content'], SCORE_INTENT_PROMPT)
+        self.assertEqual(again['request_prompt_sha256'], v3['request_prompt_sha256'])
+
+    def test_v35_local_http_exact_prompt_invalid_and_blocked_outputs(self):
+        backend = self.backend(dict(focus_prediction(), score=.99, attention='FOCUSED'))
+        token = 't'*32
+        with TestClient(create_app(token, backend)) as client:
+            for changes, valid, issue in [
+                ({'attention': 'FOCUSED'}, True, 'review_attention_ask'),
+                ({'now': ' '.join(['word']*9)}, True, 'length_contract'),
+                ({'score': True}, False, None),
+                ({'score': '0.8'}, False, None),
+            ]:
+                prediction = dict(focus_prediction(), score=.99)
+                prediction.update(changes)
+                backend.processor.prediction = prediction
+                response = client.post('/v1/benchmark', headers={'Authorization': 'Bearer '+token},
+                                       json=frame_payload('v3_5'))
+                self.assertEqual(response.status_code, 200)
+                result = response.json()
+                self.assertEqual(result['variant'], 'v3_5')
+                self.assertEqual(result['frame_count'], 3)
+                self.assertEqual(result['valid'], valid)
+                self.assertIs(result['allowed'], False if valid else None)
+                self.assertEqual(result['prediction'], prediction if valid else None)
+                self.assertEqual(json.loads(result['raw']), prediction)
+                self.assertEqual(result['prompt_sha256'], SCORE_35_PROMPT_SHA256)
+                if issue:
+                    self.assertIn(issue, result['issues'])
+        self.assertEqual(len(backend.model.calls), 4)
+
     def test_v3_invalid_output_clears_candidate_and_does_not_reuse_prior_score(self):
         valid = dict(focus_prediction(), score=.72)
         backend = self.backend(valid)
@@ -401,7 +469,7 @@ class RouteTests(unittest.TestCase):
 
     def test_auth_frames_and_staleness_are_checked_before_inference(self):
         self.assertEqual(self.client.post('/v1/benchmark', json=frame_payload('v1')).status_code, 401)
-        for variant in ('v1', 'v2', 'j', 'v2_legacy', 'v3'):
+        for variant in ('v1', 'v2', 'j', 'v2_legacy', 'v3', 'v3_5'):
             r = self.client.post('/v1/benchmark', headers=self.headers, json=frame_payload(variant))
             self.assertEqual(r.status_code, 200)
             self.assertEqual(r.json()['frame_count'], 1 if variant == 'v1' else 3)

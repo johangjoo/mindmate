@@ -3,8 +3,9 @@ import React, {useEffect, useState} from 'react';
 const seconds=value=>Number.isFinite(value)&&value>=0?value.toFixed(1):null;
 const timeText=value=>seconds(value)===null?'—':seconds(value)+'초';
 const jhjVariants=['v1','v2','j','v2_legacy'];
-const variants=[...jhjVariants,'v3'];
-const variantLabels={v1:'V1',v2:'V2',j:'J',v2_legacy:'V2 이전',v3:'V3'};
+const ysiVariants=['v3','v3_5'];
+const variants=[...jhjVariants,...ysiVariants];
+const variantLabels={v1:'V1',v2:'V2',j:'J',v2_legacy:'V2 이전',v3:'V3',v3_5:'V3.5'};
 const serverLabels={pc:'PC 경유',notebook:'노트북 직접(진단)'};
 const frequencies={frequent:'자주',occasional:'가끔',when_needed:'필요할 때만'};
 const requiredCounts={frequent:1,occasional:2,when_needed:3};
@@ -39,7 +40,7 @@ const verdict=r=>r?.valid===true&&typeof r.allowed==='boolean'?(r.allowed?'가�
   :r?.valid===false?(errors[r.error]||'응답 오류'):'—';
 const effectiveVerdict=(row,valid,error)=>valid===false?(errors[error]||'응답 오류')
   :ysiRecord(row)&&typeof row.effective_allowed==='boolean'?(row.effective_allowed?'가능':'불가'):'판단불가';
-const measurementVerdict=(row,variant)=>!row?'—':variant==='v3'||row.policy==='ysi'
+const measurementVerdict=(row,variant)=>!row?'—':ysiVariants.includes(variant)||row.policy==='ysi'
   ?effectiveVerdict(row,row.valid,row.error):verdict(row);
 const ratings=[['unrated','미평가'],['correct','맞음'],['partial','일부 맞음'],['incorrect','틀림']];
 const reviewValues=run=>({accuracy:run.accuracy||'unrated',verdict_accuracy:run.verdict_accuracy||'unrated',notes:run.notes||''});
@@ -71,21 +72,24 @@ function Review({run,send,disabled,commandError,recordingError}) {
 export default function SceneAnalysis({s,send,disabled,commandError}) {
   const [scenario,setScenario]=useState(''),[custom,setCustom]=useState(''),[pendingRun,setPendingRun]=useState(null),[pendingTarget,setPendingTarget]=useState(null);
   const [pendingJudgement,setPendingJudgement]=useState(null);
+  const [pendingVariant,setPendingVariant]=useState(null);
   const judgement=s.analysis_judgement;
   const policyKnown=judgement?.schema===2&&policyMetadata(judgement)&&Array.isArray(judgement.recent)
     &&judgement.recent.length<=3&&judgement.recent.every(row=>row&&typeof row==='object')&&typeof judgement.action_ready==='boolean';
   const isYsi=policyKnown&&judgement.policy==='ysi';
   const phase=s.analysis_phase||'off',r=s.analysis_result,c=s.analysis_collection;
   const variant=s.analysis_variant,target=variant==='v1'?1:3;
-  const modeMatches=policyKnown&&(isYsi?variant==='v3':jhjVariants.includes(variant));
+  const availableVariants=isYsi?ysiVariants:jhjVariants;
+  const modeMatches=policyKnown&&availableVariants.includes(variant);
   const known=!disabled&&s.analysis_schema===5&&modeMatches&&s.analysis_frame_count===target
     &&c&&Number.isInteger(c.count)&&c.count>=0&&c.count<=target;
   const run=known?s.analysis_test:null,recording=known?s.analysis_recording:null;
   const serverTarget=s.analysis_server_target,serverKnown=Object.hasOwn(serverLabels,serverTarget)&&typeof s.analysis_local_available==='boolean';
   const running=['collecting','running'].includes(run?.status);
-  const waiting=!!pendingRun||pendingTarget!==null||pendingJudgement!==null||running||s.analysis_draining||s.analyzing||['collecting','server','draining'].includes(phase);
+  const waiting=!!pendingRun||pendingTarget!==null||pendingJudgement!==null||pendingVariant!==null||running||s.analysis_draining||s.analyzing||['collecting','server','draining'].includes(phase);
   useEffect(()=>{if(pendingRun&&(s.analysis_test?.run_id!==pendingRun.before||commandError||disabled))setPendingRun(null);},[s.analysis_test?.run_id,commandError,disabled,pendingRun]);
   useEffect(()=>{if(pendingTarget!==null&&(serverTarget===pendingTarget||commandError||disabled))setPendingTarget(null);},[serverTarget,commandError,disabled,pendingTarget]);
+  useEffect(()=>{if(pendingVariant!==null&&((known&&variant===pendingVariant)||commandError||disabled))setPendingVariant(null);},[known,variant,commandError,disabled,pendingVariant]);
   useEffect(()=>{if(pendingJudgement!==null&&((known&&judgement?.policy===pendingJudgement.policy&&judgement?.frequency===pendingJudgement.frequency)||commandError||disabled))setPendingJudgement(null);},[known,judgement?.policy,judgement?.frequency,commandError,disabled,pendingJudgement]);
   const action=(scenario==='직접 입력'?custom:scenario).trim();
   const count=known?c.count:null;
@@ -101,12 +105,12 @@ export default function SceneAnalysis({s,send,disabled,commandError}) {
   const result=known&&r&&r.variant===variant&&typeof r.valid==='boolean'
     &&(r.valid?(typeof r.allowed==='boolean'&&typeof r.now==='string'):r.allowed===null&&errors[r.error])?r:null;
   const showResult=result&&(!error||result.valid===false);
-  const description={v1:'영어 · 1장 · 1회 휴식 판정 (5회 누적 제외)',v2:'YSI 영어 · 집중도 판정',j:'한국어 · 기존 J 원본',v2_legacy:'영어 · 이전 휴식 판정',v3:'YSI · 점수 판정 · 3장'};
+  const description={v1:'영어 · 1장 · 1회 휴식 판정 (5회 누적 제외)',v2:'YSI 영어 · 집중도 판정',j:'한국어 · 기존 J 원본',v2_legacy:'영어 · 이전 휴식 판정',v3:'YSI · 점수 판정 · 3장',v3_5:'YSI · 여가 활동을 반영한 점수 판정 · 3장'};
   const terminal=run&&['completed','error','cancelled'].includes(run.status);
   const runStatus={completed:'완료',error:'실패',cancelled:'취소',collecting:'사진 수집 중',running:'분석 중'};
   const finalJudgement=waiting?'판정 중':cancelled||!judgement?.recent?.length?'판정 대기'
     :judgement.action_ready===true&&judgement.condition_met===true?'말 걸기 가능':'말 걸기 불가';
-  const resultPolicy=isYsi&&ysiRecord(run)&&run.variant==='v3'&&run.frequency===judgement.frequency
+  const resultPolicy=isYsi&&ysiRecord(run)&&run.variant===variant&&run.frequency===judgement.frequency
     &&run.policy_epoch===judgement.policy_epoch&&['completed','error'].includes(run.status)?run:null;
   const changeJudgement=(policy,frequency)=>{
     setPendingJudgement({policy,frequency});send({type:'analysis_judgement',policy,frequency});
@@ -132,9 +136,9 @@ export default function SceneAnalysis({s,send,disabled,commandError}) {
       </select></label>
       {!s.analysis_local_available&&<p className="analysis-note">직접 연결 설정 없음</p>}
     </div>}
-    <div className={'benchmark-variants'+(isYsi?' single-variant':'')} role="group" aria-label="측정 모드">
-      {(isYsi?['v3']:jhjVariants).map(v=><button key={v} aria-pressed={variant===v} disabled={!known||s.active||waiting}
-        onClick={()=>send({type:'analysis_variant',variant:v})}>{variantLabels[v]}</button>)}
+    <div className={'benchmark-variants'+(isYsi?' ysi-variants':'')} role="group" aria-label="측정 모드">
+      {availableVariants.map(v=><button key={v} aria-pressed={variant===v} disabled={!known||s.active||waiting}
+        onClick={()=>{if(v!==variant){setPendingVariant(v);send({type:'analysis_variant',variant:v});}}}>{variantLabels[v]}</button>)}
     </div>
     <p className="analysis-note" data-testid="variant-description">{known?description[variant]:'측정 모드 확인 중'}</p>
     <div className="test-setup">
@@ -218,9 +222,11 @@ export default function SceneAnalysis({s,send,disabled,commandError}) {
     </div>
     <table className="benchmark-comparison" aria-label="모드별 최근 측정">
       <caption>모드별 최근 측정{serverKnown?' · '+serverLabels[serverTarget]:''}</caption><thead><tr><th scope="col">모드</th><th scope="col">총 소요</th><th scope="col">왕복</th><th scope="col">판정</th></tr></thead>
-      <tbody>{variants.map(v=>{const m=known?s.analysis_measurements?.[v]:null;return <tr key={v} data-testid={'measurement-'+v}>
+      <tbody>{variants.map(v=>{const row=known?s.analysis_measurements?.[v]:null;
+        const m=ysiVariants.includes(v)&&row?.variant!==v?null:row;
+        return <tr key={v} data-testid={'measurement-'+v}>
         <th scope="row">{variantLabels[v]}</th><td>{timeText(m?.total_s)}</td><td>{timeText(m?.roundtrip_s)}</td><td>{measurementVerdict(m,v)}
-          {(v==='v3'||m?.policy==='ysi')&&m&&<small className="benchmark-score">{ysiRecord(m)?frequencies[m.frequency]:'기준 확인 필요'}<br/>점수 {scoreText(ysiRecord(m)?m.score:null)}<br/>기준 {thresholdText(ysiRecord(m)?m.threshold:null)}</small>}
+          {(ysiVariants.includes(v)||m?.policy==='ysi')&&m&&<small className="benchmark-score">{ysiRecord(m)?frequencies[m.frequency]:'기준 확인 필요'}<br/>점수 {scoreText(ysiRecord(m)?m.score:null)}<br/>기준 {thresholdText(ysiRecord(m)?m.threshold:null)}</small>}
         </td>
       </tr>;})}</tbody>
     </table>

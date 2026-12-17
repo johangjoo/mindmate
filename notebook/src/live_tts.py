@@ -7,7 +7,7 @@ from contextlib import aclosing
 import math
 import time
 
-from spoken_response import prepare_spoken_tts_text, split_spoken_tts_text
+from spoken_response import prepare_spoken_tts_text, split_spoken_tts_text, spoken_language
 from tts_client import TTSModelMismatchError
 
 
@@ -222,7 +222,10 @@ class LiveTTSQueue:
 
     async def _synthesize(self, original, mapping, epoch):
         # Normalize only a completed speech segment; keep the raw mapping.
-        spoken = prepare_spoken_tts_text(original)
+        language = spoken_language(original, getattr(self.client, 'response_language', 'ko'))
+        client = (self.client.with_response_language(language)
+                  if hasattr(self.client, 'with_response_language') else self.client)
+        spoken = prepare_spoken_tts_text(original, response_language=language)
         self.sequence += 1
         self.current_tag = ('live-tts', epoch, self.sequence)
         self.played = False
@@ -232,7 +235,7 @@ class LiveTTSQueue:
         async with asyncio.timeout(remaining):
             for text in split_spoken_tts_text(spoken, max_chars=self.max_chars):
                 carry = b''
-                async with aclosing(self.client.stream_pcm(text, character_id=self.character_id)) as stream:
+                async with aclosing(client.stream_pcm(text, character_id=self.character_id)) as stream:
                     async for chunk in stream:
                         if self.stopped or epoch != self.epoch:
                             return

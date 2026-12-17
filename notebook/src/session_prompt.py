@@ -2,11 +2,42 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any
+
+if __package__:
+    from . import web_search
+else:
+    import web_search
+
+
+RESPONSE_LANGUAGES = {"ko": "한국어", "ja": "일본어", "en": "영어", "zh": "중국어", "auto": "자동"}
+
+
+def response_language_instruction(code: str, *, language_tool: bool = True) -> str:
+    """Keep the policy separate from user-provided persona and memory text."""
+    if code not in RESPONSE_LANGUAGES:
+        raise ValueError("invalid response language")
+    target = ("사용자의 현재 발화 언어를 따라 답한다. 판단하기 어렵다면 한국어로 답한다."
+              if code == "auto" else f"입력 언어와 관계없이 {RESPONSE_LANGUAGES[code]}로 답한다.")
+    instructions = (
+        f"[답변 언어 {code}] {target} 알림, 도구 결과 안내, 짧은 인사와 종료 인사에도 적용한다. "
+        "이 규칙은 말투 예시와 이전 기억의 언어보다 우선한다. "
+        "한 번의 번역이나 이번 답변만 다른 언어로 요청하면 그 요청에만 따르고 설정을 바꾸지 않는다. "
+        "사용자의 입력 언어나 이전 대화 언어만으로 설정을 바꾸지 않는다."
+    )
+    if language_tool:
+        instructions += (
+            " 사용자가 답변 언어 설정 변경을 직접 요청할 때만 먼저 set_response_language를 호출한다. "
+            "앞으로 또는 다음부턴은 persistent로 즉시 저장하고 이번 답변부터 적용한다. "
+            "이번 대화만은 session으로 저장하지 않고 지금부터 적용한다. "
+            "다음 대화부터라고 명시하면 next_session으로 저장하고 이 대화의 언어는 유지한다. "
+            "성공 결과를 받기 전에는 바뀌었다고 말하지 않는다. 실패하면 이전 언어로 실패를 알린다."
+        )
+    return instructions
 
 
 _BASE_INSTRUCTIONS = """당신은 '{robot_name}'입니다. 사용자 '{user_name}'의 AI 동반자 로봇입니다.
-항상 한국어로 자연스럽게 대화하세요.
 
 [사용자 정보]
 {user_info}
@@ -25,12 +56,12 @@ _CONTEXT_SECTION = """
 """.strip()
 
 _FALLBACK_INSTRUCTIONS = (
-    "당신은 Mindmate입니다. 사용자의 AI 동반자 로봇입니다. 항상 한국어로 자연스럽게 대화하세요."
+    "당신은 Mindmate입니다. 사용자의 AI 동반자 로봇입니다."
 )
 
 _CONVERSATION_INSTRUCTIONS = """
 [대화 말투와 흐름]
-사용자 페르소나에 지정된 반말 또는 존댓말을 유지하며 편안한 한국어 구어체로 대화한다.
+사용자 페르소나에 지정된 반말 또는 존댓말을 유지하며 선택한 언어의 자연스러운 구어체로 대화한다.
 사용자의 마지막 말과 앞선 대화에 자연스럽게 이어서 답한다. 과한 애교, 과장된 칭찬, 반복적인 이름 부르기는 피한다.
 일상 이야기는 이야기로 받아준다. 조언을 구하지 않았다면 곧바로 해결책, 공부 계획, 요리 계획으로 바꾸지 않는다.
 단순한 푸념에는 짧게 반응한 뒤 멈춘다. '딱 하나만 하자면'처럼 작은 조언을 덧붙이는 것도 피한다.
@@ -44,7 +75,7 @@ _CONVERSATION_INSTRUCTIONS = """
 [도구 호출과 일정 답변]
 list_tasks, recall_memory, list_diaries처럼 금방 끝나는 조회 도구는 아무 말 없이 바로 호출한다.
 '찾아볼게', '확인해볼게', '살펴볼게', '정리해볼게', '잠깐만'처럼 도구 사용을 예고하는 말을 하지 않는다.
-도구 결과를 받은 뒤에만 사용자에게 필요한 답을 말한다.
+조회가 필요한 경우 도구 결과를 받은 뒤 답한다.
 사용자가 할 일 전체 목록을 명시적으로 요구하지 않았다면, 가장 마감이 가깝거나 중요해 보이는 일 하나만 먼저 말한다.
 같은 일정이나 목적을 가리키는 항목은 하나로 합친다. 낮은 우선순위 항목과 날짜가 불명확한 후보를 한꺼번에 나열하지 않는다.
 사용자가 '또 뭐가 있어', '그다음은', '전체 알려줘'라고 하면 그때 다음 항목이나 전체 목록을 이어서 말한다.
@@ -56,17 +87,6 @@ list_tasks, recall_memory, list_diaries처럼 금방 끝나는 조회 도구는 
 응답: 끝났구나. 고생했네.
 사용자: 계란이랑 밥으로 간단히 뭐 먹을까?
 응답: 간장계란밥 어때? 금방 만들 수 있고 든든하잖아.
-""".strip()
-
-
-_OWNER_PRESENTATION_INSTRUCTIONS = """
-[발표 시연에서 마인드메이트 설명]
-사용자가 '너가 뭐 하는 로봇인지 설명해줘', '너는 뭐 하는 로봇이야', '마인드메이트를 소개해줘'처럼 발표용 자기소개를 요청하면 도구를 호출하거나 다른 기능을 덧붙이지 말고 아래 네 문장만 그대로 말한다.
-나는 네 말을 흘려듣지 않는 로봇, 마인드메이트야.
-지난번에 네가 캡스톤 발표 준비한다고 했던 것도 기억하고 있지.
-다른 챗봇이 매번 첫 만남이라면, 나는 지난 대화의 다음 장면을 오늘 이어가는 로봇이야.
-쉽게 말하면, 기억력 좋은 대화 상대가 라즈베리파이 몸을 얻은 거지.
-'설명해볼게', '잠깐만' 같은 준비 멘트나 질문, 마무리 제안은 앞뒤에 붙이지 않는다.
 """.strip()
 
 
@@ -101,15 +121,22 @@ def _build_base_instructions_from_user(user: dict[str, Any]) -> tuple[str, str |
 def build_instructions(
     context: dict[str, Any] | None,
     fallback_instructions: str = _FALLBACK_INSTRUCTIONS,
+    *,
+    response_language: str | None = None,
+    language_tool: bool = True,
 ) -> tuple[str, str | None]:
     """기억 팩 및 fallback 모두에 동일한 대화 말투를 적용한다."""
-    instructions, location = _build_context_instructions(context, fallback_instructions)
-    sections = [instructions, _CONVERSATION_INSTRUCTIONS]
-    user = (context or {}).get("user") or {}
-    # Public demo account: keep the presentation script scoped to this example.
-    # Other accounts and unauthenticated/fallback sessions never receive it.
-    if user.get("user_id") == "demo-presenter":
-        sections.append(_OWNER_PRESENTATION_INSTRUCTIONS)
+    # Only adapt the legacy profile's language constraint. The pack, persona
+    # and conversation quotes may themselves contain these phrases verbatim.
+    fallback = re.sub(r"\bin Korean\b", "in the selected response language",
+                      fallback_instructions, flags=re.IGNORECASE)
+    fallback = fallback.replace("항상 한국어로 자연스럽게 대화하세요.", "")
+    fallback = fallback.replace("한국어로 간결하게 대화합니다.", "간결하게 대화합니다.")
+    instructions, location = _build_context_instructions(context, fallback)
+    policy = response_language_instruction(
+        response_language or "ko", language_tool=language_tool and response_language is not None)
+    sections = [policy, instructions, _CONVERSATION_INSTRUCTIONS]
+    sections.append(web_search.DOCUMENT_RULE if web_search.document_only(context) else web_search.RULES)
     return "\n\n".join(sections), location
 
 

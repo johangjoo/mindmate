@@ -5,8 +5,9 @@ import uuid
 
 
 class ReminderOpener:
-    def __init__(self, client):
+    def __init__(self, client, *, response_language='ko'):
         self.client = client
+        self.response_language = response_language
         self.token = uuid.uuid4().hex
         self.response_id = None
         self.future = None
@@ -16,11 +17,11 @@ class ReminderOpener:
         self.future = asyncio.get_running_loop().create_future()
         data = {k: task.get(k) for k in ('title', 'due_date', 'due_time', 'timezone','kind')}
         followup = task.get('kind') == 'followup'
+        language = {'ja': '일본어', 'en': '영어', 'zh': '중국어'}.get(self.response_language, '한국어')
         instructions = (
-            '너는 사용자의 일정에 관해 먼저 말을 거는 MindMate다. 한국어로 짧은 1~2문장만 말한다. '
+            f'너는 사용자의 일정에 관해 먼저 말을 거는 MindMate다. {language}로 짧은 1~2문장만 말한다. '
             '기본 문장의 오늘/내일/모레 같은 상대 날짜와 시각을 유지하고, 자연스러운 확인 질문 하나로 끝낸다. '
             'YYYY-MM-DD 날짜 숫자를 읽지 않는다. 제목의 명사형을 대화체 동사로 풀어쓴다. '
-            '예: 오늘 발표 자료 준비하기 -> "맞다, 오늘 발표 자료 준비하기로 했는데, 다 했어?" '
             + ('기한이 지난 일정이다. 기본 문장의 어제/지난 날짜를 유지하며 어떻게 되었는지 한 번 묻는다. '
                '알림을 못 받았거나 약속을 어겼다고 단정하지 않는다. '
                if followup else '오늘 일정은 완료 여부를 묻고, 미래 일정은 준비가 됐는지 묻는다. ')

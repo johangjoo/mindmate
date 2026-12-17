@@ -2,6 +2,7 @@
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import time
 
 from dotenv import dotenv_values
@@ -9,6 +10,9 @@ from dotenv import dotenv_values
 
 def main():
     values = dotenv_values(Path(__file__).resolve().parents[2] / ".env")
+    if "--check-enabled" in sys.argv:
+        enabled = (values.get("MINDMATE_UI_ENABLED", "true") or "").strip().lower()
+        return 0 if enabled in {"1", "true", "yes", "on"} else 1
     output = values.get("MINDMATE_DISPLAY_OUTPUT")
     transform = values.get("MINDMATE_DISPLAY_TRANSFORM", "normal")
     if not output:
@@ -39,4 +43,4 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    raise SystemExit(main())

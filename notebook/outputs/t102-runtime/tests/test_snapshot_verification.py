@@ -62,6 +62,22 @@ class SnapshotVerificationTests(unittest.TestCase):
         with patch.object(local_server.importlib, 'import_module') as imported:
             self.assertEqual(local_server.verify_snapshot_files(source), source.resolve())
             imported.assert_not_called()
+        kit = source.parent
+        manifest = json.loads((kit/'manifest.json').read_text('utf-8'))
+        for name, record in manifest.items():
+            with self.subTest(name=name):
+                path = (kit/name).resolve()
+                self.assertTrue(path.is_relative_to(kit))
+                contents = path.read_bytes()
+                self.assertEqual(len(contents), record['bytes'])
+                self.assertEqual(hashlib.sha256(contents).hexdigest(), record['sha256'])
+        # The HTTP replay report must identify the same sources as the launcher.
+        index = json.loads((kit/'snapshot-manifest.json').read_text('utf-8'))
+        self.assertEqual(len(index), len(local_server.SNAPSHOT_MODULES))
+        self.assertEqual({row['path']: row['sha256'] for row in index}, {
+            'proactive/'+name: manifest['snapshot/proactive/'+name]['sha256']
+            for name in local_server.SNAPSHOT_MODULES
+        })
 
     def test_missing_manifest_member_refused(self):
         self.manifest.pop('snapshot/proactive/ysi_score.py')

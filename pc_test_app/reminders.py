@@ -100,7 +100,7 @@ class DeskReminders(ProactiveRuntime):
         if not candidates:
             return
         if self.desk.output != 'cosyvoice_tts':
-            self.decision = '자동 알림: CosyVoice 출력 필요'
+            self.decision = '자동 알림에 서버 TTS 출력 필요'
             return
         is_followup=offer_kind(candidates[0])=='followup'
         next_start=self.next_followup_start if is_followup else self.next_start

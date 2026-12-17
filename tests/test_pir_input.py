@@ -23,6 +23,21 @@ class PirReadingTests(unittest.TestCase):
                 prepare_pir_input(27)
                 self.assertEqual(run.call_count, 1)
 
+    def test_pi5_abbreviated_inactive_mode_requires_the_full_gpio27_report(self):
+        raw = '27: no    pd | -- // GPIO27 = none\n'
+        with patch('pir_input.subprocess.run', return_value=SimpleNamespace(stdout=raw)) as run:
+            prepare_pir_input(27)
+            self.assertEqual([call.args[0] for call in run.call_args_list],
+                             [['pinctrl', 'get', '27'], ['pinctrl', 'set', '27', 'ip', 'pd']])
+        for pin, unsafe in [(26, raw.replace('27', '26')), (27, '27: no pd | --'),
+                            (27, raw.replace('GPIO27', 'GPIO26')), (27, raw.replace('--', 'hi')),
+                            (27, raw.replace('none', 'output')), (27, raw.replace('pd', 'pu')),
+                            (27, raw + '27: op dh | hi')]:
+            with self.subTest(raw=unsafe), patch('pir_input.subprocess.run', return_value=SimpleNamespace(stdout=unsafe)) as run:
+                with self.assertRaises(ValueError):
+                    prepare_pir_input(pin)
+                self.assertEqual(run.call_count, 1)
+
     def test_preparation_preserves_output_alternate_and_unknown_pin_modes(self):
         for raw in ('27: op dh | hi', '27: a0 pu | hi', '26: none pd | lo', '', '27: unknown'):
             with self.subTest(raw=raw), patch('pir_input.subprocess.run', return_value=SimpleNamespace(stdout=raw)) as run:

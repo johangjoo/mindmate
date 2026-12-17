@@ -6,15 +6,21 @@
   <title>Mindmate</title>
   <link rel="stylesheet" href="style.css" />
 </head>
-<body>
+<body class="robot-mode">
   <main class="screen">
+    <div class="robot-indicators">
+      <div id="robotWake" role="status"><span class="dot" aria-hidden="true"></span><span>음성 연결 대기</span></div>
+      <div id="robotPir" role="status"><span class="dot" aria-hidden="true"></span><span>인체감지 연결 대기</span></div>
+      <div id="robotGesture" role="status"><span class="dot" aria-hidden="true"></span><span>손 감지 연결 대기</span></div>
+      <div id="robotIntervention" role="status"><span class="dot" aria-hidden="true"></span><span>선제개입 연결 대기</span></div>
+    </div>
     <header class="topbar">
       <div class="brand">Mindmate <span id="connectionText" class="connection-text">연결 중</span></div>
       <span id="statusText" class="status-text" role="status">연결 중</span>
     </header>
     <div class="workspace">
       <section class="stage" aria-label="대화 상태">
-        <img id="sprite" class="sprite" alt="마인드메이트" />
+        <img id="sprite" class="sprite" src="assets/characters/study/idle.svg" alt="마인드메이트" />
         <div class="camera-view" id="cameraView" hidden>
           <img id="cameraPreview" alt="카메라 미리보기" />
         </div>
@@ -28,20 +34,27 @@
         <section class="panel">
           <h2>음성 <span id="voiceOutput" class="value"></span></h2>
           <p id="ttsStatus" role="status">연결 확인 중</p>
+          <label class="panel-heading reply-language">답변 언어
+            <select id="replyLanguage" disabled>
+              <option value="ko">한국어</option><option value="ja">일본어</option>
+              <option value="en">영어</option><option value="zh">중국어</option><option value="auto">자동</option>
+            </select>
+          </label>
+          <p id="languageStatus" class="hint" role="status" hidden></p>
         </section>
         <section class="panel">
           <div class="panel-heading"><h2>대화 저장</h2><button id="memoryToggle" type="button" aria-pressed="true" disabled>켜짐</button></div>
           <p id="memoryStatus" role="status">확인 중</p>
-          <p id="memoryHint" class="hint">저장 켜짐: 원문은 매회 · 기억과 일정은 5회마다 정리</p>
+          <p id="memoryHint" class="hint">원문은 매회 저장 · 기억은 5회마다 정리 · 일정은 매회 처리</p>
         </section>
         <section class="panel">
-          <h2>선제개입 <span class="value">JHJ</span></h2>
+          <h2>선제개입 <span id="sceneMethod" class="value"></span></h2>
           <div id="frequency" class="frequency" role="group" aria-label="선제개입 빈도">
             <button type="button" data-frequency="high" disabled>자주</button>
             <button type="button" data-frequency="medium" disabled>가끔</button>
             <button type="button" data-frequency="low" disabled>필요할 때만</button>
           </div>
-          <p id="frequencyRule" class="hint">연속 1회 허용 시 통과</p>
+          <p id="frequencyRule" class="hint"></p>
           <p id="automaticStatus" class="hint">자동 발화 확인 중</p>
           <p id="proactiveStatus" role="status" hidden></p>
           <div class="camera-actions">
@@ -59,8 +72,20 @@
         </section>
       </aside>
     </div>
-    <footer class="feedback"><p id="noticeText" role="status"></p></footer>
+    <footer class="feedback"><p id="avatarNotice" role="status" hidden></p><p id="noticeText" role="status"></p></footer>
   </main>
+  <button id="powerButton" class="power-button" type="button" aria-label="전원 종료" aria-haspopup="dialog">
+    <svg viewBox="0 0 24 24" width="26" height="26" aria-hidden="true"><path d="M12 3v9m-5.7-6a8 8 0 1 0 11.4 0" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+  </button>
+  <dialog id="powerDialog" class="power-dialog" aria-labelledby="powerTitle" aria-describedby="powerDescription">
+    <h2 id="powerTitle">전원을 종료할까요?</h2>
+    <p id="powerDescription">종료하면 진행 중인 대화가 중단됩니다.</p>
+    <p id="powerStatus" role="status" aria-live="polite" hidden></p>
+    <div class="power-actions">
+      <button id="powerCancel" type="button" autofocus>취소</button>
+      <button id="powerConfirm" type="button">종료</button>
+    </div>
+  </dialog>
   <script src="characters.js"></script>
   <script src="app.js"></script>
 </body>

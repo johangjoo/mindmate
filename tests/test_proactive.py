@@ -226,6 +226,7 @@ class RuntimeTests(unittest.IsolatedAsyncioTestCase):
         r.api.outcome=AsyncMock()
         async def pcm(*a,**kw):yield b'\0'*100
         audio=Mock();audio.get_buffered_output_duration.return_value=1
+        audio.queue_output_audio.return_value=100/48000
         t=asyncio.create_task(play_reminder(r,o,SimpleNamespace(stream_pcm=pcm),audio,'study',Mock(),AsyncMock()))
         async with asyncio.timeout(1):
             while not audio.queue_output_audio.called:await asyncio.sleep(.01)

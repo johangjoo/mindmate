@@ -158,7 +158,9 @@ def validate_start(event, *, resolve_voice=None):
     backend = _object(delegation.get("responses", {}), {"model", "instructions", "reasoning"})
     if backend.get("model", BACKEND_MODEL) != BACKEND_MODEL:
         raise InvalidEvent("Unsupported backend model.")
-    if backend.get("reasoning", {"effort": "low"}) != {"effort": "low"}:
+    # Accept the previous client value, but keep the effective effort server-owned.
+    reasoning = backend.get("reasoning", {"effort": "medium"})
+    if reasoning not in ({"effort": "low"}, {"effort": "medium"}):
         raise InvalidEvent("Unsupported reasoning configuration.")
     tools = deepcopy(TOOL_DEFINITIONS)
     for tool in tools:
@@ -170,7 +172,7 @@ def validate_start(event, *, resolve_voice=None):
             "input": _history(session.get("input", [])), "store": False,
             "audio": {"format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": voice}},
             "delegation": {"type": "responses", "responses": {
-                "model": BACKEND_MODEL, "reasoning": {"effort": "low"},
+                "model": BACKEND_MODEL, "reasoning": {"effort": "medium"},
                 "instructions": _string(backend.get("instructions", ""), MAX_INSTRUCTION_CHARS),
                 "tools": tools, "tool_choice": "auto",
             }},

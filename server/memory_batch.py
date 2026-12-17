@@ -18,7 +18,7 @@ MAX_BATCH_SESSIONS = 5
 # Bound the complete request, including the production prompt, without dropping
 # turns. This is a conservative resource guard, not a measured tokenizer count.
 MAX_INPUT_BYTES = 240_000
-BATCH_PROMPT_VERSION = "p5-common-sources-v3-task-separated"
+BATCH_PROMPT_VERSION = "p5-common-sources-v4-multilingual"
 BATCH_RULES = """
 P5 여러 세션 입력 규칙 (위 단일 세션 지시와 충돌하면 이 규칙을 따른다)
 - dialogue에는 서로 다른 세션의 원문을 입력 순서대로 제공한다. session_id,

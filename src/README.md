@@ -13,7 +13,7 @@ main.py 시작
   ├── memory_server_client.verify()  →  사용자 존재 확인
   └── wakeword 대기 루프
         ↓ 호출어 감지
-        memory_server_client.get_memory_pack()  →  active character memory pack 조회
+        memory_server_client.get_memory_pack()  →  계정의 공통 기억 팩 조회
         build_instructions()  →  동적 세션 프롬프트 생성
         set_default_location()  →  날씨 도구 기본 위치 설정
         RealtimeClient.connect()  →  OpenAI Realtime WebSocket 연결
@@ -33,7 +33,7 @@ main.py 시작
 | `realtime_client.py` | OpenAI Realtime WebSocket 통신. PCM16 오디오 스트리밍 |
 | `session_prompt.py` | DB 컨텍스트 → 동적 세션 지시문 생성 (`build_instructions`) |
 | `memory_server_client.py` | FastAPI 메모리 서버 HTTP 클라이언트 |
-| `tts_client.py` | CosyVoice HTTP 연결, PCM 스트리밍 |
+| `tts_client.py` | 개인 음성 HTTP 연결, PCM 스트리밍 |
 | `ui_bridge.py` | Pi 화면 HTTP/WebSocket, 상태 동기화와 캐릭터 선택 요청 |
 | `console_input.py` | 서비스에서는 비활성인 터미널 명령 입력 |
 | `spoken_response.py` | 외부 TTS용 발화 지시문 및 텍스트 정리 |
@@ -82,8 +82,8 @@ memory server의 character memory pack을 읽어 아래 항목을 프롬프트�
 | 변수 | 설명 |
 |------|------|
 | `OPENAI_API_KEY` | OpenAI API 키 (필수) |
-| `OPENAI_REALTIME_MODEL` | 사용할 Realtime 모델 ID (기본 `gpt-realtime-2`) |
-| `OPENAI_REALTIME_REASONING_EFFORT` | 추론 강도 `minimal`/`low`/`medium`/`high`/`xhigh` (기본 `low`) |
+| `OPENAI_REALTIME_MODEL` | 사용할 Realtime 모델 ID (기본 `gpt-realtime-2.1`) |
+| `OPENAI_REALTIME_REASONING_EFFORT` | 추론 강도 `minimal`/`low`/`medium`/`high`/`xhigh` (기본 `medium`) |
 | `OPENAI_TRANSCRIBE_MODEL` | 트랜스크립션(STT) 모델 ID (기본 `gpt-4o-mini-transcribe`) |
 | `MINDMATE_PROFILE` | 프로필 이름 (`pc` 또는 `pi`) |
 | `MINDMATE_USER_ID` | memory server `users.user_id` 값 (예: `user_default`) |

@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
@@ -10,9 +11,8 @@ from urllib.parse import quote
 from dotenv import load_dotenv
 
 
-load_dotenv()
-
 PROJECT_ROOT = Path(__file__).resolve().parent.parent
+load_dotenv(PROJECT_ROOT / ".env")
 SETTINGS_DIR = PROJECT_ROOT / "settings"
 DEFAULT_ASSISTANT_PROFILE_PATH = SETTINGS_DIR / "assistant_profile.json"
 VoiceOutputMode = Literal["realtime_audio", "cosyvoice_tts"]
@@ -67,6 +67,11 @@ class AppConfig:
     tts_model: str = "cosyvoice"
 
 
+def read_realtime_reasoning_effort(settings: Mapping[str, str]) -> str:
+    # An explicit blank disables the reasoning field for models without it.
+    return settings.get("OPENAI_REALTIME_REASONING_EFFORT", "medium").strip()
+
+
 def load_config() -> AppConfig:
     api_key = os.getenv("OPENAI_API_KEY", "").strip()
     if not api_key:
@@ -93,10 +98,13 @@ def load_config() -> AppConfig:
             "PICOVOICE_ACCESS_KEY is required when the selected profile uses the porcupine wake engine."
         )
 
+    public_tts = (os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/") + '/users/' +
+                  quote(os.getenv("MINDMATE_USER_ID", "").strip(), safe='') + '/inference/tts')
+    tts_url = os.getenv("MINDMATE_TTS_SERVER_URL", "").strip().rstrip("/") or public_tts
     return AppConfig(
         api_key=api_key,
         model=model,
-        reasoning_effort=os.getenv("OPENAI_REALTIME_REASONING_EFFORT", "low").strip(),
+        reasoning_effort=read_realtime_reasoning_effort(os.environ),
         transcribe_model=os.getenv("OPENAI_TRANSCRIBE_MODEL", "gpt-4o-mini-transcribe").strip(),
         picovoice_access_key=picovoice_access_key,
         memory_server_url=os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/"),
@@ -104,18 +112,15 @@ def load_config() -> AppConfig:
         memory_api_key=os.getenv("MINDMATE_API_KEY", "").strip(),
         memory_character_id=os.getenv("MINDMATE_CHARACTER_ID", "study").strip() or "study",
         output_mode=output_mode,
-        tts_server_url=(os.getenv("MINDMATE_TTS_SERVER_URL", "").strip().rstrip("/") or
-                        os.getenv("MINDMATE_SERVER_URL", "").strip().rstrip("/") + '/users/' +
-                        quote(os.getenv("MINDMATE_USER_ID", "").strip(), safe='') + '/inference/tts'),
+        tts_server_url=tts_url,
         tts_timeout_seconds=read_positive_float_env("MINDMATE_TTS_TIMEOUT_SECONDS", 120.0),
         tts_barge_in_enabled=read_bool_env("MINDMATE_TTS_BARGE_IN_ENABLED", False),
         tts_max_chars=read_positive_int_env("MINDMATE_TTS_MAX_CHARS", 180),
         profile_name=profile_name,
         profile_path=profile_path,
         profile=profile,
-        # The Pi deployment has one approved voice backend. Existing PC callers
-        # retain their CosyVoice default and their own model selection UI.
-        tts_model="qwen-1.7b" if profile_name == "pi" else "cosyvoice",
+        # Direct connections to the legacy CosyVoice port remain compatible.
+        tts_model="qwen-1.7b" if profile_name == "pi" or tts_url == public_tts else "cosyvoice",
     )
 
 

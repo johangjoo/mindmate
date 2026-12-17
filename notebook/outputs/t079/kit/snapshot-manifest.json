@@ -17,14 +17,18 @@
   },
   {
     "path": "proactive/benchmark_protocol.py",
-    "sha256": "141953e800e08c6c96ed2ba098a0adaa931ee0ae8094d3117d61601ce0d59d05"
+    "sha256": "12bf578a1c95886f9bfdd9049f54b06cc58888c86e38773ecbc09db11bf7e96d"
   },
   {
     "path": "proactive/vlm_benchmark.py",
-    "sha256": "61e86e278f8166b549ae88db45b4d16f433a7210d0a8fc3f864f53aa2773fd92"
+    "sha256": "eb482424f82a7e1ec9f40c273fc2754699d5c4229e31230ef1dd1ee378e297d7"
   },
   {
     "path": "proactive/vlm_benchmark_routes.py",
     "sha256": "2e9f456fb5839e89acdf70c130afc58de391b57030fe86915003cac9352376fb"
+  },
+  {
+    "path": "proactive/ysi_score.py",
+    "sha256": "b667652858327514832d62c2a66019f3434694525bd1d301ade35853a999aa2c"
   }
 ]

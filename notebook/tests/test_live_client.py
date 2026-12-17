@@ -66,7 +66,7 @@ class LiveURLTests(unittest.TestCase):
         for host in ("localhost", "127.0.0.1", "[::1]"):
             with self.subTest(host=host):
                 self.assertTrue(live.relay_url(f"http://{host}:8000", "u").startswith("ws://"))
-        for origin in ("http://relay.example", "ws://192.168.1.5", "ftp://localhost",
+        for origin in ("http://relay.example", "ws://192.0.2.1", "ftp://localhost",
                        "https://u:p@relay.example", "https://relay.example?", "https://relay.example#",
                        "https://relay.example:bad", "https://relay.example\n", "https://relay.example\\x",
                        "https:///path", "http://localhost.evil.example"):
@@ -127,6 +127,14 @@ class LiveClientTests(unittest.IsolatedAsyncioTestCase):
             await self.client.close()
         self.patcher.stop()
 
+    async def test_explicit_low_remains_compatible(self):
+        self.client = live.LiveClient(options(reasoning_effort="low"))
+        await self.client.connect()
+        backend = self.socket.sent[0]["session"]["delegation"]["responses"]
+        self.assertEqual(backend["reasoning"], {"effort": "low"})
+        with self.assertRaises(live.LiveClientError):
+            live.LiveClient(options(reasoning_effort="high"))
+
     async def test_start_exact_pinned_contract_no_tools_and_safe_transport(self):
         await self.client.connect()
         start = self.socket.sent[0]
@@ -136,7 +144,7 @@ class LiveClientTests(unittest.IsolatedAsyncioTestCase):
             "model": "gpt-live-1.1", "instructions": "voice instructions", "store": False,
             "audio": {"format": {"type": "audio/pcm", "rate": 24000}, "output": {"voice": "noeul"}},
             "delegation": {"type": "responses", "responses": {"model": "gpt-6-luna",
-                "reasoning": {"effort": "low"}, "instructions": "backend instructions"}},
+                "reasoning": {"effort": "medium"}, "instructions": "backend instructions"}},
         })
         self.assertNotIn("tools", json.dumps(start))
         args, kwargs = self.connector.call_args

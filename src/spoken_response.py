@@ -7,8 +7,8 @@ from korean_numbers import normalize_korean_numbers
 SPOKEN_TTS_INSTRUCTIONS = """
 [외부 TTS 음성 출력 최우선 규칙]
 이 세션의 사용자에게 보이는 답변은 화면용 글이 아니라 그대로 음성으로 합성된다.
-공통 대화 말투를 유지하며 소리 내어 듣기 편한 한국어 구어체로 답한다.
-숫자는 아라비아 숫자나 영어가 아니라 문맥에 맞는 한국어 발음으로 풀어 쓴다.
+공통 대화 말투를 유지하며 소리 내어 듣기 편한 구어체로 답한다.
+숫자는 답변 언어에 맞게 읽는다. 아래 숫자 지침과 예시는 한국어 답변에만 적용한다.
 예: 2026년은 이천이십육년, 3개는 세 개, 30분은 삼십 분, 3.5는 삼 점 오라고 쓴다.
 날짜, 시각, 분수, 전화번호, 순번도 의미에 맞게 한국어 말로 풀어 쓴다.
 일상 반응과 간단한 답변은 짧게 한다. 설명의 길이는 사용자의 요청에 맞추고, 필요한 내용을 생략하거나 같은 안내 문구를 반복하지 않는다.
@@ -30,14 +30,16 @@ def add_spoken_tts_instructions(instructions: str) -> str:
     return f"{instructions.rstrip()}\n\n{SPOKEN_TTS_INSTRUCTIONS}"
 
 
-def prepare_spoken_tts_text(text: str) -> str:
+def prepare_spoken_tts_text(text: str, language: str = "ko") -> str:
     """읽기 어려운 표기를 정리하되 답변 내용은 길이로 잘라내지 않는다."""
     cleaned = _ROLE_PREFIX.sub("", text.strip())
     cleaned = _LINE_PREFIX.sub("", cleaned)
-    cleaned = normalize_korean_numbers(cleaned)
+    if language == "ko":
+        cleaned = normalize_korean_numbers(cleaned)
     cleaned = cleaned.replace("**", "").replace("__", "").replace("`", "")
     cleaned = cleaned.replace("(", ", ").replace(")", "")
-    cleaned = cleaned.replace(":", ", ").replace("/", " 또는 ")
+    if language == "ko":
+        cleaned = cleaned.replace(":", ", ").replace("/", " 또는 ")
     cleaned = cleaned.replace(";", ". ")
     cleaned = re.sub(r"\s*\r?\n+\s*", ". ", cleaned)
     cleaned = _MULTISPACE.sub(" ", cleaned)
@@ -54,7 +56,7 @@ def split_spoken_tts_text(text: str, max_chars: int = 180) -> list[str]:
     remaining = text.strip()
     while len(remaining) > max_chars:
         window = remaining[:max_chars]
-        boundaries = list(re.finditer(r"[.!?](?=\s|$)", window))
+        boundaries = list(re.finditer(r"[.!?](?=\s|$)|[。！？]", window))
         end = boundaries[-1].end() if boundaries else window.rfind(" ")
         if end <= 0:
             end = max_chars

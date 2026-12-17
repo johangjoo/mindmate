@@ -46,6 +46,17 @@ class ConversationVoiceControl:
         self.sync_voice_aliases()
 
     def voice_profiles(self):
+        # Project the active engine onto copies only. Preserve both native voices,
+        # the prompt choice and the pinned recording/revision in the settings file.
+        profiles = self._stored_voice_profiles()
+        if self.fixed_tts_model:
+            for row in profiles.values():
+                row['tts_model'] = self.fixed_tts_model
+                if row['selection'] is not None:
+                    row['selection']['tts_model'] = self.fixed_tts_model
+        return profiles
+
+    def _stored_voice_profiles(self):
         if self.conversation_voice_preferences is not None:
             return self.conversation_voice_preferences.snapshot()
         # Tests and unconfigured apps retain the legacy in-memory defaults.
@@ -217,6 +228,8 @@ class ConversationVoiceControl:
     async def select_clone_locally(self, selected, mode):
         selected = validate_selection(selected)
         if selected is not None:
+            if self.fixed_tts_model:
+                selected['tts_model'] = self.fixed_tts_model
             result = await self.voice_library.list()
             if not any(v['voice_id'] == selected['voice_id'] and v['status'] == 'ready'
                        and v['revision'] >= selected['revision'] for v in result['voices']):

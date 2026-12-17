@@ -2,6 +2,7 @@
 
 DB 저장은 별도 경로(MemoryServerClient)로 처리하고,
 조회 도구만 메모리 서버 HTTP API로 호출한다.
+- search_web        : 공개 키워드로 웹 정보 확인
 - get_current_time  : 현재 날짜/시간
 - get_sensor_data   : 라즈베리파이 센서값 (온도/습도/조도)
 - get_weather       : 현재 날씨 (open-meteo)
@@ -15,11 +16,19 @@ DB 저장은 별도 경로(MemoryServerClient)로 처리하고,
 from __future__ import annotations
 
 import json
+from contextvars import ContextVar
 from datetime import datetime
 from typing import Any, Callable
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+if __package__:
+    from . import web_search
+else:
+    import web_search
+
+_search_session = ContextVar("search_session", default=None)
 
 
 # ---------------------------------------------------------------------------
@@ -38,23 +47,32 @@ def _register(name: str) -> Callable[[Callable[..., Any]], Callable[..., Any]]:
 
 def execute(name: str, arguments: dict[str, Any]) -> dict[str, Any]:
     """등록된 도구 이름을 찾아 실행하고 결과를 돌려준다."""
+    search = _search_session.get()
+    if search and search.document_only and name not in web_search.PUBLIC_TOOLS:
+        return {"ok": False, "message": "문서 전용 대화에서 사용할 수 없는 도구입니다."}
+    if name == "search_web" and (type(arguments) is not dict or set(arguments) != {"query"}):
+        return {"ok": False, "code": "private_or_invalid", "message": "공개 검색어만 사용할 수 있습니다."}
     fn = _registry.get(name)
     if fn is None:
-        print(f"[TOOL] Unknown tool: {name}")
-        return {"ok": False, "message": f"Unknown tool: {name}"}
+        return {"ok": False, "message": "Unknown tool"}
     try:
-        print(f"[TOOL] Execute: {name}({arguments})")
-        result = fn(**arguments)
-        print(f"[TOOL] Result: {result}")
-        return result
-    except Exception as exc:
-        print(f"[TOOL] Execution error ({name}): {exc}")
-        return {"ok": False, "message": f"Execution failed: {exc}"}
+        return fn(**arguments)
+    except Exception:
+        # Tool arguments, remote responses and exception strings can contain private data.
+        return {"ok": False, "message": "Tool execution failed"}
 
 
 # ---------------------------------------------------------------------------
 # Realtime session.update에 넘길 tool 정의 목록
 # ---------------------------------------------------------------------------
+
+@_register("search_web")
+def search_web(query: str) -> dict[str, Any]:
+    search = _search_session.get()
+    if search is None:
+        return {"ok": False, "code": "unavailable", "message": "웹 검색을 사용할 수 없습니다."}
+    return search.search(query)
+
 
 @_register("end_session")
 def end_session() -> dict[str, Any]:
@@ -122,6 +140,7 @@ def switch_character(
 
 
 TOOL_DEFINITIONS: list[dict[str, Any]] = [
+    web_search.TOOL,
     {
         "type": "function",
         "name": "get_current_time",
@@ -283,6 +302,13 @@ TOOL_DEFINITIONS: list[dict[str, Any]] = [
 # 날씨 공통 유틸
 # ---------------------------------------------------------------------------
 
+def session_tools():
+    search = _search_session.get()
+    if search and search.document_only:
+        return tuple(t for t in TOOL_DEFINITIONS if t["name"] in web_search.PUBLIC_TOOLS)
+    return tuple(TOOL_DEFINITIONS)
+
+
 _DEFAULT_LOCATION = "Seoul"
 
 _MEMORY_SERVER_URL = ""
@@ -302,6 +328,7 @@ def set_memory_server_config(
     user_id: str,
     api_key: str,
     character_id: str = "study",
+    *, search_context: dict | None = None,
 ) -> None:
     """메모리 서버 접근 정보를 주입한다. 세션 시작 전에 호출해야 한다."""
     global _MEMORY_SERVER_URL, _MEMORY_USER_ID, _MEMORY_API_KEY, _MEMORY_CHARACTER_ID
@@ -309,6 +336,8 @@ def set_memory_server_config(
     _MEMORY_USER_ID = user_id
     _MEMORY_API_KEY = api_key
     _MEMORY_CHARACTER_ID = character_id or "study"
+    # Context propagates to asyncio tasks and to_thread without crossing sessions.
+    _search_session.set(web_search.WebSearch(base_url, user_id, api_key, search_context))
 
 _WEATHER_CODE_LABELS: dict[int, str] = {
     0: "맑음", 1: "대체로 맑음", 2: "부분적으로 흐림", 3: "흐림",

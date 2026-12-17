@@ -3,7 +3,7 @@ import hashlib
 import json
 import re
 
-from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi import APIRouter, BackgroundTasks, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, field_validator
 from starlette.concurrency import run_in_threadpool
 
@@ -81,7 +81,7 @@ async def read_edit(request):
         raise HTTPException(422, 'Invalid profile request') from None
 
 
-def create_router(get_conn, authenticate):
+def create_router(get_conn, authenticate, *, on_rename=None):
     router = APIRouter(prefix='/users/{user_id}/profile', tags=['users'],
                        dependencies=[Depends(authenticate)])
 
@@ -106,14 +106,17 @@ def create_router(get_conn, authenticate):
             updated = conn.execute(f'''UPDATE users SET user_name=%s, robot_name=%s, persona=%s
                 WHERE user_id=%s RETURNING {PROFILE_COLUMNS}''',
                 (value.user_name, value.robot_name, value.persona, user_id)).fetchone()
-            return profile_snapshot(updated)
+            return profile_snapshot(updated), row['robot_name'] != updated['robot_name']
 
     @router.patch('', response_model=ProfileResponse, openapi_extra={
         'requestBody': {'required': True, 'content': {'application/json': {
             'schema': ProfileEdit.model_json_schema()}}}})
-    async def edit_profile(user_id: str, request: Request, response: Response):
+    async def edit_profile(user_id: str, request: Request, response: Response, background: BackgroundTasks):
         response.headers['Cache-Control'] = 'private, no-store'
         value = await read_edit(request)
-        return await run_in_threadpool(save_profile, user_id, value)
+        result, renamed = await run_in_threadpool(save_profile, user_id, value)
+        if renamed and on_rename:
+            background.add_task(on_rename, user_id)
+        return result
 
     return router

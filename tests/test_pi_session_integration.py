@@ -1,4 +1,5 @@
 """Pi session boundaries with fake services; no devices, API calls or DB writes."""
+import asyncio
 import io
 import itertools
 import json
@@ -38,11 +39,68 @@ def app_config(profile='pi'):
 
 
 class PiConfigurationTests(unittest.TestCase):
-    def test_pi_voice_is_fixed_and_pc_defaults_remain_unchanged(self):
+    def test_pc_and_pi_default_to_qwen_for_external_voice(self):
         pi = app_config()
         pc = app_config('pc')
         self.assertEqual((pi.tts_model, pi.output_mode), ('qwen-1.7b', 'cosyvoice_tts'))
-        self.assertEqual((pc.tts_model, pc.output_mode), ('cosyvoice', 'realtime_audio'))
+        self.assertEqual((pc.tts_model, pc.output_mode), ('qwen-1.7b', 'realtime_audio'))
+
+
+class PiWakeSyncTests(unittest.IsolatedAsyncioTestCase):
+    def setUp(self):
+        self.cfg = SimpleNamespace(profile_name='pi', profile=SimpleNamespace(
+            wake_engine='sherpa', wake_phrases=('진석아', '진서가')))
+        self.memory = SimpleNamespace(enabled=True)
+        self.detector = SimpleNamespace(set_wake_phrases=Mock())
+
+    async def test_idle_refresh_keeps_last_aliases_during_failure_and_replaces_on_rename(self):
+        responses = [('형주', ('형쥬야',)), TimeoutError(), ValueError('wrong user'), ('하늘', ())]
+        tick, resume = asyncio.Event(), asyncio.Event()
+
+        async def sleep(seconds):
+            self.assertEqual(seconds, 8)
+            tick.set()
+            await resume.wait()
+            resume.clear()
+
+        with patch.object(main, 'fetch_wake_profile', side_effect=responses), \
+                patch.object(main.asyncio, 'sleep', side_effect=sleep):
+            async with main._idle_wake_sync(self.cfg, self.memory, self.detector):
+                setter = self.detector.set_wake_phrases
+                for _ in range(3):
+                    await asyncio.wait_for(tick.wait(), 1)
+                    setter.assert_called_once_with(('형주야', '형주', '형쥬야'))
+                    tick.clear()
+                    resume.set()
+                await asyncio.wait_for(tick.wait(), 1)
+                setter.assert_called_with(('하늘아', '하늘'))
+                self.assertEqual(setter.call_count, 2)
+
+    async def test_wake_cancels_unfinished_request_before_handoff(self):
+        started, stopped = asyncio.Event(), asyncio.Event()
+
+        async def fetch(config):
+            started.set()
+            try:
+                await asyncio.Event().wait()
+            finally:
+                stopped.set()
+
+        with patch.object(main, 'fetch_wake_profile', side_effect=fetch):
+            async with main._idle_wake_sync(self.cfg, self.memory, self.detector):
+                await asyncio.wait_for(started.wait(), 1)
+            self.assertTrue(stopped.is_set())
+            self.detector.set_wake_phrases.assert_not_called()
+
+    async def test_skip_pc_porcupine_and_unconfigured_account(self):
+        for device, engine, enabled in [('pc', 'sherpa', True), ('pi', 'porcupine', True),
+                                        ('pi', 'sherpa', False)]:
+            self.cfg.profile_name, self.cfg.profile.wake_engine, self.memory.enabled = device, engine, enabled
+            with self.subTest(device=device, engine=engine, enabled=enabled), \
+                    patch.object(main, 'fetch_wake_profile') as fetch:
+                async with main._idle_wake_sync(self.cfg, self.memory, self.detector):
+                    await asyncio.sleep(0)
+                fetch.assert_not_awaited()
 
 
 class PiTTSContractTests(unittest.IsolatedAsyncioTestCase):
