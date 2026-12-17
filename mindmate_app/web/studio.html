@@ -1,0 +1,73 @@
+<!-- Additional recording panels. The avatar, controls and drawer belong to index.html. -->
+<svg class="symbols" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+  <symbol id="personIcon" viewBox="0 0 24 24"><circle cx="12" cy="7.5" r="4"/><path d="M4 21v-1a6 6 0 0 1 6-6h4a6 6 0 0 1 6 6v1"/></symbol>
+  <symbol id="scanIcon" viewBox="0 0 24 24"><path d="M8 3H5q-2 0-2 2v3m13-5h3q2 0 2 2v3M3 16v3q0 2 2 2h3m13-5v3q0 2-2 2h-3M3 12h18"/><circle cx="12" cy="12" r="5"/></symbol>
+  <symbol id="calendarIcon" viewBox="0 0 24 24"><rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7.5 3v4m9-4v4M3 10h18m-13 5h3"/></symbol>
+  <symbol id="clearIcon" viewBox="0 0 24 24"><path d="M6 6a8 8 0 1 1-1.6 9.7M6 2v5H1"/></symbol>
+  <symbol id="restartIcon" viewBox="0 0 24 24"><path d="M4 5v14m15-14L8 12l11 7Z"/></symbol>
+  <symbol id="eyeIcon" viewBox="0 0 24 24"><path d="M2 12Q6 5 12 5t10 7q-4 7-10 7T2 12Z"/><circle cx="12" cy="12" r="3"/></symbol>
+  <symbol id="hideIcon" viewBox="0 0 24 24"><path d="m3 3 18 18M5.8 7.2Q3.5 9 2 12q4 7 10 7 2.5 0 4.5-1.3M9 5.5q8-2 13 6.5-1 2-2.5 3.2M10 10q-2 4 4 4"/></symbol>
+  <symbol id="tickIcon" viewBox="0 0 24 24"><path d="m5 12 5 5 9-10" stroke-width="2.5"/></symbol>
+</svg>
+<span id="rehearsalMode" hidden></span>
+<div id="rehearsalNotice" role="status" hidden></div>
+<div id="studioTools">
+  <button id="resetRehearsal" aria-label="알림 시연" aria-haspopup="dialog" disabled><svg><use href="#restartIcon"/></svg><span>알림 시연</span></button>
+  <button id="reminders" role="switch" aria-checked="false" disabled title="카메라 감지 후 조건에 따라 사진 3장 전송 및 자동 대화">
+    자동 알림<span aria-hidden="true"></span>
+  </button>
+  <button id="analyze" aria-label="장면 분석" disabled title="0초·5초·10초에 촬영한 사진 3장을 서버에 전송"><svg><use href="#scanIcon"/></svg><span>장면 분석</span></button>
+  <button id="zen" title="조작 버튼 숨기기 (H)" aria-label="조작 버튼 숨기기" aria-pressed="false"><svg><use href="#hideIcon"/></svg></button>
+</div>
+<section id="rehearsalSettings" hidden>
+  <h2>알림 시연</h2>
+  <p id="rehearsalInfo"></p>
+  <button class="wide" id="leaveRehearsal" aria-haspopup="dialog" disabled>알림 시연 종료</button>
+</section>
+<dialog id="rehearsalDialog" aria-labelledby="rehearsalHeading" aria-describedby="rehearsalDetail rehearsalScope">
+  <h1 id="rehearsalHeading"></h1>
+  <p id="rehearsalDetail"></p>
+  <p id="rehearsalScope"></p>
+  <form id="rehearsalForm" method="dialog">
+    <fieldset id="rehearsalFields">
+      <label>일정 제목<input id="rehearsalTitle" type="text" maxlength="80" autocomplete="off" required></label>
+      <label>마감 시각<input id="rehearsalDue" type="time" step="60" required></label>
+      <p id="rehearsalStart" aria-live="polite"></p>
+    </fieldset>
+    <div>
+      <button type="button" id="cancelRehearsal" autofocus>취소</button>
+      <button type="submit" id="confirmRehearsal"></button>
+    </div>
+  </form>
+</dialog>
+<div id="wakeResult" class="badge" hidden>
+  <svg><use href="#audio"/></svg><span id="wakeTranscript"></span>
+  <strong id="recognized" hidden><svg><use href="#tickIcon"/></svg>호출 인식</strong>
+</div>
+<aside id="vision" aria-label="카메라와 선제 개입">
+  <div id="viewfinder">
+    <canvas id="ambient" width="80" height="60" aria-hidden="true" hidden></canvas>
+    <canvas id="cameraFeed" width="640" height="480" aria-label="카메라 실시간 영상" hidden></canvas>
+    <div id="cameraPlaceholder">
+      <button id="powerCamera" disabled><svg><use href="#cam"/></svg><span>카메라 켜기</span></button>
+    </div>
+    <div id="sensorBar" hidden>
+      <span class="badge" id="feedStatus"><i></i>실시간</span>
+      <span class="badge" id="people"><svg><use href="#personIcon"/></svg><span></span></span>
+      <span class="badge" id="motionDetected" hidden>움직임 감지</span>
+      <div class="badge" id="palm"><svg><use href="#hand"/></svg><span></span><i></i></div>
+    </div>
+    <div id="captureStage" hidden><span></span><div><i></i><i></i><i></i></div></div>
+  </div>
+  <div id="insights">
+    <div class="insightHead"><svg><use href="#scanIcon"/></svg><b id="observationType">행동 인식</b><span id="activity"></span><strong id="decision"></strong></div>
+    <div id="observation"></div>
+    <div id="scoreRow"><span>개입 점수</span><b id="score"></b><div id="meter"><i></i><em></em></div><span id="threshold"></span></div>
+  </div>
+  <div id="schedule"><svg><use href="#calendarIcon"/></svg><b>일정</b><time id="due"></time><span id="pending"></span><span id="policy"></span></div>
+</aside>
+<footer id="captions" aria-label="대화 자막">
+  <div id="meLine" class="line"><b><svg><use href="#personIcon"/></svg>사용자</b><div id="userText" lang="ko" role="status"></div></div>
+  <div id="aiLine" class="line"><b><img src="icon.svg" alt="">MindMate</b><div id="assistantText" lang="ko" role="status"></div></div>
+  <button id="clearCaptions" title="화면 자막 지우기 (C)" aria-label="화면 자막 지우기" disabled><svg><use href="#clearIcon"/></svg></button>
+</footer>

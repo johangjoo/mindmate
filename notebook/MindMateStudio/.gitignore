@@ -1,0 +1,8 @@
+.env
+.env.*
+!.env.example
+/outputs/
+/settings/assistant_profile*.json
+!/settings/assistant_profile.pi.example.json
+connection.json
+__pycache__/

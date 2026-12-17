@@ -1,0 +1,61 @@
+.instruction-library h3 { margin: 22px 0 4px; font-size: 15px; }
+.instruction-library h3 span { font-size: 13px; font-weight: 500; }
+.instruction-summary { overflow-wrap: anywhere; font-weight: 650; font-size: 15px; line-height: 1.6; }
+.instruction-active { border-top: 1px solid #eeeae3; padding: 7px 0 12px; }
+.instruction-active .row { flex-wrap: nowrap; }
+.instruction-active .row button { color: #286b4b; flex: none; background: transparent; border: 0; padding: 4px 0 4px 4px; font-size: 13px; }
+.instruction-active .wake-hint { margin: 0; }
+.instruction-active summary { color: #625f57; font-size: 13px; }
+.instruction-list { max-height: 320px; overflow-y: auto; }
+.instruction-list button { width: 100%; justify-content: space-between; gap: 8px; border: 0; border-top: 1px solid #eeeae3; border-radius: 0; padding: 13px 0; text-align: left; }
+.instruction-list button > span:first-child { flex: 1; overflow-wrap: anywhere; }
+.instruction-list small { margin-top: 4px; display: block; color: #746e64; font-size: 12px; font-weight: 400; }
+.instruction-list svg { color: #887e71; flex: none; }
+.instruction-check { display: inline-flex; align-items: center; gap: 3px; background: #edf5ed; color: #256444; border-radius: 20px; padding: 5px 9px; font-size: 12px; }
+.instruction-check svg { color: currentColor; }
+.instruction-text { word-break: keep-all; overflow-wrap: anywhere; white-space: pre-wrap; font-size: 14px; padding: 13px; border-radius: 12px; background: #f8f6f1; }
+.instruction-form fieldset { margin: 0; min-width: 0; }
+.instruction-form fieldset > label, .instruction-names, .instruction-form .persona-heading, .robot-editor.embedded { margin-top: 15px; }
+.instruction-names { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; }
+.instruction-form .wake-hint { margin: 8px 0 0; }
+.instruction-form textarea { font-weight: 400; }
+.instruction-form .small { word-break: keep-all; }
+.instruction-form .instruction-summary { margin: 14px 0; }
+.instruction-form .robot-save { flex-wrap: wrap; }
+.instruction-form .robot-save .primary { white-space: nowrap; }
+.instruction-form .robot-save button { padding: 8px 10px; }
+.instruction-library dialog .modal-title h2 { margin: 0; }
+.instruction-library dialog h3 { overflow-wrap: anywhere; }
+.instruction-library dialog .wake-hint { margin-bottom: 10px; }
+.instruction-library dialog { scroll-padding-block: 16px; overscroll-behavior: contain; max-height: 92dvh; padding: 18px; }
+.instruction-library .instruction-form .wake-hint { margin: 6px 0 0; }
+.instruction-role { display: flex; align-items: center; justify-content: space-between; }
+.instruction-role button { padding: 6px 2px 6px 9px; background: transparent; border: 0; color: #256444; font-size: 13px; }
+.instruction-role button:disabled { color: #746e64; }
+.instruction-form textarea { padding: 9px 11px; font-size: 16px; line-height: 1.4; }
+.instruction-documents { padding: 10px 13px; background: #f0f5ef; border-radius: 14px; margin-top: 12px; color: #255840; font-size: 13px; }
+.instruction-documents .row { gap: 6px; margin: -4px 0 0; }
+.instruction-documents .row strong span { font-size: 12px; font-weight: 500; }
+.instruction-documents .row button { padding: 6px 0 6px 8px; border: 0; background: transparent; gap: 5px; color: #215b3d; font-size: 13px; }
+.instruction-documents button:disabled { color: #746e64; }
+.instruction-documents .muted { line-height: 1.5; margin: 3px 0 0; color: #535f56; word-break: keep-all; }
+.instruction-documents #pdf-constraints { margin-top: -3px; }
+.instruction-documents .check { align-items: center; margin-top: 4px; gap: 8px; min-height: 36px; color: #255840; }
+.instruction-documents .check input { margin: 0; accent-color: #286b4b; }
+.instruction-documents .instruction-source { margin: 10px 0 6px; color: #255840; }
+.instruction-source select { background-color: #fff; text-overflow: ellipsis; }
+.instruction-documents .row button { flex-shrink: 0; }
+.instruction-library dialog .robot-save { flex-wrap: wrap; }
+.instruction-file { display: flex; align-items: center; gap: 6px; border-top: 1px solid #dce6da; margin-top: 5px; min-height: 34px; font-size: 13px; }
+.instruction-file svg { flex: none; }
+.instruction-file span { flex: 1; overflow-wrap: anywhere; line-height: 1.45; }
+.instruction-file small { color: #535f56; font-size: 12px; }
+.instruction-file button { min-width: 44px; padding: 0; margin-right: -9px; border: 0; background: transparent; }
+.instruction-memory { display: inline-block; font-size: 12px; margin-left: 12px; color: #535f56; }
+.instruction-library .instruction-form .robot-save button { min-height: 46px; }
+.instruction-library .instruction-form > .muted, .instruction-library .instruction-form fieldset > .muted { line-height: 1.55; margin: 10px 0; }
+@media (max-width: 355px) {
+  .instruction-library dialog { padding: 16px; }
+  .instruction-names { gap: 7px; }
+  .instruction-form input, .instruction-form textarea { padding: 10px; }
+}

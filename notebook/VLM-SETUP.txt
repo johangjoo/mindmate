@@ -1,0 +1,132 @@
+노트북 VLM 설치와 검증
+
+1. 실행 방식 선택
+
+Windows, Python 3.12.10, CUDA 12.8 호환 NVIDIA GPU와 드라이버 기준이다.
+아래 PowerShell 명령은 저장소의 notebook 폴더에서 실행한다.
+앱과 GPU 서버의 가상환경은 다르다. 앱 실행만으로 GPU 서버가 켜지지 않는다.
+
+· 노트북 단독 진단은 127.0.0.1:18770의 로컬 서버에 직접 요청한다.
+· PC 경유는 노트북 worker가 PC에 WSS로 연결해 /v1/intent 및 /v1/benchmark
+  요청을 같은 로컬 서버로 전달한다. 노트북에 외부 수신 포트를 열 필요가 없다.
+· 두 방식은 같은 포트를 사용한다. 실행 방식을 바꾸기 전에 시작할 때 사용한
+  도구와 짝이 되는 종료 도구로 기존 서버를 중지한다.
+
+2. 앱과 오프라인 검사
+
+앱 환경이 이미 있으면 README.md의 의존성 설치 여부만 확인한다.
+새 환경에서는 다음 명령으로 앱과 worker용 .venv를 만든다.
+
+  py -3.12 --version
+  py -3.12 -m venv .venv
+  .\.venv\Scripts\python.exe -m pip install -r requirements.txt
+
+다음 네 명령은 모델 파일이나 인증 토큰 없이 실행할 수 있다.
+앱과 서버 양쪽에 proactive 패키지가 있어 각각 별도 프로세스로 검사한다.
+
+  .\.venv\Scripts\python.exe -E -B -X utf8 -m unittest discover -s outputs\t102-runtime\tests
+  .\.venv\Scripts\python.exe -E -B -X utf8 -m unittest discover -s outputs\t079\code
+  .\.venv\Scripts\python.exe -E -B -X utf8 -m unittest discover -s tests -p test_notebook_manager.py
+  .\.venv\Scripts\python.exe -E -B -X utf8 -m unittest discover -s tests -p test_notebook_worker.py
+
+첫 명령은 kit/manifest.json에 기록된 16개 파일의 크기와 SHA256, 서버가
+불러올 Python 파일 8개와 kit/snapshot-manifest.json의 일치 여부를 검사한다.
+모의 응답으로 V3 → V3.5 → V3 전환과 잘못된 출력 차단도 검사한다.
+HTTP 검사 중 '--host 0.0.0.0' 인수 거절은 외부 바인드 방지 검사에서 예상한
+출력이다. 최종 unittest 결과로 통과 여부를 확인한다.
+
+3. GPU 환경 신규 설치
+
+기존 환경에 덮어쓰지 않도록 outputs\t079\venv와 torch280-overlay가 없는
+새 작업본을 사용한다. PYTHONPATH와 PYTHONHOME을 상속하지 않은 셸에서
+시작하고 각 단계가 성공한 뒤 다음 명령을 실행한다.
+
+  py -3.12 -m venv outputs\t079\venv
+  $vlm = '.\outputs\t079\venv\Scripts\python.exe'
+  & $vlm -B -X utf8 outputs\t079\prepare.py
+  & $vlm -m pip install --no-deps --target outputs\t079\torch280-overlay -r requirements-vlm-torch280-overlay.txt
+  & $vlm -B -X utf8 -m unittest discover -s outputs\t079\kit\code
+
+prepare.py는 로컬 전용 토큰이 없으면 outputs/t079/local-token.txt를 생성한다.
+CUDA용 torch 2.9.1과 torchvision 0.24.1을 설치하고 kit/baseline-requirements.txt의
+고정 의존성을 설치한 뒤 pip check를 실행한다. 실패하면 outputs/t079의
+prepare-status.json과 install-*.log를 로컬에서 확인한다.
+
+기본 실행기는 torch 2.8.0과 torchvision 0.23.0만 torch280-overlay에서 읽는다.
+두 환경 모두 CUDA 12.8 빌드이며 나머지 패키지는 baseline을 공유한다.
+마지막 검사에는 torch CPU 연산이 포함된다.
+
+4. 환경 확인과 모델 준비
+
+다음 환경 검사는 GPU에 접근하고 outputs/t079/environment-*.json에
+버전·GPU 정보를 쓴다. --torch280 검사를 마치면 셸에 남은 임시 경로를 지운다.
+
+  & $vlm -B -X utf8 outputs\t079\verify_environment.py
+  $env:PYTHONPATH = (Resolve-Path outputs\t079\torch280-overlay).Path
+  try {
+    & $vlm -B -X utf8 outputs\t079\verify_environment.py --torch280
+  } finally {
+    Remove-Item Env:PYTHONPATH
+  }
+
+모델 다운로드에는 인터넷 연결이 필요하다. 다음 명령은 Qwen/Qwen3-VL-4B-Instruct의
+고정 revision ebb281ec70b05090aa6165b016eac8ec08e71b17에서 지정한 파일 12개를
+outputs/t079/model에 받고 검증 결과를 model-manifest.json에 기록한다.
+
+  & $vlm -B -X utf8 outputs\t079\download_model.py
+
+모델 저장소 https://huggingface.co/Qwen/Qwen3-VL-4B-Instruct
+실행 시 manage_local.py는 모델의 로컬 파일만 사용하도록 설정한다.
+
+5. 시작과 종료
+
+노트북 단독 진단
+
+  .\outputs\t079\Start-Local-VLM.cmd
+  .\outputs\t079\Stop-Local-VLM.cmd
+
+서버가 준비되면 notebook/.env에서 MINDMATE_PC_DIAGNOSTIC=true인 상태로
+테스트 앱을 실행한다. 앱은 시작할 때 로컬 토큰을 확인한다. 사진 분석에서
+‘노트북 직접(진단)’을 선택하면 분석용 프레임이 로컬 VLM으로 전달된다.
+
+PC 경유
+
+PC 서버에서 MINDMATE_VLM_MODE=worker를 설정하고 PC용 토큰 파일 경로는
+MINDMATE_VLM_WORKER_TOKEN_FILE로 지정한다. PC 기본 경로는 저장소 루트 기준
+outputs/vlm-worker/token.txt다. 그 파일과 같은 worker 인증 토큰을 노트북의
+outputs/t080/worker-token.txt에 별도로 준비한다. worker 토큰과 노트북 로컬
+전용 토큰은 서로 다른 난수로 만들고 공백 없는 ASCII 32~512자를 사용한다.
+노트북의 .env 또는 프로세스 환경에 MINDMATE_SERVER_URL을 PC API의 HTTPS
+주소로 지정한다. 경로·쿼리·계정 정보를 넣지 않는다.
+
+  .\Start-Notebook-Servers.cmd
+  & $vlm -B -X utf8 -m notebook_vlm.manager status
+  .\Stop-Notebook-Servers.cmd
+
+첫 명령은 torch280 서버와 .venv의 worker를 시작한다. 상태 확인 명령은
+연결을 확인하고 로컬 실행 기록을 갱신한다. ready와 connected가 모두 true이면
+PC에서 노트북으로 중계할 수 있다. 모델만 준비되고 연결이 되지 않으면 PC 서버의
+worker 모드, 인증 토큰, HTTPS 주소와 /internal/vlm/worker의 WSS 허용을 확인한다.
+종료 명령은 진행 중인 요청을 기다리고 소유권과 유휴 상태를 확인한 뒤 종료한다.
+독립 실행한 로컬 서버는 이 명령으로 관리할 수 없다.
+
+6. YSI V3.5 재현 기준
+
+테스트 앱 사진 분석에서 YSI와 V3.5를 선택하면 /v1/benchmark에 v3_5를 요청한다.
+PC 경유 시 PC도 이 값을 지원해야 한다. /v1/intent는 기존 판정 경로를 유지한다.
+V3와 V3.5는 0·5·10초의 사진 3장과 7개 출력 필드를 공유한다. V3.5는 게임이나
+오락 영상 시청 등 여가 활동과 집중 작업을 구분하도록 지시한다. 장면 후보에는
+CASUAL 판정과 출력 검증이 필요하다. 앱은 빈도별로 자주 0.55, 가끔 0.70,
+필요할 때만 0.85의 기준을 적용한다. 분석 결과만으로 알림을 발송하지 않는다.
+
+  prompt_id      ysi-v3.5-leisure
+  YSI revision   6454347d84674feaa2f226652a961eee27f11bb3
+  prompt SHA256  08cfac49dae3250d3bf82004093c3be70a3f34a8d3d22c033ad2105d4d07bcac
+
+SHA256은 YSI v3.5/prompt.txt에서 마지막 LF 하나를 제거한 UTF-8 기준이다.
+서버가 시작할 때 outputs/t079/kit/snapshot/proactive의 Python 파일 8개를
+검증하므로 kit의 줄바꿈을 임의로 변환하지 않는다. 기존 run_direct.py와
+http_benchmark.py는 이전 버전 비교용이다. V3.5 검증에는 2절의 검사나
+V3.5를 지원하는 테스트 앱을 사용한다.
+
+토큰, .env, 설치 결과, 모델, 장치 정보, 로그, 사진과 분석 기록은 공유하지 않는다.

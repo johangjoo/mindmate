@@ -1,0 +1,24 @@
+[Unit]
+Description=MindMate VoxCPM2 voice cloning (loopback)
+PartOf=mindmate-tts.service
+After=mindmate-tts.service mindmate-qwen-tts.service
+Conflicts=mindmate-qwen-tts.service
+StartLimitIntervalSec=240
+StartLimitBurst=3
+
+[Service]
+Type=simple
+User=YOUR_WSL_USER
+WorkingDirectory=/path/to/mindmate/tts_experiments/cosyvoice3
+ExecStart=/home/YOUR_WSL_USER/.local/share/mindmate/voxcpm2/.venv/bin/python -B -u voxcpm_server.py
+Environment=MINDMATE_VOXCPM_DIR=/home/YOUR_WSL_USER/.local/share/mindmate/voxcpm2/model
+Environment=HF_HUB_OFFLINE=1
+Environment=TOKENIZERS_PARALLELISM=false
+Environment=TQDM_DISABLE=1
+Environment=TORCHINDUCTOR_COMPILE_THREADS=1
+Environment=OMP_NUM_THREADS=4
+Restart=on-failure
+RestartSec=6
+
+[Install]
+WantedBy=mindmate-tts.service

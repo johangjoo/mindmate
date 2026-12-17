@@ -1,0 +1,4 @@
+*.task
+*.prototxt
+*.caffemodel
+MobileNet-SSD-LICENSE

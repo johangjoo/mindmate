@@ -1,0 +1,16 @@
+노트북 VLM 시험 서버
+
+Start-Local-VLM.cmd: torch 2.8.0 격리 환경으로 서버 시작. ready=true 확인 후 앱의 분석 서버를 노트북 서버로 선택.
+Stop-Local-VLM.cmd: 인증된 상태가 ready, busy=false일 때 이 도구가 시작한 프로세스만 종료.
+앱 실행은 VLM 서버를 시작하지 않음. 카메라와 음성은 이 도구가 켜지 않음.
+
+명령: venv\Scripts\python.exe -B manage_local.py status
+기준 환경 시작: venv\Scripts\python.exe -B manage_local.py start --environment baseline
+환경 교체는 기존 서버를 먼저 종료한 뒤 실행.
+starting 또는 refused 상태에서는 로그를 확인하고 분석 요청을 보내지 않음.
+포트 점유, 프로세스 소유권 불일치, 추론 중, 인증 상태 확인 실패 시 강제 종료하지 않음.
+
+실행 기록: local-server-runtime.json, runtime-history/
+서버 로그: server-logs/ (실행마다 별도 파일)
+기존 results/ 측정 파일은 시작·종료 도구가 수정하지 않음.
+local-token.txt는 로컬 인증 키이므로 공유하지 않음.

@@ -1,0 +1,30 @@
+{
+  "name": "Mindmate",
+  "voice": "marin",
+  "language": "ko",
+  "sample_rate": 24000,
+  "chunk_ms": 40,
+  "aec_enabled": false,
+  "barge_in_enabled": false,
+  "vad_threshold": 0.75,
+  "vad_prefix_padding_ms": 300,
+  "vad_silence_duration_ms": 500,
+  "input_device": "default",
+  "output_device": "default",
+  "wake_engine": "sherpa",
+  "wake_phrases": [
+    "마인드메이트야",
+    "마인드메이트"
+  ],
+  "wake_aliases": [
+    "마인드메이트"
+  ],
+  "wake_builtin_keywords": [],
+  "wake_keyword_paths": [],
+  "wake_model_path": "models/icefall-asr-ko-streaming-zipformer-174m",
+  "wake_sensitivity": 1.0,
+  "wake_debounce_seconds": 0.8,
+  "awake_idle_seconds": 30,
+  "transcription_prompt": "",
+  "instructions": "You are Mindmate, a friendly AI robot companion. Reply naturally in Korean."
+}

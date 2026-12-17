@@ -1,0 +1,23 @@
+services:
+  postgres:
+    image: pgvector/pgvector:pg16
+    container_name: mindmate-pg
+    environment:
+      POSTGRES_USER: mindmate
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in your private .env}
+      POSTGRES_DB: mindmate
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - mindmate_pg_data:/var/lib/postgresql/data
+      - ./server/schema.sql:/docker-entrypoint-initdb.d/schema.sql:ro
+      - ./server/migrations/001_future_tasks.sql:/docker-entrypoint-initdb.d/zz_future_tasks.sql:ro
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U mindmate -d mindmate"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+volumes:
+  mindmate_pg_data:

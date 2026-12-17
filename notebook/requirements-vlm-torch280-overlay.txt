@@ -1,0 +1,6 @@
+# Install into a NEW outputs/t079/torch280-overlay directory with --no-deps.
+# Keep the baseline outputs/t079/venv installation unchanged.
+# Runtime selection is PYTHONPATH, as implemented in manage_local.py.
+--index-url https://download.pytorch.org/whl/cu128
+torch==2.8.0+cu128
+torchvision==0.23.0+cu128

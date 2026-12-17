@@ -1,0 +1,9 @@
+.runtime_path
+__pycache__/
+*.pyc
+inputs/*
+!inputs/README.md
+outputs/*
+!outputs/.gitkeep
+speaker_profiles/voices.json
+speaker_profiles/*.txt

@@ -1,0 +1,10 @@
+.robot-editor h2 { margin: 0 0 14px; }
+.robot-editor label { margin: 0; }
+.robot-editor .wake-hint { display: flex; align-items: center; gap: 7px; color: #256444; margin: 10px 0 19px; font-size: 13px; line-height: 1.6; overflow-wrap:anywhere; }
+.robot-editor .wake-hint svg { flex: none; }
+.robot-editor .persona-heading { gap: 4px; margin-bottom: 7px; }
+.robot-editor textarea { display: block; line-height: 1.6; }
+.robot-editor .robot-names { background:#f8f3e9; padding:12px; border-radius:12px; margin-top:10px; font-size:13px; }
+.robot-editor .robot-names p { margin-top:0; }
+.robot-save { display:flex; gap:8px; }
+.robot-save .primary { flex:1; }

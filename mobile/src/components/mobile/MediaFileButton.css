@@ -1,0 +1,6 @@
+.media-file { margin: 14px 0; min-width: 0; }
+.media-file button:not(:disabled) { color: #286b4b; border-color: #c6d9cb; background: #f0f5ef; }
+.media-file button:not(:disabled):active { background: #e4eee5; }
+.media-choice { display: flex; align-items: center; gap: 12px; margin-top: 8px; }
+.media-choice img { flex: none; border-radius: 10px; object-fit: cover; }
+.media-choice span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }

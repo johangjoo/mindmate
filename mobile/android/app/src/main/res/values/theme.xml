@@ -1,0 +1,10 @@
+<resources>
+    <style name="Theme.MindMate" parent="android:style/Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#FAF8F5</item>
+        <item name="android:statusBarColor">#FAF8F5</item>
+        <item name="android:navigationBarColor">#FAF8F5</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#286B4B</item>
+    </style>
+</resources>

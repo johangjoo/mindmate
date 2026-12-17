@@ -1,0 +1,50 @@
+# Logs
+logs
+*.log
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+lerna-debug.log*
+
+node_modules
+dist
+dist-ssr
+*.local
+
+# Editor directories and files
+.vscode/*
+!.vscode/extensions.json
+.idea
+.DS_Store
+*.suo
+*.ntvs*
+*.njsproj
+*.sln
+*.sw?
+
+# Environment variables
+.env
+.env.*
+!.env.example
+
+# Vercel
+.vercel
+
+# Local verification artifacts may contain account data
+test-results/
+playwright-report/
+.auth/
+artifacts/
+
+# Private signing materials, Android builds and optional voice previews
+*.apk
+*.aab
+*.jks
+*.keystore
+*.p12
+*.dpapi
+android/build/
+android/.gradle/
+android/local.properties
+public/voice-previews/

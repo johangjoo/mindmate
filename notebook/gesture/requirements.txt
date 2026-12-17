@@ -1,0 +1,9 @@
+mediapipe==0.10.21; platform_machine != "aarch64"
+# 0.10.21 has no Linux ARM64 wheel; 0.10.18 publishes cp39-cp312 ARM64 wheels.
+mediapipe==0.10.18; platform_machine == "aarch64"
+# Keep the ARM64 NumPy 1.x environment resolvable without probing newer JAX releases.
+jax==0.4.35; platform_machine == "aarch64"
+jaxlib==0.4.35; platform_machine == "aarch64"
+numpy>=1.26,<2
+Pillow>=10,<12
+opencv-contrib-python>=4.8,<4.12

@@ -1,0 +1,17 @@
+{
+  "version": 2,
+  "buildCommand": "vite build",
+  "outputDirectory": "dist",
+  "headers": [{ "source": "/mindmate-push-sw.js", "headers": [{ "key": "Cache-Control", "value": "no-cache" }] }],
+  "rewrites": [
+    { "source": "/mindmate-push-sw.js", "destination": "/mindmate-push-sw.js" },
+    {
+      "source": "/api/(.*)",
+      "destination": "/api?__path=/$1"
+    },
+    {
+      "source": "/(.*)",
+      "destination": "/index.html"
+    }
+  ]
+}
